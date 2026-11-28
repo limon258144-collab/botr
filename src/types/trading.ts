@@ -59,4 +59,19 @@ export interface ActiveSignal {
   confidence: number;
   timestamp: number;
   autoExecuted: boolean;
+  asset: string;
+  entryPrice: number;
+  reason3Words: string;
+  reason3WordsEn: string;
+  rsi: number;
+  emaTrend: 'BULLISH' | 'BEARISH';
+}
+
+export interface TradeAnalysisContext extends ActiveSignal {}
+
+export interface BotChatMessage {
+  id: string;
+  sender: 'user' | 'bot';
+  text: string;
+  timestamp: number;
 }

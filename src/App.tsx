@@ -10,10 +10,13 @@ import {
   ActiveSession,
   ActiveSignal,
   AdminSettings,
+  BotChatMessage,
+  CandlePoint,
   Language,
   PassKeyRecord,
   SignalDirection,
   Timeframe,
+  TradeAnalysisContext,
   TradeCount,
   TradeExecutionRecord
 } from './types/trading';
@@ -56,6 +59,7 @@ import {
 } from './utils/passkeyStorage';
 import { BN_VOICE_MESSAGES, speakBengali } from './utils/speech';
 import { playSoundFx } from './utils/soundFx';
+import { analyzeCandlesForSignal, generateBotLiveReply } from './utils/tradeAnalysis';
 
 type ActiveTab = 'terminal' | 'admin' | 'export';
 
@@ -122,12 +126,22 @@ export default function App() {
   const [isScanning, setIsScanning] = useState(false);
   const [cooldownSeconds, setCooldownSeconds] = useState(0);
   const [activeSignal, setActiveSignal] = useState<ActiveSignal | null>(null);
+  const [lastTradeContext, setLastTradeContext] = useState<TradeAnalysisContext | null>(null);
+  const [chatMessages, setChatMessages] = useState<BotChatMessage[]>(() => [
+    {
+      id: 'bot-welcome',
+      sender: 'bot',
+      text: 'হ্যালো! আমি ট্রেড লেন্স লাইভ বট। স্ক্যান দিলে আমি মার্কেট অ্যানালাইজ করে ট্রেড নেব এবং ৩ শব্দে কারণ বলব—তারপর চাইলে আমাকে প্রশ্ন করতে পারেন!',
+      timestamp: Date.now()
+    }
+  ]);
   const [lastAutoClickedAction, setLastAutoClickedAction] = useState<SignalDirection | null>(null);
 
   // Simulated Market Terminal State
   const [selectedAsset, setSelectedAsset] = useState('EUR/USD (OTC)');
   const [tradeAmount, setTradeAmount] = useState(25);
   const latestPriceRef = useRef<number>(1.0842);
+  const latestCandlesRef = useRef<CandlePoint[]>([]);
   const autoClickContextRef = useRef<{
     timeframe: Timeframe;
     count: number;
@@ -497,28 +511,45 @@ export default function App() {
       const tfSnapshot = selectedTimeframe;
       const autoSnapshot = autoTrade;
       const soundSnapshot = soundEnabled;
+      const assetSnapshot = selectedAsset;
 
       window.setTimeout(() => {
         setIsScanning(false);
 
-        const direction: SignalDirection = Math.random() >= 0.48 ? 'UP' : 'DOWN';
-        const signal: ActiveSignal = {
-          direction,
-          timeframe: tfSnapshot,
-          tradeCount: count,
-          confidence: 86 + Math.floor(Math.random() * 11),
-          timestamp: Date.now(),
-          autoExecuted: autoSnapshot
-        };
+        const signal = analyzeCandlesForSignal(
+          latestCandlesRef.current,
+          tfSnapshot,
+          count,
+          assetSnapshot,
+          autoSnapshot,
+          latestPriceRef.current
+        );
+        const direction = signal.direction;
 
         setActiveSignal(signal);
+        setLastTradeContext(signal);
         setCooldownSeconds(5);
+
+        const autoNote =
+          lang === 'bn'
+            ? `আমরা এই ${direction === 'UP' ? 'UP (BUY)' : 'DOWN (SELL)'} ট্রেডটা "${signal.reason3Words}"-এর জন্য নিছি (${signal.asset}, ${signal.timeframe}, কনফিডেন্স ${signal.confidence}%)।`
+            : `We took this ${direction} trade for "${signal.reason3WordsEn}" (${signal.asset}, ${signal.timeframe}, ${signal.confidence}% confidence).`;
+
+        setChatMessages((prev) => [
+          ...prev.slice(-24),
+          {
+            id: `bot-sig-${Date.now()}`,
+            sender: 'bot',
+            text: autoNote,
+            timestamp: Date.now()
+          }
+        ]);
 
         playSoundFx(direction === 'UP' ? 'signalUp' : 'signalDown', soundSnapshot);
         speakBengali(
           direction === 'UP'
-            ? BN_VOICE_MESSAGES.signalUp(count, autoSnapshot)
-            : BN_VOICE_MESSAGES.signalDown(count, autoSnapshot),
+            ? BN_VOICE_MESSAGES.signalUp(count, autoSnapshot, signal.reason3Words)
+            : BN_VOICE_MESSAGES.signalDown(count, autoSnapshot, signal.reason3Words),
           adminSettings.voiceEnabled
         );
 
@@ -560,9 +591,42 @@ export default function App() {
       cooldownSeconds,
       autoTrade,
       soundEnabled,
+      selectedAsset,
+      lang,
       adminSettings.voiceEnabled,
       recordTradeExecution
     ]
+  );
+
+  const handleAskBotQuestion = useCallback(
+    (questionText: string) => {
+      const reply = generateBotLiveReply(questionText, lastTradeContext, lang);
+      setChatMessages((prev) => [
+        ...prev.slice(-24),
+        {
+          id: `usr-${Date.now()}`,
+          sender: 'user',
+          text: questionText,
+          timestamp: Date.now()
+        },
+        {
+          id: `bot-${Date.now() + 1}`,
+          sender: 'bot',
+          text: reply,
+          timestamp: Date.now() + 1
+        }
+      ]);
+      playSoundFx('orb', soundEnabled);
+      speakBengali(reply, adminSettings.voiceEnabled);
+    },
+    [lastTradeContext, lang, soundEnabled, adminSettings.voiceEnabled]
+  );
+
+  const handleSpeakBotReply = useCallback(
+    (text: string) => {
+      speakBengali(text, true);
+    },
+    []
   );
 
   // Admin Handlers
@@ -793,6 +857,11 @@ export default function App() {
                 playSoundFx('toggle', soundEnabled);
                 setAdminSettings((prev) => ({ ...prev, voiceEnabled: !prev.voiceEnabled }));
               }}
+              soundEnabled={soundEnabled}
+              lastTrade={lastTradeContext}
+              chatMessages={chatMessages}
+              onAskQuestion={handleAskBotQuestion}
+              onSpeakReply={handleSpeakBotReply}
             />
 
             <TradingChartTerminal
@@ -807,6 +876,9 @@ export default function App() {
               lastAutoClickedAction={lastAutoClickedAction}
               onPriceChange={(price) => {
                 latestPriceRef.current = price;
+              }}
+              onCandlesChange={(c) => {
+                latestCandlesRef.current = c;
               }}
             />
           </>
@@ -870,6 +942,10 @@ export default function App() {
           setSoundEnabled(next);
           if (next) playSoundFx('toggle', true);
         }}
+        lastTrade={lastTradeContext}
+        chatMessages={chatMessages}
+        onAskQuestion={handleAskBotQuestion}
+        onSpeakReply={handleSpeakBotReply}
       />
     </div>
   );

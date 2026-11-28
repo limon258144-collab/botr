@@ -28,6 +28,7 @@ interface TradingChartTerminalProps {
   onManualTradeClick: (direction: SignalDirection, price: number) => void;
   lastAutoClickedAction: SignalDirection | null;
   onPriceChange?: (price: number) => void;
+  onCandlesChange?: (candles: CandlePoint[]) => void;
 }
 
 const ASSETS = [
@@ -74,7 +75,8 @@ export const TradingChartTerminal: React.FC<TradingChartTerminalProps> = ({
   onChangeTradeAmount,
   onManualTradeClick,
   lastAutoClickedAction,
-  onPriceChange
+  onPriceChange,
+  onCandlesChange
 }) => {
   const t = TRANSLATIONS[lang];
   const assetMeta = ASSETS.find((a) => a.symbol === selectedAsset) || ASSETS[0];
@@ -90,6 +92,7 @@ export const TradingChartTerminal: React.FC<TradingChartTerminalProps> = ({
     const latest = fresh[fresh.length - 1].close;
     priceRef.current = latest;
     onPriceChange?.(latest);
+    onCandlesChange?.(fresh);
   }, [assetMeta.symbol, assetMeta.base]);
 
   useEffect(() => {
@@ -110,11 +113,13 @@ export const TradingChartTerminal: React.FC<TradingChartTerminalProps> = ({
         );
         priceRef.current = close;
         onPriceChange?.(close);
-        return [...prev.slice(1), { time: Date.now(), open, high, low, close }];
+        const next = [...prev.slice(1), { time: Date.now(), open, high, low, close }];
+        onCandlesChange?.(next);
+        return next;
       });
     }, 1500);
     return () => window.clearInterval(timer);
-  }, [assetMeta.base, onPriceChange]);
+  }, [assetMeta.base, onPriceChange, onCandlesChange]);
 
   const currentPrice = candles[candles.length - 1]?.close ?? assetMeta.base;
   const prevPrice = candles[candles.length - 2]?.close ?? currentPrice;

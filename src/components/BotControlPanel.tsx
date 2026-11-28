@@ -5,14 +5,23 @@ import {
   Clock,
   KeyRound,
   Lock,
+  MessageSquare,
   RotateCcw,
   ShieldAlert,
   Volume2,
   VolumeX
 } from 'lucide-react';
-import { ActiveSession, Language, Timeframe, TradeCount } from '../types/trading';
+import {
+  ActiveSession,
+  BotChatMessage,
+  Language,
+  Timeframe,
+  TradeAnalysisContext,
+  TradeCount
+} from '../types/trading';
 import { TRANSLATIONS } from '../utils/i18n';
 import { formatRemainingTime } from '../utils/passkeyStorage';
+import { LiveBotTalkPanel } from './LiveBotTalkPanel';
 
 export const TIMEFRAMES: Timeframe[] = ['5s', '10s', '15s', '20s', '30s', '1m'];
 export const TRADE_COUNTS: TradeCount[] = [1, 2, 3, 4, 5];
@@ -38,6 +47,11 @@ interface BotControlPanelProps {
   cooldownSeconds: number;
   voiceEnabled: boolean;
   onToggleVoice: () => void;
+  soundEnabled: boolean;
+  lastTrade: TradeAnalysisContext | null;
+  chatMessages: BotChatMessage[];
+  onAskQuestion: (text: string) => void;
+  onSpeakReply: (text: string) => void;
 }
 
 export const BotControlPanel: React.FC<BotControlPanelProps> = ({
@@ -60,10 +74,16 @@ export const BotControlPanel: React.FC<BotControlPanelProps> = ({
   isScanning,
   cooldownSeconds,
   voiceEnabled,
-  onToggleVoice
+  onToggleVoice,
+  soundEnabled,
+  lastTrade,
+  chatMessages,
+  onAskQuestion,
+  onSpeakReply
 }) => {
   const t = TRANSLATIONS[lang];
   const [keyInput, setKeyInput] = useState('');
+  const [showTalkPanel, setShowTalkPanel] = useState(false);
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -180,7 +200,20 @@ export const BotControlPanel: React.FC<BotControlPanelProps> = ({
           </span>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setShowTalkPanel((prev) => !prev)}
+            className={`btn-3d-key inline-flex items-center gap-1.5 whitespace-nowrap rounded-lg border px-3 py-1.5 text-xs font-bold ${
+              showTalkPanel
+                ? 'border-[#a855f7] bg-[#a855f7] text-white'
+                : 'border-[#a855f7]/50 bg-[#a855f7]/15 text-[#e9d5ff] hover:bg-[#a855f7]/25'
+            }`}
+          >
+            <MessageSquare className="h-3.5 w-3.5" />
+            <span>{lang === 'bn' ? 'কথা বলুন' : 'Talk Live'}</span>
+          </button>
+
           <button
             type="button"
             onClick={onToggleVoice}
@@ -204,6 +237,49 @@ export const BotControlPanel: React.FC<BotControlPanelProps> = ({
           </button>
         </div>
       </div>
+
+      {/* Latest Trade 3-Word Rationale & Live Talk Drawer */}
+      {(lastTrade || showTalkPanel) && (
+        <div className="mt-4 space-y-3">
+          {lastTrade && (
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#22d3ee]/30 bg-[#081327] px-4 py-2.5 text-xs">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="font-semibold text-slate-400">
+                  {lang === 'bn' ? 'আমরা এই ট্রেডটা এইজন্য নিছি:' : 'Reason for last trade:'}
+                </span>
+                <span className="font-extrabold text-[#22d3ee]">
+                  {lang === 'bn' ? lastTrade.reason3Words : lastTrade.reason3WordsEn}
+                </span>
+                <span className="font-mono-tabular text-slate-400">
+                  ({lastTrade.direction} · {lastTrade.asset} · {lastTrade.timeframe} · {lastTrade.confidence}%)
+                </span>
+              </div>
+              {!showTalkPanel && (
+                <button
+                  type="button"
+                  onClick={() => setShowTalkPanel(true)}
+                  className="font-bold text-[#c084fc] hover:underline whitespace-nowrap"
+                >
+                  {lang === 'bn' ? 'বটের সাথে কথা বলুন →' : 'Ask bot why →'}
+                </button>
+              )}
+            </div>
+          )}
+
+          {showTalkPanel && (
+            <div className="rounded-xl border border-[#a855f7]/35 bg-[#091022] p-3.5">
+              <LiveBotTalkPanel
+                lang={lang}
+                lastTrade={lastTrade}
+                messages={chatMessages}
+                onAskQuestion={onAskQuestion}
+                onSpeakReply={onSpeakReply}
+                soundEnabled={soundEnabled}
+              />
+            </div>
+          )}
+        </div>
+      )}
 
       {/* Main Bot Controls Grid */}
       <div className="mt-5 grid grid-cols-1 gap-6 lg:grid-cols-12">

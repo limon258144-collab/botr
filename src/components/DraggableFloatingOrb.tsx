@@ -1,18 +1,28 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import {
+  ArrowLeft,
   Clipboard,
   ClipboardPaste,
+  MessageSquare,
   Volume2,
   VolumeX,
   X,
   Zap
 } from 'lucide-react';
-import { ActiveSession, Language, Timeframe, TradeCount } from '../types/trading';
+import {
+  ActiveSession,
+  BotChatMessage,
+  Language,
+  Timeframe,
+  TradeAnalysisContext,
+  TradeCount
+} from '../types/trading';
 import { TRANSLATIONS } from '../utils/i18n';
 import { formatRemainingTime } from '../utils/passkeyStorage';
 import { playSoundFx } from '../utils/soundFx';
 import { TIMEFRAMES, TRADE_COUNTS } from './BotControlPanel';
+import { LiveBotTalkPanel } from './LiveBotTalkPanel';
 import { TradeLensLogo } from './TradeLensLogo';
 
 interface DraggableFloatingOrbProps {
@@ -32,6 +42,10 @@ interface DraggableFloatingOrbProps {
   cooldownSeconds: number;
   soundEnabled: boolean;
   onToggleSound: () => void;
+  lastTrade: TradeAnalysisContext | null;
+  chatMessages: BotChatMessage[];
+  onAskQuestion: (text: string) => void;
+  onSpeakReply: (text: string) => void;
 }
 
 export const DraggableFloatingOrb: React.FC<DraggableFloatingOrbProps> = ({
@@ -50,10 +64,15 @@ export const DraggableFloatingOrb: React.FC<DraggableFloatingOrbProps> = ({
   isScanning,
   cooldownSeconds,
   soundEnabled,
-  onToggleSound
+  onToggleSound,
+  lastTrade,
+  chatMessages,
+  onAskQuestion,
+  onSpeakReply
 }) => {
   const t = TRANSLATIONS[lang];
   const [expanded, setExpanded] = useState(false);
+  const [talkMode, setTalkMode] = useState(false);
   const [orbKeyInput, setOrbKeyInput] = useState('');
   const [preTimeframe, setPreTimeframe] = useState<Timeframe>('5s');
   const [pasteFeedback, setPasteFeedback] = useState<'pasted' | 'copied' | null>(null);
@@ -464,6 +483,34 @@ export const DraggableFloatingOrb: React.FC<DraggableFloatingOrbProps> = ({
                     <span>{isVerifying ? 'VERIFYING...' : 'VERIFY & START BOT'}</span>
                   </button>
                 </form>
+              ) : talkMode ? (
+                <div className="space-y-3">
+                  <div className="flex items-center justify-between">
+                    <span className="font-mono-tabular text-[11px] font-extrabold text-[#22d3ee]">
+                      {lang === 'bn' ? 'কথা বলুন · লাইভ বট' : 'TALK LIVE · BOT ASSISTANT'}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        playSoundFx('select', soundEnabled);
+                        setTalkMode(false);
+                      }}
+                      className="inline-flex items-center gap-1 rounded-lg border border-white/15 bg-[#0f1d38] px-2.5 py-1 text-[11px] font-bold text-slate-200 hover:border-[#22d3ee]/50"
+                    >
+                      <ArrowLeft className="h-3 w-3" />
+                      <span>{lang === 'bn' ? 'ট্রেড প্যানেল' : 'Controls'}</span>
+                    </button>
+                  </div>
+                  <LiveBotTalkPanel
+                    lang={lang}
+                    lastTrade={lastTrade}
+                    messages={chatMessages}
+                    onAskQuestion={onAskQuestion}
+                    onSpeakReply={onSpeakReply}
+                    soundEnabled={soundEnabled}
+                    compact
+                  />
+                </div>
               ) : (
                 /* Unlocked Cockpit Controls (Same Chassis) */
                 <div className="space-y-3.5">
@@ -561,6 +608,23 @@ export const DraggableFloatingOrb: React.FC<DraggableFloatingOrbProps> = ({
                     </div>
                   </div>
 
+                  {/* Last Trade 3-Word Reason Card */}
+                  {lastTrade && (
+                    <div className="flex items-center justify-between gap-2 rounded-xl border border-[#22d3ee]/30 bg-[#081529] px-3 py-2 text-[11px]">
+                      <div className="min-w-0">
+                        <span className="block text-[9px] font-semibold text-slate-400">
+                          {lang === 'bn' ? 'আমরা এই ট্রেডটা এইজন্য নিছি:' : 'Trade reason:'}
+                        </span>
+                        <span className="block truncate font-extrabold text-[#22d3ee]">
+                          {lastTrade.direction} · {lang === 'bn' ? lastTrade.reason3Words : lastTrade.reason3WordsEn}
+                        </span>
+                      </div>
+                      <span className="shrink-0 font-mono-tabular text-[10px] font-bold text-[#34d399]">
+                        {lastTrade.confidence}%
+                      </span>
+                    </div>
+                  )}
+
                   {/* Live Analyzing / Cooldown */}
                   {isScanning && (
                     <div className="overflow-hidden rounded-xl border border-[#22d3ee]/45 bg-[#22d3ee]/10 p-2.5">
@@ -598,25 +662,39 @@ export const DraggableFloatingOrb: React.FC<DraggableFloatingOrbProps> = ({
                     </div>
                   )}
 
-                  {/* Quick Execute Giant Cyan CTA */}
-                  <button
-                    type="button"
-                    disabled={controlsDisabled}
-                    onClick={() => {
-                      setExpanded(false);
-                      onSelectTradeCount(activeCount);
-                    }}
-                    className="flex w-full items-center justify-center gap-2 rounded-2xl border border-[#7ef3ff]/70 bg-gradient-to-b from-[#6df1ff] via-[#34dcfa] to-[#11b5dc] py-3 text-sm font-black tracking-wide text-[#04101f] shadow-[0_4px_0_#0881a3,0_10px_28px_rgba(34,211,238,0.4)] transition-transform hover:brightness-105 active:translate-y-0.5 disabled:opacity-50"
-                  >
-                    <Zap className="h-4 w-4 fill-current" />
-                    <span>
-                      {isScanning
-                        ? 'SCANNING MARKET...'
-                        : cooldownSeconds > 0
-                        ? `WAIT ${cooldownSeconds}S COOLDOWN`
-                        : `SCAN & TRADE (${activeTf.toUpperCase()} · ${activeCount}X)`}
-                    </span>
-                  </button>
+                  {/* Quick Execute + Talk Live Action Row */}
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      disabled={controlsDisabled}
+                      onClick={() => {
+                        setExpanded(false);
+                        onSelectTradeCount(activeCount);
+                      }}
+                      className="flex flex-1 items-center justify-center gap-1.5 rounded-2xl border border-[#7ef3ff]/70 bg-gradient-to-b from-[#6df1ff] via-[#34dcfa] to-[#11b5dc] py-3 text-xs font-black tracking-wide text-[#04101f] shadow-[0_4px_0_#0881a3,0_10px_28px_rgba(34,211,238,0.4)] transition-transform hover:brightness-105 active:translate-y-0.5 disabled:opacity-50"
+                    >
+                      <Zap className="h-4 w-4 fill-current" />
+                      <span>
+                        {isScanning
+                          ? 'SCANNING...'
+                          : cooldownSeconds > 0
+                          ? `WAIT ${cooldownSeconds}S`
+                          : `SCAN (${activeTf.toUpperCase()}·${activeCount}X)`}
+                      </span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        playSoundFx('orb', soundEnabled);
+                        setTalkMode(true);
+                      }}
+                      className="flex shrink-0 items-center justify-center gap-1.5 rounded-2xl border border-[#c084fc]/60 bg-gradient-to-b from-[#a855f7] to-[#7e22ce] px-3.5 py-3 text-xs font-black text-white shadow-[0_4px_0_#581c87,0_8px_20px_rgba(168,85,247,0.35)] transition-transform hover:brightness-110 active:translate-y-0.5 whitespace-nowrap"
+                    >
+                      <MessageSquare className="h-4 w-4" />
+                      <span>{lang === 'bn' ? 'কথা বলুন' : 'Talk Live'}</span>
+                    </button>
+                  </div>
                 </div>
               )}
             </div>

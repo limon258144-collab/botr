@@ -137,7 +137,16 @@ export const SignalPopupModal: React.FC<SignalPopupModalProps> = ({ signal, lang
                 {signal.direction === 'UP' ? t.signalUpSub : t.signalDownSub}
               </p>
 
-              <div className="mt-5 rounded-xl border border-white/10 bg-[#060a14]/90 px-4 py-3 text-xs text-slate-300 shadow-inner">
+              <div className="mt-4 rounded-xl border border-[#22d3ee]/40 bg-[#081529] px-4 py-2.5 shadow-inner">
+                <p className="text-[11px] font-semibold text-slate-400">
+                  {lang === 'bn' ? 'আমরা এই ট্রেডটা এইজন্য নিছি:' : 'Reason for this trade:'}
+                </p>
+                <p className="mt-0.5 text-base font-extrabold text-[#22d3ee]">
+                  {lang === 'bn' ? signal.reason3Words : signal.reason3WordsEn}
+                </p>
+              </div>
+
+              <div className="mt-3 rounded-xl border border-white/10 bg-[#060a14]/90 px-4 py-3 text-xs text-slate-300 shadow-inner">
                 <div className="flex items-center justify-center gap-2">
                   {signal.autoExecuted ? (
                     <CheckCircle2 className="h-4 w-4 shrink-0 text-[#00e5ff]" />
