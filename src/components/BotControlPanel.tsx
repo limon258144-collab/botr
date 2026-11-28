@@ -23,7 +23,8 @@ interface BotControlPanelProps {
   session: ActiveSession | null;
   expiredReason: boolean;
   lockError: string | null;
-  onUnlock: (key: string) => void;
+  isVerifying?: boolean;
+  onUnlock: (key: string) => void | Promise<void>;
   onLockSession: () => void;
   onNavigateAdmin: () => void;
   selectedTimeframe: Timeframe | null;
@@ -45,6 +46,7 @@ export const BotControlPanel: React.FC<BotControlPanelProps> = ({
   session,
   expiredReason,
   lockError,
+  isVerifying = false,
   onUnlock,
   onLockSession,
   onNavigateAdmin,
@@ -115,9 +117,14 @@ export const BotControlPanel: React.FC<BotControlPanelProps> = ({
             </div>
             <button
               type="submit"
-              className="btn-3d-cyan whitespace-nowrap rounded-xl bg-[#00e5ff] px-5 py-2.5 text-sm font-bold text-slate-950 hover:bg-[#33ecff] focus-visible:outline-2 focus-visible:outline-white"
+              disabled={isVerifying}
+              className="btn-3d-cyan whitespace-nowrap rounded-xl bg-[#00e5ff] px-5 py-2.5 text-sm font-bold text-slate-950 hover:bg-[#33ecff] focus-visible:outline-2 focus-visible:outline-white disabled:opacity-60"
             >
-              {t.unlockBotBtn}
+              {isVerifying
+                ? lang === 'bn'
+                  ? 'যাচাই হচ্ছে...'
+                  : 'Verifying...'
+                : t.unlockBotBtn}
             </button>
           </form>
         </div>

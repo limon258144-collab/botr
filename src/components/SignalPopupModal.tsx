@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import { ArrowDownRight, ArrowUpRight, CheckCircle2, Sparkles, X } from 'lucide-react';
 import { ActiveSignal, Language } from '../types/trading';
@@ -22,6 +22,14 @@ export const SignalPopupModal: React.FC<SignalPopupModalProps> = ({ signal, lang
   };
 
   const resetTilt = () => setTilt({ rx: 0, ry: 0 });
+
+  useEffect(() => {
+    if (!signal) return;
+    const timer = window.setTimeout(() => {
+      onClose();
+    }, 3000);
+    return () => window.clearTimeout(timer);
+  }, [signal, onClose]);
 
   return (
     <AnimatePresence>
@@ -153,6 +161,16 @@ export const SignalPopupModal: React.FC<SignalPopupModalProps> = ({ signal, lang
               >
                 {t.closeSignalBtn}
               </button>
+
+              <div className="mt-3 h-1 w-full overflow-hidden rounded-full bg-white/10">
+                <motion.div
+                  key={`pop-bar-${signal.timestamp}`}
+                  initial={{ width: '100%' }}
+                  animate={{ width: '0%' }}
+                  transition={{ duration: 3, ease: 'linear' }}
+                  className={signal.direction === 'UP' ? 'h-full bg-[#10b981]' : 'h-full bg-[#ef4444]'}
+                />
+              </div>
             </div>
           </motion.div>
         </motion.div>

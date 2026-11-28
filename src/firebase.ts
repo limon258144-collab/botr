@@ -1,0 +1,460 @@
+import { initializeApp } from 'firebase/app';
+import {
+  getAuth,
+  GoogleAuthProvider,
+  onAuthStateChanged,
+  signInWithPopup,
+  signOut,
+  User
+} from 'firebase/auth';
+import {
+  collection,
+  deleteDoc,
+  doc,
+  getDoc,
+  getDocFromServer,
+  getFirestore,
+  onSnapshot,
+  query,
+  serverTimestamp,
+  setDoc,
+  Timestamp,
+  updateDoc,
+  where
+} from 'firebase/firestore';
+import firebaseConfig from '../firebase-applet-config.json';
+import { PassKeyRecord } from './types/trading';
+
+export const ADMIN_BOOTSTRAP_EMAIL = 'limon258144@gmail.com';
+
+const app = initializeApp(firebaseConfig);
+export const db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
+export const auth = getAuth(app);
+export const googleProvider = new GoogleAuthProvider();
+googleProvider.setCustomParameters({ prompt: 'select_account' });
+
+export const FIREBASE_PUBLIC_CONFIG = {
+  projectId: firebaseConfig.projectId,
+  databaseId: firebaseConfig.firestoreDatabaseId,
+  apiKey: firebaseConfig.apiKey
+};
+
+export enum OperationType {
+  CREATE = 'create',
+  UPDATE = 'update',
+  DELETE = 'delete',
+  LIST = 'list',
+  GET = 'get',
+  WRITE = 'write'
+}
+
+export interface FirestoreErrorInfo {
+  error: string;
+  operationType: OperationType;
+  path: string | null;
+  authInfo: {
+    userId?: string | null;
+    email?: string | null;
+    emailVerified?: boolean | null;
+    isAnonymous?: boolean | null;
+    tenantId?: string | null;
+    providerInfo?: {
+      providerId?: string | null;
+      email?: string | null;
+    }[];
+  };
+}
+
+export function handleFirestoreError(
+  error: unknown,
+  operationType: OperationType,
+  path: string | null
+): never {
+  const errInfo: FirestoreErrorInfo = {
+    error: error instanceof Error ? error.message : String(error),
+    authInfo: {
+      userId: auth.currentUser?.uid,
+      email: auth.currentUser?.email,
+      emailVerified: auth.currentUser?.emailVerified,
+      isAnonymous: auth.currentUser?.isAnonymous,
+      tenantId: auth.currentUser?.tenantId,
+      providerInfo:
+        auth.currentUser?.providerData?.map((provider) => ({
+          providerId: provider.providerId,
+          email: provider.email
+        })) || []
+    },
+    operationType,
+    path
+  };
+  console.error('Firestore Error: ', JSON.stringify(errInfo));
+  throw new Error(JSON.stringify(errInfo));
+}
+
+async function testConnection(): Promise<void> {
+  try {
+    await getDocFromServer(doc(db, 'test', 'connection'));
+  } catch (error) {
+    if (error instanceof Error && error.message.includes('the client is offline')) {
+      console.error('Please check your Firebase configuration.');
+    }
+  }
+}
+void testConnection();
+
+export function normalizePasskeyId(rawKey: string): string {
+  return rawKey
+    .trim()
+    .toUpperCase()
+    .replace(/[^A-Z0-9_-]/g, '-')
+    .replace(/-+/g, '-')
+    .replace(/^-|-$/g, '')
+    .slice(0, 64);
+}
+
+export function isValidPasskeyId(id: string): boolean {
+  return /^[A-Z0-9_-]{4,64}$/.test(id);
+}
+
+export function isAuthorizedAdminUser(user: User | null): boolean {
+  if (!user) return false;
+  return Boolean(
+    user.emailVerified && user.email?.toLowerCase() === ADMIN_BOOTSTRAP_EMAIL.toLowerCase()
+  );
+}
+
+export function subscribeAuthState(callback: (user: User | null) => void): () => void {
+  return onAuthStateChanged(auth, callback);
+}
+
+export async function signInAdminWithGoogle(): Promise<User> {
+  const result = await signInWithPopup(auth, googleProvider);
+  return result.user;
+}
+
+export async function signOutAdminGoogle(): Promise<void> {
+  await signOut(auth);
+}
+
+function clampString(value: string, fallback: string, maxLength: number): string {
+  const trimmed = value.trim();
+  const safe = trimmed.length > 0 ? trimmed : fallback;
+  return safe.slice(0, maxLength);
+}
+
+function clampDurationMs(ms: number): number {
+  const rounded = Math.round(Number(ms) || 60_000);
+  return Math.max(60_000, Math.min(315_360_000_000, rounded));
+}
+
+function clampExpiresAtMs(ts: number, durationMs: number): number {
+  const fallback = Date.now() + durationMs;
+  const rounded = Math.round(Number(ts) || fallback);
+  return Math.max(1_700_000_000_001, Math.min(4_102_444_800_000, rounded));
+}
+
+function docToPassKeyRecord(id: string, data: Record<string, unknown>): PassKeyRecord {
+  const createdRaw = data.createdAt;
+  const createdAt =
+    createdRaw instanceof Timestamp
+      ? createdRaw.toMillis()
+      : typeof createdRaw === 'number'
+      ? createdRaw
+      : Date.now();
+  const durationMs = typeof data.durationMs === 'number' ? data.durationMs : 24 * 60 * 60 * 1000;
+  const expiresAt =
+    typeof data.expiresAtMs === 'number' ? data.expiresAtMs : createdAt + durationMs;
+
+  return {
+    id,
+    key: typeof data.key === 'string' ? data.key : id,
+    label: typeof data.label === 'string' ? data.label : 'Standard Trader',
+    durationLabel: typeof data.durationLabel === 'string' ? data.durationLabel : '1 Day',
+    durationMs,
+    createdAt,
+    expiresAt,
+    revoked: Boolean(data.revoked)
+  };
+}
+
+export async function savePassKeyToFirestore(record: PassKeyRecord): Promise<boolean> {
+  const user = auth.currentUser;
+  if (!isAuthorizedAdminUser(user) || !user) return false;
+
+  const keyId = normalizePasskeyId(record.key);
+  if (!isValidPasskeyId(keyId)) return false;
+
+  const durationMs = clampDurationMs(record.durationMs);
+  const expiresAtMs = clampExpiresAtMs(record.expiresAt, durationMs);
+  const path = `passkeys/${keyId}`;
+
+  const docRef = doc(db, 'passkeys', keyId);
+
+  try {
+    const existingSnap = await getDoc(docRef);
+    if (existingSnap.exists()) {
+      await updateDoc(docRef, {
+        durationLabel: clampString(record.durationLabel, '1 Day', 40),
+        durationMs,
+        expiresAtMs,
+        revoked: Boolean(record.revoked),
+        updatedAt: serverTimestamp()
+      });
+      return true;
+    }
+
+    await setDoc(docRef, {
+      key: keyId,
+      label: clampString(record.label, 'Standard Trader', 80),
+      durationLabel: clampString(record.durationLabel, '1 Day', 40),
+      durationMs,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+      expiresAtMs,
+      revoked: Boolean(record.revoked),
+      createdByUid: user.uid
+    });
+    return true;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+export async function renewPassKeyInFirestore(
+  oldKey: string,
+  nextRecord: PassKeyRecord
+): Promise<boolean> {
+  const user = auth.currentUser;
+  if (!isAuthorizedAdminUser(user) || !user) return false;
+
+  const oldId = normalizePasskeyId(oldKey);
+  const nextId = normalizePasskeyId(nextRecord.key);
+  if (!isValidPasskeyId(nextId)) return false;
+
+  const durationMs = clampDurationMs(nextRecord.durationMs);
+  const expiresAtMs = clampExpiresAtMs(nextRecord.expiresAt, durationMs);
+
+  if (oldId === nextId) {
+    const path = `passkeys/${nextId}`;
+    try {
+      const existingSnap = await getDoc(doc(db, 'passkeys', nextId));
+      if (!existingSnap.exists()) {
+        return await savePassKeyToFirestore(nextRecord);
+      }
+      await updateDoc(docRefSafe(nextId), {
+        durationLabel: clampString(nextRecord.durationLabel, '1 Day', 40),
+        durationMs,
+        expiresAtMs,
+        revoked: false,
+        updatedAt: serverTimestamp()
+      });
+      await deleteDoc(doc(db, 'passkey_claims', nextId)).catch(() => {});
+      return true;
+    } catch (error) {
+      handleFirestoreError(error, OperationType.UPDATE, path);
+    }
+  } else {
+    await savePassKeyToFirestore(nextRecord);
+    if (isValidPasskeyId(oldId)) {
+      const oldPath = `passkeys/${oldId}`;
+      try {
+        await deleteDoc(doc(db, 'passkeys', oldId));
+        await deleteDoc(doc(db, 'passkey_claims', oldId)).catch(() => {});
+      } catch (error) {
+        handleFirestoreError(error, OperationType.DELETE, oldPath);
+      }
+    }
+    return true;
+  }
+}
+
+function docRefSafe(keyId: string) {
+  return doc(db, 'passkeys', keyId);
+}
+
+export async function revokePassKeyInFirestore(keyStr: string): Promise<boolean> {
+  const user = auth.currentUser;
+  if (!isAuthorizedAdminUser(user) || !user) return false;
+
+  const keyId = normalizePasskeyId(keyStr);
+  if (!isValidPasskeyId(keyId)) return false;
+  const path = `passkeys/${keyId}`;
+
+  try {
+    const snap = await getDoc(doc(db, 'passkeys', keyId));
+    if (!snap.exists()) return false;
+    await updateDoc(doc(db, 'passkeys', keyId), {
+      revoked: true,
+      updatedAt: serverTimestamp()
+    });
+    return true;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function deletePassKeyFromFirestore(keyStr: string): Promise<boolean> {
+  const user = auth.currentUser;
+  if (!isAuthorizedAdminUser(user) || !user) return false;
+
+  const keyId = normalizePasskeyId(keyStr);
+  if (!isValidPasskeyId(keyId)) return false;
+  const path = `passkeys/${keyId}`;
+
+  try {
+    await deleteDoc(doc(db, 'passkeys', keyId));
+    await deleteDoc(doc(db, 'passkey_claims', keyId)).catch(() => {});
+    return true;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+export async function verifyPassKeyInFirestore(
+  rawKey: string
+): Promise<PassKeyRecord | null> {
+  const keyId = normalizePasskeyId(rawKey);
+  if (!isValidPasskeyId(keyId)) return null;
+  const path = `passkeys/${keyId}`;
+
+  try {
+    const snap = await getDocFromServer(doc(db, 'passkeys', keyId));
+    if (!snap.exists()) return null;
+    return docToPassKeyRecord(snap.id, snap.data() as Record<string, unknown>);
+  } catch (error) {
+    if (
+      error instanceof Error &&
+      (error.message.includes('the client is offline') ||
+        error.message.includes('Failed to get document because the client is offline'))
+    ) {
+      return null;
+    }
+    if (error instanceof Error && error.message.toLowerCase().includes('permission')) {
+      handleFirestoreError(error, OperationType.GET, path);
+    }
+    return null;
+  }
+}
+
+export interface PassKeyClaimInfo {
+  passkeyId: string;
+  deviceId: string;
+  claimedAtMs: number;
+}
+
+export async function checkPassKeyClaimInFirestore(
+  rawKey: string
+): Promise<PassKeyClaimInfo | null> {
+  const keyId = normalizePasskeyId(rawKey);
+  if (!isValidPasskeyId(keyId)) return null;
+  try {
+    const snap = await getDocFromServer(doc(db, 'passkey_claims', keyId));
+    if (!snap.exists()) return null;
+    const d = snap.data() as Record<string, unknown>;
+    return {
+      passkeyId: typeof d.passkeyId === 'string' ? d.passkeyId : keyId,
+      deviceId: typeof d.deviceId === 'string' ? d.deviceId : 'UNKNOWN',
+      claimedAtMs: typeof d.claimedAtMs === 'number' ? d.claimedAtMs : Date.now()
+    };
+  } catch {
+    return null;
+  }
+}
+
+export async function claimPassKeyInFirestore(
+  rawKey: string,
+  deviceId: string
+): Promise<'CLAIMED' | 'ALREADY_CLAIMED' | 'NOT_IN_CLOUD' | 'ERROR'> {
+  const keyId = normalizePasskeyId(rawKey);
+  if (!isValidPasskeyId(keyId)) return 'ERROR';
+  const safeDeviceId = /^[A-Z0-9_-]{6,64}$/.test(deviceId) ? deviceId : 'DEV-BROWSER01';
+
+  try {
+    const existingClaim = await getDocFromServer(doc(db, 'passkey_claims', keyId));
+    if (existingClaim.exists()) {
+      return 'ALREADY_CLAIMED';
+    }
+
+    const keySnap = await getDocFromServer(doc(db, 'passkeys', keyId));
+    if (!keySnap.exists()) {
+      return 'NOT_IN_CLOUD';
+    }
+
+    await setDoc(doc(db, 'passkey_claims', keyId), {
+      passkeyId: keyId,
+      deviceId: safeDeviceId,
+      claimedAt: serverTimestamp(),
+      claimedAtMs: Date.now()
+    });
+    return 'CLAIMED';
+  } catch {
+    try {
+      const recheck = await getDocFromServer(doc(db, 'passkey_claims', keyId));
+      if (recheck.exists()) return 'ALREADY_CLAIMED';
+    } catch {
+      // Ignore recheck failure
+    }
+    return 'ERROR';
+  }
+}
+
+export function subscribeAdminPassKeys(
+  userUid: string,
+  onKeys: (records: PassKeyRecord[]) => void
+): () => void {
+  const path = 'passkeys';
+  const q = query(collection(db, path), where('createdByUid', '==', userUid));
+  return onSnapshot(
+    q,
+    (snapshot) => {
+      const items: PassKeyRecord[] = snapshot.docs
+        .map((d) => docToPassKeyRecord(d.id, d.data() as Record<string, unknown>))
+        .sort((a, b) => b.createdAt - a.createdAt);
+      onKeys(items);
+    },
+    (error) => {
+      handleFirestoreError(error, OperationType.LIST, path);
+    }
+  );
+}
+
+export function subscribePasskeyClaimsByIds(
+  rawKeyIds: string[],
+  onClaims: (claims: Record<string, PassKeyClaimInfo>) => void
+): () => void {
+  const validIds = Array.from(
+    new Set(rawKeyIds.map((k) => normalizePasskeyId(k)).filter((id) => isValidPasskeyId(id)))
+  );
+  if (validIds.length === 0) {
+    onClaims({});
+    return () => {};
+  }
+
+  const currentMap: Record<string, PassKeyClaimInfo> = {};
+  const unsubs = validIds.map((keyId) => {
+    const path = `passkey_claims/${keyId}`;
+    return onSnapshot(
+      doc(db, 'passkey_claims', keyId),
+      (snap) => {
+        if (snap.exists()) {
+          const data = snap.data() as Record<string, unknown>;
+          currentMap[keyId] = {
+            passkeyId: typeof data.passkeyId === 'string' ? data.passkeyId : keyId,
+            deviceId: typeof data.deviceId === 'string' ? data.deviceId : 'UNKNOWN',
+            claimedAtMs: typeof data.claimedAtMs === 'number' ? data.claimedAtMs : 0
+          };
+        } else {
+          delete currentMap[keyId];
+        }
+        onClaims({ ...currentMap });
+      },
+      (error) => {
+        handleFirestoreError(error, OperationType.GET, path);
+      }
+    );
+  });
+
+  return () => {
+    unsubs.forEach((unsub) => unsub());
+  };
+}

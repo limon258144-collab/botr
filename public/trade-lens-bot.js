@@ -3,9 +3,14 @@
   if (window.__TRADE_LENS_LOADED__) {
     var existing = document.getElementById('tl-root-host');
     if (existing) existing.style.display = 'block';
+    if (typeof window.__TRADE_LENS_OPEN__ === 'function') window.__TRADE_LENS_OPEN__();
     return;
   }
   window.__TRADE_LENS_LOADED__ = true;
+
+  var FB_PROJECT_ID = 'laughing-continuum-x22vb';
+  var FB_DATABASE_ID = 'ai-studio-tradelenssmarttr-79bea513-c04a-4f36-8b69-bd4d0d65ee33';
+  var FB_API_KEY = 'AIzaSyAwmRWjwakABoRaIMlr8TMGZTHTGptojfc';
 
   var PASSKEYS = [
     {
@@ -21,14 +26,34 @@
   ];
 
   var SESSION_KEY = 'tradelens_injected_session_v1';
+  var DEVICE_ID_KEY = 'tradelens_device_id_v1';
+  var USED_KEYS_KEY = 'tradelens_used_keys_v1';
   var TIMEFRAMES = ['5s', '10s', '15s', '20s', '30s', '1m'];
   var COUNTS = [1, 2, 3, 4, 5];
+
+  function getDeviceId() {
+    try {
+      var cur = localStorage.getItem(DEVICE_ID_KEY);
+      if (cur && /^[A-Z0-9_-]{6,64}$/.test(cur)) return cur;
+      var chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+      var out = 'DEV-';
+      for (var i = 0; i < 10; i++) {
+        out += chars.charAt(Math.floor(Math.random() * chars.length));
+      }
+      localStorage.setItem(DEVICE_ID_KEY, out);
+      return out;
+    } catch (e) {
+      return 'DEV-QUOTEX01';
+    }
+  }
+  var MY_DEVICE_ID = getDeviceId();
 
   var state = {
     unlocked: false,
     activeKey: null,
     expiresAt: 0,
     expanded: false,
+    verifying: false,
     timeframe: '5s',
     tradeCount: 1,
     autoTrade: true,
@@ -40,27 +65,51 @@
   };
 
   var audioCtx = null;
+  function getAudioCtx() {
+    var Ctx = window.AudioContext || window.webkitAudioContext;
+    if (!Ctx) return null;
+    if (!audioCtx) audioCtx = new Ctx();
+    if (audioCtx.state === 'suspended') {
+      try { audioCtx.resume(); } catch (e) {}
+    }
+    return audioCtx;
+  }
+  function playToneAt(ctx, f1, f2, dur, type, peak, delay) {
+    var start = ctx.currentTime + (delay || 0);
+    var osc = ctx.createOscillator();
+    var g = ctx.createGain();
+    osc.type = type || 'triangle';
+    osc.frequency.setValueAtTime(f1, start);
+    if (f2 !== f1) osc.frequency.exponentialRampToValueAtTime(Math.max(40, f2), start + dur);
+    g.gain.setValueAtTime(0.001, start);
+    g.gain.exponentialRampToValueAtTime(peak || 0.08, start + 0.01);
+    g.gain.exponentialRampToValueAtTime(0.001, start + dur);
+    osc.connect(g);
+    g.connect(ctx.destination);
+    osc.start(start);
+    osc.stop(start + dur + 0.01);
+  }
   function playFx(f1, f2, dur) {
     if (!state.soundEnabled) return;
     try {
-      var Ctx = window.AudioContext || window.webkitAudioContext;
-      if (!Ctx) return;
-      if (!audioCtx) audioCtx = new Ctx();
-      if (audioCtx.state === 'suspended') audioCtx.resume();
-      var osc = audioCtx.createOscillator();
-      var g = audioCtx.createGain();
-      var now = audioCtx.currentTime;
-      osc.type = 'triangle';
-      osc.frequency.setValueAtTime(f1, now);
-      osc.frequency.exponentialRampToValueAtTime(f2, now + dur);
-      g.gain.setValueAtTime(0.001, now);
-      g.gain.exponentialRampToValueAtTime(0.08, now + 0.01);
-      g.gain.exponentialRampToValueAtTime(0.001, now + dur);
-      osc.connect(g);
-      g.connect(audioCtx.destination);
-      osc.start(now);
-      osc.stop(now + dur + 0.01);
+      var ctx = getAudioCtx();
+      if (!ctx) return;
+      playToneAt(ctx, f1, f2, dur, 'triangle', 0.08, 0);
     } catch (e) {}
+  }
+  function playStartupChime() {
+    if (!state.soundEnabled) return false;
+    try {
+      var ctx = getAudioCtx();
+      if (!ctx) return false;
+      playToneAt(ctx, 523.25, 587.33, 0.14, 'sine', 0.085, 0);
+      playToneAt(ctx, 659.25, 783.99, 0.15, 'triangle', 0.085, 0.09);
+      playToneAt(ctx, 987.77, 1046.5, 0.22, 'sine', 0.095, 0.18);
+      playToneAt(ctx, 1318.5, 1567.98, 0.28, 'sine', 0.06, 0.26);
+      return ctx.state === 'running';
+    } catch (e) {
+      return false;
+    }
   }
 
   function speakBn(text) {
@@ -100,14 +149,179 @@
     var h = ((s1 >>> 0).toString(36) + (s2 >>> 0).toString(36)).toUpperCase();
     return (h + '000000').slice(0, 6);
   }
+  function normalizePasskeyId(raw) {
+    return (raw || '')
+      .replace(/^\s+|\s+$/g, '')
+      .toUpperCase()
+      .replace(/[^A-Z0-9_-]/g, '-')
+      .replace(/-+/g, '-')
+      .replace(/^-|-$/g, '')
+      .slice(0, 64);
+  }
+  function loadUsedKeys() {
+    try {
+      var raw = localStorage.getItem(USED_KEYS_KEY);
+      if (!raw) return {};
+      var parsed = JSON.parse(raw);
+      return parsed && typeof parsed === 'object' ? parsed : {};
+    } catch (e) {
+      return {};
+    }
+  }
+  function isKeyUsedLocally(rawKey) {
+    var docId = normalizePasskeyId(rawKey);
+    if (!docId) return false;
+    var used = loadUsedKeys();
+    return Boolean(used[docId] || used[(rawKey || '').trim().toUpperCase()]);
+  }
+  function markKeyUsedLocally(rawKey, deviceId) {
+    var docId = normalizePasskeyId(rawKey);
+    if (!docId) return;
+    try {
+      var used = loadUsedKeys();
+      used[docId] = { deviceId: deviceId || MY_DEVICE_ID, usedAt: Date.now() };
+      localStorage.setItem(USED_KEYS_KEY, JSON.stringify(used));
+    } catch (e) {}
+  }
+
+  function fetchFirestorePassKey(rawKey) {
+    var docId = normalizePasskeyId(rawKey);
+    if (!/^[A-Z0-9_-]{4,64}$/.test(docId) || typeof fetch !== 'function') {
+      return Promise.resolve({ status: 'SKIP' });
+    }
+    var url =
+      'https://firestore.googleapis.com/v1/projects/' +
+      FB_PROJECT_ID +
+      '/databases/' +
+      FB_DATABASE_ID +
+      '/documents/passkeys/' +
+      encodeURIComponent(docId) +
+      '?key=' +
+      FB_API_KEY;
+    return fetch(url, { method: 'GET', cache: 'no-store' })
+      .then(function (res) {
+        if (res.status === 404) return { status: 'NOT_FOUND' };
+        if (!res.ok) return { status: 'ERROR' };
+        return res.json().then(function (doc) {
+          var f = (doc && doc.fields) || {};
+          var keyStr = (f.key && f.key.stringValue) || docId;
+          var revoked = Boolean(f.revoked && f.revoked.booleanValue);
+          var expRaw = f.expiresAtMs && (f.expiresAtMs.integerValue || f.expiresAtMs.doubleValue);
+          var expiresAt = expRaw ? Number(expRaw) : 0;
+          if (!expiresAt) return { status: 'NOT_FOUND' };
+          return {
+            status: 'FOUND',
+            record: { key: keyStr, expiresAt: expiresAt, revoked: revoked }
+          };
+        });
+      })
+      .catch(function () {
+        return { status: 'ERROR' };
+      });
+  }
+
+  function fetchFirestoreClaim(rawKey) {
+    var docId = normalizePasskeyId(rawKey);
+    if (!/^[A-Z0-9_-]{4,64}$/.test(docId) || typeof fetch !== 'function') {
+      return Promise.resolve({ status: 'SKIP' });
+    }
+    var url =
+      'https://firestore.googleapis.com/v1/projects/' +
+      FB_PROJECT_ID +
+      '/databases/' +
+      FB_DATABASE_ID +
+      '/documents/passkey_claims/' +
+      encodeURIComponent(docId) +
+      '?key=' +
+      FB_API_KEY;
+    return fetch(url, { method: 'GET', cache: 'no-store' })
+      .then(function (res) {
+        if (res.status === 404) return { status: 'FREE' };
+        if (!res.ok) return { status: 'ERROR' };
+        return res.json().then(function (doc) {
+          var f = (doc && doc.fields) || {};
+          var dev = (f.deviceId && f.deviceId.stringValue) || 'OTHER';
+          return { status: 'CLAIMED', deviceId: dev };
+        });
+      })
+      .catch(function () {
+        return { status: 'ERROR' };
+      });
+  }
+
+  function claimFirestorePassKey(rawKey) {
+    var docId = normalizePasskeyId(rawKey);
+    if (!/^[A-Z0-9_-]{4,64}$/.test(docId) || typeof fetch !== 'function') {
+      return Promise.resolve('ERROR');
+    }
+    var url =
+      'https://firestore.googleapis.com/v1/projects/' +
+      FB_PROJECT_ID +
+      '/databases/' +
+      FB_DATABASE_ID +
+      '/documents:commit?key=' +
+      FB_API_KEY;
+    var body = {
+      writes: [
+        {
+          update: {
+            name:
+              'projects/' +
+              FB_PROJECT_ID +
+              '/databases/' +
+              FB_DATABASE_ID +
+              '/documents/passkey_claims/' +
+              docId,
+            fields: {
+              passkeyId: { stringValue: docId },
+              deviceId: { stringValue: MY_DEVICE_ID },
+              claimedAtMs: { integerValue: String(Date.now()) }
+            }
+          },
+          updateTransforms: [
+            {
+              fieldPath: 'claimedAt',
+              setToServerValue: 'REQUEST_TIME'
+            }
+          ],
+          currentDocument: { exists: false }
+        }
+      ]
+    };
+    return fetch(url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body)
+    })
+      .then(function (res) {
+        if (res.ok) return 'CLAIMED';
+        return fetchFirestoreClaim(docId).then(function (c) {
+          if (c && c.status === 'CLAIMED') return 'ALREADY_CLAIMED';
+          return 'ERROR';
+        });
+      })
+      .catch(function () {
+        return 'ERROR';
+      });
+  }
+
   function verifySignedPassKey(rawKey) {
     var upper = (rawKey || '').replace(/^\s+|\s+$/g, '').toUpperCase();
-    var m = /^TL-([A-Z0-9]{4})-([A-Z0-9]{4,10})-([A-Z0-9]{6})$/.exec(upper);
-    if (!m) return null;
-    if (signPassKeyPayload(m[1] + '-' + m[2]) !== m[3]) return null;
-    var expSec = parseInt(m[2], 36);
-    if (!isFinite(expSec) || expSec <= 0) return null;
-    return { key: upper, expiresAt: EPOCH_BASE_MS + expSec * 1000 };
+    var tlMatch = /^TL-([A-Z0-9]{4})-([A-Z0-9]{4,10})-([A-Z0-9]{6})$/.exec(upper);
+    if (tlMatch) {
+      if (signPassKeyPayload(tlMatch[1] + '-' + tlMatch[2]) !== tlMatch[3]) return null;
+      var tlSec = parseInt(tlMatch[2], 36);
+      if (!isFinite(tlSec) || tlSec <= 0) return null;
+      return { key: upper, expiresAt: EPOCH_BASE_MS + tlSec * 1000 };
+    }
+    var customMatch = /^([A-Z0-9]{1,16})-([A-Z0-9]{4,10})-([A-Z0-9]{6})$/.exec(upper);
+    if (customMatch) {
+      if (signPassKeyPayload(customMatch[1] + '-' + customMatch[2]) !== customMatch[3]) return null;
+      var cSec = parseInt(customMatch[2], 36);
+      if (!isFinite(cSec) || cSec <= 0) return null;
+      return { key: upper, expiresAt: EPOCH_BASE_MS + cSec * 1000 };
+    }
+    return null;
   }
 
   function restoreSession() {
@@ -115,7 +329,12 @@
       var raw = localStorage.getItem(SESSION_KEY);
       if (!raw) return;
       var parsed = JSON.parse(raw);
-      if (parsed && parsed.expiresAt && Date.now() < parsed.expiresAt) {
+      if (
+        parsed &&
+        parsed.expiresAt &&
+        Date.now() < parsed.expiresAt &&
+        (!parsed.deviceId || parsed.deviceId === MY_DEVICE_ID)
+      ) {
         state.unlocked = true;
         state.activeKey = parsed.key;
         state.expiresAt = parsed.expiresAt;
@@ -125,81 +344,171 @@
     } catch (e) {}
   }
 
+  function isBtnVisible(el) {
+    if (!el || typeof el.getBoundingClientRect !== 'function') return false;
+    var r = el.getBoundingClientRect();
+    if (r.width < 28 || r.height < 22) return false;
+    try {
+      var st = window.getComputedStyle(el);
+      if (st.display === 'none' || st.visibility === 'hidden' || st.opacity === '0') return false;
+    } catch (e) {}
+    return true;
+  }
+
+  function isBlockedTradeEl(el) {
+    if (!el) return true;
+    if (el.closest('#tl-root-host, header, nav, [class*="header"], [class*="navbar"], [class*="navigation"], [class*="main-menu"], [class*="left-menu"], [class*="modal"], [class*="popup"]')) {
+      return true;
+    }
+    var r = el.getBoundingClientRect();
+    if (r.top < 54) return true;
+    if (r.left < 72 && r.width < 110) return true;
+    var blockedRe = /deposit|withdraw|withdrawal|bonus|demo|promo|cashier|wallet|support|chat|profile|settings|tournament|top\s?up|account|refresh|reload|ডেপোজিট|উইথড্র|বোনাস|ডেমো/i;
+    var txt = [
+      el.innerText || '',
+      el.textContent || '',
+      el.getAttribute('aria-label') || '',
+      el.getAttribute('title') || '',
+      el.id || '',
+      typeof el.className === 'string' ? el.className : ''
+    ].join(' ');
+    return blockedRe.test(txt);
+  }
+
   function findSafeTradeButton(direction) {
-    var blockedRe = /deposit|withdraw|withdrawal|bonus|demo|promo|cashier|wallet|support|chat|profile|settings|tournament/i;
-    var buyRe = /(\bup\b|\bbuy\b|\bcall\b|\bhigher\b|call-btn|button--success)/i;
-    var sellRe = /(\bdown\b|\bsell\b|\bput\b|\blower\b|put-btn|button--danger)/i;
+    var buySel = '[data-trade-action="buy"], .call-btn, [class*="call-btn"], [class*="button--success"], [class*="btn-call"], [class*="up-btn"], [class*="buy-btn"]';
+    var sellSel = '[data-trade-action="sell"], .put-btn, [class*="put-btn"], [class*="button--danger"], [class*="btn-put"], [class*="down-btn"], [class*="sell-btn"]';
+    var explicitList = document.querySelectorAll(direction === 'UP' ? buySel : sellSel);
+    for (var k = 0; k < explicitList.length; k++) {
+      var ex = explicitList[k];
+      if (isBtnVisible(ex) && !isBlockedTradeEl(ex)) return ex;
+    }
+
+    var buyRe = /(\bup\b|\bbuy\b|\bcall\b|\bhigher\b|call-btn|button--success|btn-call|up-btn|buy-btn|উপরে|বাই|আপ)/i;
+    var sellRe = /(\bdown\b|\bsell\b|\bput\b|\blower\b|put-btn|button--danger|btn-put|down-btn|sell-btn|নিচে|সেল|ডাউন)/i;
     var targetRe = direction === 'UP' ? buyRe : sellRe;
 
-    var explicit = document.querySelector(
-      direction === 'UP'
-        ? '[data-trade-action="buy"], .call-btn, button.button--success'
-        : '[data-trade-action="sell"], .put-btn, button.button--danger'
-    );
-    if (explicit && !explicit.closest('#tl-root-host, header, nav, aside')) return explicit;
-
     var candidates = Array.prototype.slice.call(
-      document.querySelectorAll('button, [role="button"], a.btn, div[class*="trade"], div[class*="call"], div[class*="put"]')
+      document.querySelectorAll('button, [role="button"], a.btn, div[class*="btn"], div[class*="button"], div[class*="call"], div[class*="put"]')
     );
 
     for (var i = 0; i < candidates.length; i++) {
       var el = candidates[i];
-      if (el.closest('#tl-root-host, header, nav, aside, [class*="sidebar"], [class*="header"], [class*="nav"]')) continue;
-      var rect = el.getBoundingClientRect();
-      if (rect.width < 30 || rect.height < 24) continue;
-      var txt = (el.innerText || el.getAttribute('aria-label') || el.className || '').trim();
-      if (!txt || blockedRe.test(txt)) continue;
-      if (targetRe.test(txt)) return el;
+      if (!isBtnVisible(el) || isBlockedTradeEl(el)) continue;
+      var txt = [
+        el.innerText || '',
+        el.getAttribute('aria-label') || '',
+        el.getAttribute('title') || '',
+        typeof el.className === 'string' ? el.className : ''
+      ].join(' ').trim();
+      if (txt && targetRe.test(txt)) return el;
     }
+
+    var dealAreaCandidates = Array.prototype.slice.call(
+      document.querySelectorAll('[class*="trading"] button, [class*="deal"] button, [class*="sidebar"] button, aside button')
+    );
+    for (var m = 0; m < dealAreaCandidates.length; m++) {
+      var btn = dealAreaCandidates[m];
+      if (!isBtnVisible(btn) || isBlockedTradeEl(btn)) continue;
+      var br = btn.getBoundingClientRect();
+      if (br.left < window.innerWidth * 0.45 && br.top < window.innerHeight * 0.45) continue;
+      try {
+        var bg = window.getComputedStyle(btn).backgroundColor || '';
+        var rgb = /rgba?\((\d+),\s*(\d+),\s*(\d+)/.exec(bg);
+        if (rgb) {
+          var cr = parseInt(rgb[1], 10);
+          var cg = parseInt(rgb[2], 10);
+          var cb = parseInt(rgb[3], 10);
+          if (direction === 'UP' && cg > cr + 25 && cg > cb + 15) return btn;
+          if (direction === 'DOWN' && cr > cg + 25 && cr > cb + 15) return btn;
+        }
+      } catch (e) {}
+    }
+
     return null;
   }
 
+  function triggerSafeClick(el) {
+    if (!el || isBlockedTradeEl(el)) return false;
+    try {
+      var r = el.getBoundingClientRect();
+      var cx = r.left + r.width / 2;
+      var cy = r.top + r.height / 2;
+      var opts = { bubbles: true, cancelable: true, view: window, clientX: cx, clientY: cy };
+      if (typeof PointerEvent === 'function') {
+        el.dispatchEvent(new PointerEvent('pointerdown', opts));
+      }
+      el.dispatchEvent(new MouseEvent('mousedown', opts));
+      if (typeof PointerEvent === 'function') {
+        el.dispatchEvent(new PointerEvent('pointerup', opts));
+      }
+      el.dispatchEvent(new MouseEvent('mouseup', opts));
+      el.click();
+      return true;
+    } catch (e) {
+      try { el.click(); return true; } catch (e2) { return false; }
+    }
+  }
+
   restoreSession();
+  state.expanded = !state.unlocked;
 
   var scriptSrc = (document.currentScript && document.currentScript.src) || '';
   var originBase = scriptSrc ? scriptSrc.replace(/\/trade-lens-bot\.js.*$/, '') : '';
   var isJsDelivr = originBase.indexOf('cdn.jsdelivr.net') !== -1 && originBase.indexOf('/public') === -1;
   var LOGO_URL = (originBase || 'https://botr-wrys.vercel.app') + (isJsDelivr ? '/public/assets/aistudio/image_6afebafa.png' : '/assets/aistudio/image_6afebafa.png');
   var FALLBACK_SVG = '<svg width="26" height="26" viewBox="0 0 32 32" fill="none"><line x1="9" y1="6" x2="9" y2="26" stroke="#22d3ee" stroke-width="2"/><rect x="6.5" y="10" width="5" height="10" rx="1" fill="#22d3ee"/><line x1="16" y1="4" x2="16" y2="28" stroke="#a855f7" stroke-width="2"/><rect x="13.5" y="9" width="5" height="13" rx="1" fill="#a855f7"/><line x1="23" y1="8" x2="23" y2="24" stroke="#10b981" stroke-width="2"/><rect x="20.5" y="12" width="5" height="7" rx="1" fill="#10b981"/></svg>';
-  var ORB_IMG_HTML = '<img src="' + LOGO_URL + '" alt="TRADE LENS" draggable="false" style="width:56px;height:56px;border-radius:9999px;object-fit:cover;pointer-events:none"/>';
-  var HEADER_LOGO_HTML = '<img src="' + LOGO_URL + '" alt="TL" draggable="false" style="width:34px;height:34px;border-radius:8px;object-fit:cover;pointer-events:none"/>';
+  var ORB_IMG_HTML = '<img src="' + LOGO_URL + '" alt="TRADE LENS" draggable="false" style="position:relative;z-index:2;width:54px;height:54px;border-radius:9999px;object-fit:cover;pointer-events:none"/>';
+  var HEADER_LOGO_HTML = '<img src="' + LOGO_URL + '" alt="TL" draggable="false" style="position:relative;z-index:2;width:34px;height:34px;border-radius:8px;object-fit:cover;pointer-events:none"/>';
 
   var style = document.createElement('style');
   style.textContent = [
-    '#tl-root-host{position:fixed;inset:0;pointer-events:none;z-index:2147483647;font-family:system-ui,-apple-system,BlinkMacSystemFont,Segoe UI,sans-serif;color:#f1f5f9}',
-    '#tl-orb{position:fixed;left:24px;bottom:24px;width:64px;height:64px;border-radius:9999px;background:radial-gradient(circle at 30% 30%,#122042,#050914);border:2px solid #22d3ee;box-shadow:0 8px 28px rgba(34,211,238,0.45);display:flex;align-items:center;justify-content:center;cursor:grab;pointer-events:auto;user-select:none;touch-action:none;overflow:hidden}',
-    '#tl-orb:active{cursor:grabbing}',
-    '#tl-panel{position:fixed;width:min(368px,calc(100vw - 20px));max-height:calc(100vh - 96px);overflow-y:auto;background:linear-gradient(180deg,#162744 0%,#0d172c 48%,#070d1a 100%);border:1px solid rgba(95,137,196,0.38);border-radius:22px;box-shadow:0 28px 70px rgba(0,0,0,0.9),inset 0 1px 0 rgba(255,255,255,0.2);pointer-events:auto;overflow-x:hidden}',
-    '.tl-hdr{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:14px 16px;border-bottom:1px solid rgba(255,255,255,0.1)}',
-    '.tl-logo-box{width:38px;height:38px;border-radius:10px;border:1px solid rgba(34,211,238,0.4);background:#070d1a;display:flex;align-items:center;justify-content:center;overflow:hidden;flex-shrink:0;box-shadow:0 4px 12px rgba(0,0,0,0.6)}',
-    '.tl-bot-pill{background:linear-gradient(180deg,#ff4d4d,#dc2626);color:#fff;font-size:9px;font-weight:900;padding:2px 6px;border-radius:6px;letter-spacing:.06em;box-shadow:0 2px 8px rgba(239,68,68,0.45)}',
-    '.tl-pill-btn{border:1px solid rgba(255,255,255,0.14);background:#0b1324;color:#cbd5e1;border-radius:8px;padding:4px 8px;font-size:10px;font-weight:700;cursor:pointer;font-family:monospace}',
-    '.tl-status-locked{border:1px solid rgba(245,158,11,0.55);background:rgba(180,83,9,0.25);color:#fbbf24;border-radius:9999px;padding:4px 10px;font-size:10px;font-weight:800;font-family:monospace;letter-spacing:.06em}',
-    '.tl-status-active{border:1px solid rgba(16,185,129,0.55);background:rgba(16,185,129,0.16);color:#10b981;border-radius:9999px;padding:4px 10px;font-size:10px;font-weight:800;font-family:monospace;letter-spacing:.06em}',
-    '.tl-min-btn{width:28px;height:28px;border-radius:9999px;border:1px solid rgba(255,255,255,0.14);background:#0b1324;color:#cbd5e1;font-size:14px;font-weight:700;cursor:pointer;display:flex;align-items:center;justify-content:center}',
+    '#tl-root-host{position:fixed;inset:0;pointer-events:none;z-index:2147483647;font-family:system-ui,-apple-system,BlinkMacSystemFont,Segoe UI,sans-serif;color:#f1f5f9;perspective:1100px}',
+    '#tl-orb{position:fixed;left:24px;bottom:24px;width:64px;height:64px;border-radius:9999px;background:radial-gradient(circle at 28% 22%,rgba(56,189,248,0.36),#13254b 54%,#050a18 100%);border:2px solid #22d3ee;box-shadow:0 12px 32px rgba(34,211,238,0.48),0 4px 0 #040814,inset 0 2px 6px rgba(255,255,255,0.32);display:flex;align-items:center;justify-content:center;cursor:grab;pointer-events:auto;user-select:none;touch-action:none;overflow:visible;animation:tlOrbArrive .68s cubic-bezier(0.22,1,0.36,1) both}',
+    '#tl-orb::before{content:"";position:absolute;left:10px;right:10px;top:3px;height:16px;border-radius:9999px;background:linear-gradient(180deg,rgba(255,255,255,0.35),transparent);pointer-events:none;z-index:3}',
+    '#tl-orb::after{content:"";position:absolute;inset:-6px;border-radius:9999px;border:2px solid rgba(34,211,238,0.6);pointer-events:none;animation:tlOrbHalo 1.1s ease-out forwards}',
+    '#tl-orb:active{cursor:grabbing;transform:scale(0.95)}',
+    '@keyframes tlOrbArrive{0%{opacity:0;transform:translate3d(56px,56px,0) scale(0.18) rotate(-28deg)}66%{opacity:1;transform:translate3d(-4px,-4px,0) scale(1.1) rotate(5deg)}100%{opacity:1;transform:translate3d(0,0,0) scale(1) rotate(0deg)}}',
+    '@keyframes tlOrbHalo{0%{opacity:0.9;transform:scale(0.75)}100%{opacity:0;transform:scale(1.55)}}',
+    '@keyframes tlPanelIn{0%{opacity:0;transform:perspective(900px) rotateX(10deg) translateY(18px) scale(0.9)}100%{opacity:1;transform:perspective(900px) rotateX(0deg) translateY(0) scale(1)}}',
+    '@keyframes tlPopIn{0%{opacity:0;transform:translate(-50%,-44%) scale(0.86)}100%{opacity:1;transform:translate(-50%,-50%) scale(1)}}',
+    '@keyframes tlBarShrink{0%{width:100%}100%{width:0%}}',
+    '#tl-panel{position:fixed;width:min(372px,calc(100vw - 20px));max-height:calc(100vh - 96px);overflow-y:auto;background:radial-gradient(circle at 18% 8%,rgba(34,211,238,0.16),transparent 46%),radial-gradient(circle at 86% 92%,rgba(168,85,247,0.16),transparent 46%),linear-gradient(160deg,rgba(28,49,88,0.98) 0%,rgba(13,24,48,0.98) 48%,rgba(7,13,28,0.99) 100%);border:1px solid rgba(103,164,255,0.42);border-bottom:4px solid #030712;border-radius:22px;box-shadow:0 32px 74px rgba(0,0,0,0.92),0 0 40px rgba(34,211,238,0.14),inset 0 1.5px 0 rgba(255,255,255,0.28);pointer-events:auto;overflow-x:hidden;backdrop-filter:blur(16px)}',
+    '#tl-panel.tl-open-anim{animation:tlPanelIn .28s cubic-bezier(0.22,1,0.36,1) both}',
+    '.tl-prism{height:2px;width:100%;background:linear-gradient(90deg,transparent,#22d3ee 28%,#a855f7 68%,transparent);opacity:.9}',
+    '.tl-hdr{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:13px 16px;border-bottom:1px solid rgba(255,255,255,0.1);background:linear-gradient(180deg,rgba(255,255,255,0.04),transparent)}',
+    '.tl-logo-box{position:relative;width:40px;height:40px;border-radius:12px;border:1px solid rgba(56,189,248,0.55);background:radial-gradient(circle at 28% 22%,rgba(34,211,238,0.34),rgba(16,32,68,0.95) 58%,#070e1f 100%);display:flex;align-items:center;justify-content:center;overflow:hidden;flex-shrink:0;box-shadow:0 6px 16px rgba(0,0,0,0.65),0 0 18px rgba(34,211,238,0.25),inset 0 1px 1px rgba(255,255,255,0.35)}',
+    '.tl-logo-box::after{content:"";position:absolute;inset:0;background:linear-gradient(135deg,rgba(255,255,255,0.25) 0%,transparent 55%);pointer-events:none;z-index:3}',
+    '.tl-bot-pill{background:linear-gradient(180deg,#ff5757,#dc2626);border-bottom:1px solid #991b1b;color:#fff;font-size:9px;font-weight:900;padding:2px 6px;border-radius:6px;letter-spacing:.06em;box-shadow:0 2px 8px rgba(239,68,68,0.45),inset 0 1px 0 rgba(255,255,255,0.3)}',
+    '.tl-pill-btn{border:1px solid rgba(255,255,255,0.16);background:linear-gradient(180deg,#162646,#0a1326);color:#e2e8f0;border-radius:8px;padding:4px 8px;font-size:10px;font-weight:700;cursor:pointer;font-family:monospace;box-shadow:0 2px 0 #040812,inset 0 1px 0 rgba(255,255,255,0.16)}',
+    '.tl-pill-btn:active{transform:translateY(1px)}',
+    '.tl-status-locked{border:1px solid rgba(245,158,11,0.55);background:linear-gradient(180deg,rgba(245,158,11,0.25),rgba(146,64,14,0.3));color:#fbbf24;border-radius:9999px;padding:4px 10px;font-size:10px;font-weight:800;font-family:monospace;letter-spacing:.06em;box-shadow:inset 0 1px 0 rgba(255,255,255,0.18)}',
+    '.tl-status-active{border:1px solid rgba(16,185,129,0.55);background:linear-gradient(180deg,rgba(16,185,129,0.25),rgba(6,95,70,0.3));color:#34d399;border-radius:9999px;padding:4px 10px;font-size:10px;font-weight:800;font-family:monospace;letter-spacing:.06em;box-shadow:inset 0 1px 0 rgba(255,255,255,0.18)}',
+    '.tl-min-btn{width:28px;height:28px;border-radius:9999px;border:1px solid rgba(255,255,255,0.16);background:linear-gradient(180deg,#162646,#0a1326);color:#e2e8f0;font-size:14px;font-weight:700;cursor:pointer;display:flex;align-items:center;justify-content:center;box-shadow:0 2px 0 #040812,inset 0 1px 0 rgba(255,255,255,0.18)}',
+    '.tl-min-btn:active{transform:translateY(1px)}',
     '.tl-body{padding:14px 16px;display:flex;flex-direction:column;gap:14px}',
-    '.tl-gate-card{display:flex;align-items:center;justify-content:space-between;border:1px solid rgba(255,255,255,0.1);background:rgba(7,13,26,0.82);border-radius:14px;padding:11px 14px;box-shadow:inset 0 2px 8px rgba(0,0,0,0.65)}',
-    '.tl-paste-btn{border:1px solid rgba(34,211,238,0.45);background:#0d2a3d;color:#67e8f9;border-radius:8px;padding:4px 10px;font-size:11px;font-weight:700;cursor:pointer}',
-    '.tl-paste-btn:hover{background:#123852}',
-    '.tl-sq-btn{width:40px;height:40px;border-radius:11px;border:1px solid rgba(255,255,255,0.12);background:#0c1629;color:#cbd5e1;font-size:14px;font-weight:700;cursor:pointer;box-shadow:0 3px 0 #040812;flex-shrink:0}',
+    '.tl-gate-card{display:flex;align-items:center;justify-content:space-between;border:1px solid rgba(56,189,248,0.26);background-color:#091326;background-image:radial-gradient(circle at 85% 15%,rgba(34,211,238,0.16),transparent 55%),radial-gradient(circle at 12% 88%,rgba(168,85,247,0.16),transparent 52%),linear-gradient(rgba(148,163,184,0.05) 1px,transparent 1px),linear-gradient(90deg,rgba(148,163,184,0.05) 1px,transparent 1px);background-size:100% 100%,100% 100%,14px 14px,14px 14px;border-radius:15px;padding:11px 14px;box-shadow:inset 0 3px 12px rgba(0,0,0,0.82),inset 0 -1px 0 rgba(103,232,249,0.2),0 1px 0 rgba(255,255,255,0.08)}',
+    '.tl-paste-btn{border:1px solid rgba(34,211,238,0.48);background:linear-gradient(180deg,#143a54,#0a2034);color:#67e8f9;border-radius:8px;padding:4px 10px;font-size:11px;font-weight:700;cursor:pointer;box-shadow:0 2px 0 #040c18,inset 0 1px 0 rgba(255,255,255,0.18)}',
+    '.tl-paste-btn:hover{filter:brightness(1.1)}',
+    '.tl-sq-btn{width:40px;height:40px;border-radius:11px;border:1px solid rgba(103,164,255,0.22);background:linear-gradient(180deg,#152444,#0a1326);color:#e2e8f0;font-size:14px;font-weight:700;cursor:pointer;box-shadow:0 3px 0 #040812,inset 0 1px 0 rgba(255,255,255,0.14);flex-shrink:0}',
     '.tl-sq-btn:active{transform:translateY(2px)}',
-    '.tl-key-in{flex:1;min-width:0;height:40px;border-radius:11px;border:1px solid rgba(255,255,255,0.1);background:#060b16;color:#fff;text-align:center;font-family:monospace;font-size:12px;padding:0 10px;box-shadow:inset 0 2px 8px rgba(0,0,0,0.75);outline:none}',
+    '.tl-key-in{flex:1;min-width:0;height:40px;border-radius:11px;border:1px solid rgba(56,189,248,0.24);background-color:#081124;background-image:linear-gradient(rgba(148,163,184,0.04) 1px,transparent 1px),linear-gradient(90deg,rgba(148,163,184,0.04) 1px,transparent 1px);background-size:12px 12px;color:#fff;text-align:center;font-family:monospace;font-size:12px;padding:0 10px;box-shadow:inset 0 3px 10px rgba(0,0,0,0.8),inset 0 -1px 0 rgba(56,189,248,0.18);outline:none}',
     '.tl-key-in:focus{border-color:#22d3ee}',
     '.tl-grid6{display:grid;grid-template-columns:repeat(6,1fr);gap:6px;margin-top:8px}',
     '.tl-grid5{display:grid;grid-template-columns:repeat(5,1fr);gap:6px;margin-top:8px}',
-    '.tl-keycap{border:1px solid rgba(255,255,255,0.1);background:#0d182d;color:#e2e8f0;border-radius:11px;padding:8px 0;font-family:monospace;font-size:11px;font-weight:800;cursor:pointer;box-shadow:0 3px 0 #040812;transition:all .14s}',
-    '.tl-keycap:hover{border-color:rgba(34,211,238,0.55)}',
-    '.tl-keycap:active{transform:translateY(2px)}',
-    '.tl-keycap.active{border-color:#67e8f9;background:linear-gradient(180deg,#4be8ff,#0ea5e9);color:#04101f;box-shadow:0 3px 0 #0369a1,0 0 16px rgba(34,211,238,0.45)}',
-    '.tl-keycap.cnt-active{border-color:#c084fc;background:linear-gradient(180deg,#a855f7,#7e22ce);color:#fff;box-shadow:0 3px 0 #581c87,0 0 14px rgba(168,85,247,0.4)}',
-    '.tl-cta{width:100%;border:1px solid rgba(126,243,255,0.7);background:linear-gradient(180deg,#6df1ff 0%,#34dcfa 50%,#11b5dc 100%);color:#04101f;border-radius:15px;padding:12px 14px;font-size:13px;font-weight:900;letter-spacing:.04em;cursor:pointer;box-shadow:0 4px 0 #0881a3,0 10px 26px rgba(34,211,238,0.38)}',
-    '.tl-cta:active{transform:translateY(2px)}',
+    '.tl-keycap{border:1px solid rgba(103,164,255,0.18);background:linear-gradient(180deg,#142342,#0b152b);color:#e2e8f0;border-radius:11px;padding:8px 0;font-family:monospace;font-size:11px;font-weight:800;cursor:pointer;box-shadow:0 3px 0 #040812,inset 0 1px 0 rgba(255,255,255,0.12);transition:all .14s}',
+    '.tl-keycap:hover{border-color:rgba(34,211,238,0.6)}',
+    '.tl-keycap:active{transform:translateY(2px);box-shadow:0 1px 0 #040812}',
+    '.tl-keycap.active{border-color:#67e8f9;background:linear-gradient(180deg,#4be8ff,#0ea5e9);color:#04101f;box-shadow:0 3px 0 #0369a1,0 0 16px rgba(34,211,238,0.45),inset 0 1px 0 rgba(255,255,255,0.45)}',
+    '.tl-keycap.cnt-active{border-color:#c084fc;background:linear-gradient(180deg,#a855f7,#7e22ce);color:#fff;box-shadow:0 3px 0 #581c87,0 0 14px rgba(168,85,247,0.4),inset 0 1px 0 rgba(255,255,255,0.35)}',
+    '.tl-cta{width:100%;border:1px solid rgba(126,243,255,0.75);background:linear-gradient(180deg,#7cf3ff 0%,#34dcfa 48%,#0ea5ce 100%);color:#04101f;border-radius:15px;padding:12px 14px;font-size:13px;font-weight:900;letter-spacing:.04em;cursor:pointer;box-shadow:0 4px 0 #087a99,0 12px 28px rgba(34,211,238,0.4),inset 0 1.5px 0 rgba(255,255,255,0.55)}',
+    '.tl-cta:active{transform:translateY(2px);box-shadow:0 2px 0 #087a99}',
     '.tl-cta:disabled{opacity:.5;cursor:not-allowed}',
-    '.tl-ftr{border-top:1px solid rgba(255,255,255,0.1);background:rgba(6,11,22,0.75);padding:10px;text-align:center;font-family:monospace;font-size:10px;font-weight:700;letter-spacing:.18em;color:#8ea4c8}',
+    '.tl-ftr{border-top:1px solid rgba(255,255,255,0.1);background:linear-gradient(180deg,rgba(8,15,32,0.85),rgba(5,9,20,0.95));padding:10px;text-align:center;font-family:monospace;font-size:10px;font-weight:700;letter-spacing:.18em;color:#8ab4e8}',
     '#tl-laser{position:fixed;left:0;right:0;top:0;height:4px;background:linear-gradient(90deg,transparent,#22d3ee,#a855f7,#22d3ee,transparent);box-shadow:0 0 24px 6px rgba(34,211,238,0.75);display:none;pointer-events:none;z-index:2147483647}',
     '@keyframes tlSweep{0%{transform:translateY(-20px);opacity:0}10%{opacity:1}90%{opacity:1}100%{transform:translateY(100vh);opacity:0}}',
     '#tl-laser.run{display:block;animation:tlSweep 2s ease-in-out forwards}',
-    '#tl-popup{position:fixed;left:50%;top:50%;transform:translate(-50%,-50%);min-width:290px;padding:22px 26px;border-radius:18px;background:#090f1d;border:2px solid #22d3ee;box-shadow:0 25px 60px rgba(0,0,0,0.88);text-align:center;pointer-events:auto;display:none}'
+    '#tl-popup{position:fixed;left:50%;top:50%;transform:translate(-50%,-50%);min-width:290px;padding:22px 26px;border-radius:18px;background:linear-gradient(160deg,#132242,#081022);border:2px solid #22d3ee;box-shadow:0 25px 60px rgba(0,0,0,0.88),inset 0 1px 0 rgba(255,255,255,0.2);text-align:center;pointer-events:auto;display:none;animation:tlPopIn .22s cubic-bezier(0.22,1,0.36,1) both;overflow:hidden}'
   ].join('');
   document.head.appendChild(style);
 
@@ -217,6 +526,16 @@
   var laser = document.getElementById('tl-laser');
   var popup = document.getElementById('tl-popup');
 
+  if (!playStartupChime()) {
+    var wakeAudio = function () {
+      playStartupChime();
+      window.removeEventListener('pointerdown', wakeAudio);
+      window.removeEventListener('keydown', wakeAudio);
+    };
+    window.addEventListener('pointerdown', wakeAudio, { once: true });
+    window.addEventListener('keydown', wakeAudio, { once: true });
+  }
+
   function bindImgFallbacks() {
     var orbImg = orb.querySelector('img');
     if (orbImg) {
@@ -229,6 +548,22 @@
     }
   }
 
+  function finishUnlock(keyStr, expiresAt) {
+    state.verifying = false;
+    state.errorMsg = '';
+    state.unlocked = true;
+    state.activeKey = keyStr;
+    state.expiresAt = expiresAt;
+    markKeyUsedLocally(keyStr, MY_DEVICE_ID);
+    localStorage.setItem(
+      SESSION_KEY,
+      JSON.stringify({ key: keyStr, expiresAt: expiresAt, deviceId: MY_DEVICE_ID })
+    );
+    playFx(587, 1046, 0.14);
+    speakBn('পাস কী সফলভাবে যাচাই হয়েছে। এই ডিভাইসের জন্য ট্রেড লেন্স আনলক করা হয়েছে।');
+    renderPanel();
+  }
+
   function tryUnlock(rawVal) {
     var val = (rawVal || '').trim();
     state.keyInput = val;
@@ -237,59 +572,121 @@
       renderPanel();
       return;
     }
-    var found = null;
-    for (var i = 0; i < PASSKEYS.length; i++) {
-      if (
-        PASSKEYS[i].key === val ||
-        (PASSKEYS[i].key.indexOf('TL-') === 0 && PASSKEYS[i].key.toUpperCase() === val.toUpperCase())
-      ) {
-        found = PASSKEYS[i];
-        break;
-      }
-    }
-    if (!found) {
-      found = verifySignedPassKey(val);
-    }
-    if (!found) {
-      state.errorMsg = 'পাস কী সঠিক নয়।';
+    if (isKeyUsedLocally(val)) {
+      state.errorMsg = 'এই পাস কী-টি ইতিমধ্যে একবার ব্যবহার করা হয়েছে — আর ব্যবহার করা যাবে না।';
       playFx(240, 160, 0.12);
       renderPanel();
       return;
     }
-    if (Date.now() >= found.expiresAt) {
-      state.errorMsg = 'পাস কী-এর মেয়াদ শেষ হয়ে গেছে।';
-      playFx(240, 160, 0.12);
-      renderPanel();
-      return;
-    }
+    if (state.verifying) return;
+    state.verifying = true;
     state.errorMsg = '';
-    state.unlocked = true;
-    state.activeKey = found.key;
-    state.expiresAt = found.expiresAt;
-    localStorage.setItem(SESSION_KEY, JSON.stringify({ key: found.key, expiresAt: found.expiresAt }));
-    playFx(587, 1046, 0.14);
-    speakBn('পাস কী সফলভাবে যাচাই হয়েছে। ট্রেড লেন্স আনলক করা হয়েছে।');
     renderPanel();
+
+    Promise.all([fetchFirestorePassKey(val), fetchFirestoreClaim(val)]).then(function (results) {
+      var cloudRes = results[0];
+      var claimRes = results[1];
+
+      if (claimRes && claimRes.status === 'CLAIMED') {
+        state.verifying = false;
+        markKeyUsedLocally(val, claimRes.deviceId);
+        state.errorMsg = 'এই পাস কী-টি ইতিমধ্যে একবার ব্যবহার করা হয়েছে। অন্য ডিভাইসে বা দ্বিতীয়বার ব্যবহার করা যাবে না।';
+        playFx(240, 160, 0.12);
+        renderPanel();
+        return;
+      }
+
+      if (cloudRes && cloudRes.status === 'FOUND') {
+        var rec = cloudRes.record;
+        if (rec.revoked) {
+          state.verifying = false;
+          state.errorMsg = 'অ্যাডমিন কর্তৃক এই পাস কী-টি বাতিল (Revoked) করা হয়েছে।';
+          playFx(240, 160, 0.12);
+          renderPanel();
+          return;
+        }
+        if (Date.now() >= rec.expiresAt) {
+          state.verifying = false;
+          state.errorMsg = 'পাস কী-এর মেয়াদ শেষ হয়ে গেছে।';
+          playFx(240, 160, 0.12);
+          renderPanel();
+          return;
+        }
+        claimFirestorePassKey(rec.key).then(function (claimStatus) {
+          state.verifying = false;
+          if (claimStatus === 'ALREADY_CLAIMED') {
+            markKeyUsedLocally(rec.key, MY_DEVICE_ID);
+            state.errorMsg = 'এই পাস কী-টি ইতিমধ্যে অন্য ডিভাইসে ব্যবহার করা হয়েছে।';
+            playFx(240, 160, 0.12);
+            renderPanel();
+            return;
+          }
+          finishUnlock(rec.key, rec.expiresAt);
+        });
+        return;
+      }
+
+      state.verifying = false;
+      var found = null;
+      for (var i = 0; i < PASSKEYS.length; i++) {
+        if (
+          PASSKEYS[i].key === val ||
+          PASSKEYS[i].key.toUpperCase() === val.toUpperCase()
+        ) {
+          found = PASSKEYS[i];
+          break;
+        }
+      }
+      if (!found) {
+        found = verifySignedPassKey(val);
+      }
+      if (!found) {
+        state.errorMsg = 'পাস কী সঠিক নয়।';
+        playFx(240, 160, 0.12);
+        renderPanel();
+        return;
+      }
+      if (Date.now() >= found.expiresAt) {
+        state.errorMsg = 'পাস কী-এর মেয়াদ শেষ হয়ে গেছে।';
+        playFx(240, 160, 0.12);
+        renderPanel();
+        return;
+      }
+      finishUnlock(found.key, found.expiresAt);
+    });
   }
 
+  var wasPanelOpen = false;
+  var popupTimer = null;
+
   function renderPanel() {
+    var justOpened = state.expanded && !wasPanelOpen;
+    wasPanelOpen = state.expanded;
     panel.style.display = state.expanded ? 'block' : 'none';
+    if (justOpened) {
+      panel.classList.remove('tl-open-anim');
+      void panel.offsetWidth;
+      panel.classList.add('tl-open-anim');
+    }
     if (state.cooldown > 0) {
-      orb.innerHTML = '<span style="font-family:monospace;font-size:20px;font-weight:800;color:#22d3ee">' + state.cooldown + 's</span>';
+      orb.innerHTML = '<span style="position:relative;z-index:2;font-family:monospace;font-size:20px;font-weight:800;color:#22d3ee">' + state.cooldown + 's</span>';
+    } else if (state.scanning) {
+      orb.innerHTML = '<span style="position:relative;z-index:2;font-family:monospace;font-size:11px;font-weight:900;color:#22d3ee">SCAN</span>';
     } else {
       orb.innerHTML = ORB_IMG_HTML;
     }
 
     var hdrHtml =
+      '<div class="tl-prism"></div>' +
       '<div class="tl-hdr">' +
         '<div style="display:flex;align-items:center;gap:10px;min-width:0">' +
           '<div class="tl-logo-box">' + HEADER_LOGO_HTML + '</div>' +
           '<div style="min-width:0">' +
             '<div style="display:flex;align-items:center;gap:6px">' +
-              '<span style="font-size:14px;font-weight:800;color:#fff;letter-spacing:-0.02em">TRADE <span style="color:#22d3ee">LENS</span></span>' +
+              '<span style="font-size:14px;font-weight:800;color:#fff;letter-spacing:-0.02em;text-shadow:0 1px 2px rgba(0,0,0,0.8)">TRADE <span style="color:#22d3ee">LENS</span></span>' +
               '<span class="tl-bot-pill">BOT</span>' +
             '</div>' +
-            '<div style="font-family:monospace;font-size:9px;font-weight:700;letter-spacing:.14em;color:#7c93b5;margin-top:2px">TRADELENS ENGINE</div>' +
+            '<div style="font-family:monospace;font-size:9px;font-weight:700;letter-spacing:.14em;color:#8ab4e8;margin-top:2px">TRADELENS 3D ENGINE</div>' +
           '</div>' +
         '</div>' +
         '<div style="display:flex;align-items:center;gap:6px;flex-shrink:0">' +
@@ -299,19 +696,19 @@
         '</div>' +
       '</div>';
 
-    var leftStr = state.unlocked ? formatLeft(state.expiresAt - Date.now()) : 'Auth Required';
+    var leftStr = state.unlocked ? formatLeft(state.expiresAt - Date.now()) : '1-Device Lock';
     var gateCardHtml =
       '<div class="tl-gate-card">' +
         '<div>' +
-          '<div style="font-family:monospace;font-size:9px;font-weight:700;letter-spacing:.12em;color:#7c93b5">BOT ENGINE</div>' +
-          '<div style="font-size:14px;font-weight:800;color:#22d3ee;margin-top:2px">TRADE LENS</div>' +
+          '<div style="font-family:monospace;font-size:9px;font-weight:700;letter-spacing:.12em;color:#8ab4e8">BOT ENGINE</div>' +
+          '<div style="font-size:14px;font-weight:800;color:#22d3ee;margin-top:2px;text-shadow:0 0 8px rgba(34,211,238,0.35)">TRADE LENS</div>' +
         '</div>' +
         '<div style="text-align:right">' +
-          '<div style="font-family:monospace;font-size:9px;font-weight:700;letter-spacing:.12em;color:#7c93b5">' +
+          '<div style="font-family:monospace;font-size:9px;font-weight:700;letter-spacing:.12em;color:#8ab4e8">' +
             '<span style="display:inline-block;width:6px;height:6px;border-radius:9999px;background:' + (state.unlocked ? '#10b981' : '#60a5fa') + ';margin-right:5px"></span>' +
             (state.unlocked ? 'SESSION LIVE' : 'LICENSE GATE') +
           '</div>' +
-          '<div id="tl-timer" style="font-family:monospace;font-size:12px;font-weight:800;color:' + (state.unlocked ? '#10b981' : '#fff') + ';margin-top:2px">' + leftStr + '</div>' +
+          '<div id="tl-timer" style="font-family:monospace;font-size:12px;font-weight:800;color:' + (state.unlocked ? '#34d399' : '#fff') + ';margin-top:2px">' + leftStr + '</div>' +
         '</div>' +
       '</div>';
 
@@ -326,7 +723,7 @@
           gateCardHtml +
           '<div>' +
             '<div style="display:flex;align-items:center;justify-content:space-between">' +
-              '<span style="font-family:monospace;font-size:10px;font-weight:700;letter-spacing:.1em;color:#8ea4c8">LICENCE KEY</span>' +
+              '<span style="font-family:monospace;font-size:10px;font-weight:700;letter-spacing:.1em;color:#8ea4c8">LICENCE KEY (1-USE)</span>' +
               '<button id="tl-paste-top" class="tl-paste-btn">Paste Licence</button>' +
             '</div>' +
             '<div style="display:flex;align-items:center;gap:8px;margin-top:8px">' +
@@ -343,7 +740,7 @@
             '</div>' +
             '<div class="tl-grid6">' + tfHtml + '</div>' +
           '</div>' +
-          '<button id="tl-unlock" class="tl-cta">⚡ VERIFY &amp; START BOT</button>' +
+          '<button id="tl-unlock" class="tl-cta" ' + (state.verifying ? 'disabled' : '') + '>' + (state.verifying ? 'VERIFYING...' : '⚡ VERIFY &amp; START BOT') + '</button>' +
         '</div>';
     } else {
       var cntHtml = COUNTS.map(function (c) {
@@ -353,9 +750,9 @@
       bodyHtml =
         '<div class="tl-body">' +
           gateCardHtml +
-          '<div style="display:grid;grid-template-columns:1fr 1fr;gap:6px;background:#060b16;border:1px solid rgba(255,255,255,0.1);border-radius:12px;padding:4px">' +
-            '<button id="tl-auto-on" style="border:none;border-radius:9px;padding:7px;font-size:11px;font-weight:800;cursor:pointer;' + (state.autoTrade ? 'background:#10b981;color:#04101f' : 'background:transparent;color:#94a3b8') + '">অটো ট্রেড: ON</button>' +
-            '<button id="tl-auto-off" style="border:none;border-radius:9px;padding:7px;font-size:11px;font-weight:800;cursor:pointer;' + (!state.autoTrade ? 'background:#a855f7;color:#fff' : 'background:transparent;color:#94a3b8') + '">অটো ট্রেড: OFF</button>' +
+          '<div style="display:grid;grid-template-columns:1fr 1fr;gap:6px;background:#081124;border:1px solid rgba(56,189,248,0.22);border-radius:12px;padding:4px;box-shadow:inset 0 2px 8px rgba(0,0,0,0.75)">' +
+            '<button id="tl-auto-on" style="border:none;border-radius:9px;padding:7px;font-size:11px;font-weight:800;cursor:pointer;' + (state.autoTrade ? 'background:linear-gradient(180deg,#34d399,#10b981);color:#04101f;box-shadow:0 2px 0 #047857' : 'background:transparent;color:#94a3b8') + '">অটো ট্রেড: ON</button>' +
+            '<button id="tl-auto-off" style="border:none;border-radius:9px;padding:7px;font-size:11px;font-weight:800;cursor:pointer;' + (!state.autoTrade ? 'background:linear-gradient(180deg,#c084fc,#9333ea);color:#fff;box-shadow:0 2px 0 #581c87' : 'background:transparent;color:#94a3b8') + '">অটো ট্রেড: OFF</button>' +
           '</div>' +
           '<div>' +
             '<div style="display:flex;align-items:center;justify-content:space-between">' +
@@ -475,6 +872,7 @@
   }
 
   function runScan(tf, count) {
+    state.expanded = false;
     state.scanning = true;
     renderPanel();
     laser.classList.remove('run');
@@ -489,12 +887,12 @@
       var isUp = dir === 'UP';
 
       if (state.autoTrade) {
-        var targetBtn = findSafeTradeButton(dir);
         for (var t = 0; t < count; t++) {
           (function (idx) {
             setTimeout(function () {
               playFx(980, 1480, 0.06);
-              if (targetBtn) targetBtn.click();
+              var targetBtn = findSafeTradeButton(dir);
+              if (targetBtn) triggerSafeClick(targetBtn);
             }, idx * 260);
           })(t);
         }
@@ -505,6 +903,9 @@
         ? 'সিগন্যাল পাওয়া গেছে: আপ বা বাই।'
         : 'সিগন্যাল পাওয়া গেছে: ডাউন বা সেল।');
 
+      if (popupTimer) clearTimeout(popupTimer);
+      popup.style.display = 'none';
+      void popup.offsetWidth;
       popup.style.display = 'block';
       popup.style.borderColor = isUp ? '#10b981' : '#ef4444';
       popup.innerHTML =
@@ -513,25 +914,75 @@
           (isUp ? 'UP (BUY / CALL)' : 'DOWN (SELL / PUT)') +
         '</div>' +
         '<div style="font-size:12px;color:#cbd5e1;margin:8px 0 12px">' +
-          (state.autoTrade ? 'অটো ট্রেড সম্পন্ন হয়েছে' : 'ম্যানুয়ালি এন্ট্রি নিন') +
+          (state.autoTrade ? 'অটো ট্রেড চালু আছে — এন্ট্রি হচ্ছে' : 'ম্যানুয়ালি এন্ট্রি নিন') +
         '</div>' +
-        '<button id="tl-pop-close" class="tl-cta" style="padding:8px 18px;width:auto">ঠিক আছে</button>';
-      document.getElementById('tl-pop-close').onclick = function () { popup.style.display = 'none'; };
+        '<button id="tl-pop-close" class="tl-cta" style="padding:8px 18px;width:auto">ঠিক আছে</button>' +
+        '<div style="margin-top:12px;height:3px;width:100%;background:rgba(255,255,255,0.1);border-radius:9999px;overflow:hidden">' +
+          '<div style="height:100%;background:' + (isUp ? '#10b981' : '#ef4444') + ';animation:tlBarShrink 3s linear forwards"></div>' +
+        '</div>';
+      document.getElementById('tl-pop-close').onclick = function () {
+        if (popupTimer) clearTimeout(popupTimer);
+        popup.style.display = 'none';
+      };
+      popupTimer = setTimeout(function () {
+        popup.style.display = 'none';
+      }, 3000);
 
       state.cooldown = 5;
       renderPanel();
     }, 2050);
   }
 
+  var tickCount = 0;
   setInterval(function () {
+    tickCount += 1;
     if (state.unlocked && Date.now() >= state.expiresAt) {
       state.unlocked = false;
       state.activeKey = null;
       state.expiresAt = 0;
+      state.errorMsg = 'পাস কী-এর মেয়াদ শেষ হয়ে গেছে — অটো লক হয়েছে।';
       localStorage.removeItem(SESSION_KEY);
       speakBn('আপনার পাস কী-এর মেয়াদ শেষ হয়ে গেছে। সিস্টেম লক করা হয়েছে।');
       renderPanel();
       return;
+    }
+    if (state.unlocked && state.activeKey && tickCount % 15 === 0) {
+      Promise.all([
+        fetchFirestorePassKey(state.activeKey),
+        fetchFirestoreClaim(state.activeKey)
+      ]).then(function (resArr) {
+        var cloudRes = resArr[0];
+        var claimRes = resArr[1];
+        if (claimRes && claimRes.status === 'CLAIMED' && claimRes.deviceId !== MY_DEVICE_ID) {
+          state.unlocked = false;
+          state.activeKey = null;
+          state.expiresAt = 0;
+          state.errorMsg = 'এই পাস কী-টি অন্য ডিভাইসে ব্যবহৃত হওয়ায় লক করা হয়েছে।';
+          localStorage.removeItem(SESSION_KEY);
+          speakBn('অন্য ডিভাইসে ব্যবহৃত হওয়ায় সিস্টেম লক করা হয়েছে।');
+          renderPanel();
+          return;
+        }
+        if (cloudRes && cloudRes.status === 'FOUND') {
+          if (cloudRes.record.revoked || Date.now() >= cloudRes.record.expiresAt) {
+            state.unlocked = false;
+            state.activeKey = null;
+            state.expiresAt = 0;
+            state.errorMsg = cloudRes.record.revoked
+              ? 'অ্যাডমিন কর্তৃক পাস কী বাতিল করা হয়েছে।'
+              : 'পাস কী-এর মেয়াদ শেষ হয়ে গেছে।';
+            localStorage.removeItem(SESSION_KEY);
+            speakBn('আপনার পাস কী বাতিল বা মেয়াদোত্তীর্ণ হয়েছে। সিস্টেম লক করা হয়েছে।');
+            renderPanel();
+          } else if (cloudRes.record.expiresAt !== state.expiresAt) {
+            state.expiresAt = cloudRes.record.expiresAt;
+            localStorage.setItem(
+              SESSION_KEY,
+              JSON.stringify({ key: state.activeKey, expiresAt: state.expiresAt, deviceId: MY_DEVICE_ID })
+            );
+          }
+        }
+      });
     }
     if (state.cooldown > 0) {
       state.cooldown -= 1;
@@ -542,19 +993,25 @@
     }
   }, 1000);
 
-  var dragging = false, moved = false, startX = 0, startY = 0, origLeft = 24, origTop = window.innerHeight - 88;
+  var dragging = false, moved = false, startX = 0, startY = 0, origLeft = Math.max(12, window.innerWidth - 88), origTop = Math.max(12, window.innerHeight - 88);
   function applyPos(x, y) {
     var clampedX = Math.max(8, Math.min(window.innerWidth - 72, x));
     var clampedY = Math.max(8, Math.min(window.innerHeight - 72, y));
     orb.style.left = clampedX + 'px';
     orb.style.top = clampedY + 'px';
     orb.style.bottom = 'auto';
-    var pw = Math.min(368, window.innerWidth - 20);
-    panel.style.left = Math.min(window.innerWidth - pw - 10, Math.max(10, clampedX)) + 'px';
+    var pw = Math.min(372, window.innerWidth - 20);
+    panel.style.left = Math.max(10, Math.min(window.innerWidth - pw - 10, clampedX - pw + 64)) + 'px';
     panel.style.top = clampedY > window.innerHeight / 2 ? 'auto' : (clampedY + 74) + 'px';
     panel.style.bottom = clampedY > window.innerHeight / 2 ? (window.innerHeight - clampedY + 12) + 'px' : 'auto';
   }
   applyPos(origLeft, origTop);
+
+  window.__TRADE_LENS_OPEN__ = function () {
+    playStartupChime();
+    state.expanded = !state.expanded;
+    renderPanel();
+  };
 
   orb.addEventListener('pointerdown', function (e) {
     dragging = true;

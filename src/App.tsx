@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AdminPanel } from './components/AdminPanel';
 import { BotControlPanel } from './components/BotControlPanel';
 import { DraggableFloatingOrb } from './components/DraggableFloatingOrb';
@@ -17,17 +17,41 @@ import {
   TradeCount,
   TradeExecutionRecord
 } from './types/trading';
+import { User } from 'firebase/auth';
+import {
+  ADMIN_BOOTSTRAP_EMAIL,
+  checkPassKeyClaimInFirestore,
+  claimPassKeyInFirestore,
+  deletePassKeyFromFirestore,
+  isAuthorizedAdminUser,
+  isValidPasskeyId,
+  normalizePasskeyId,
+  PassKeyClaimInfo,
+  renewPassKeyInFirestore,
+  revokePassKeyInFirestore,
+  savePassKeyToFirestore,
+  signInAdminWithGoogle,
+  signOutAdminGoogle,
+  subscribeAdminPassKeys,
+  subscribeAuthState,
+  subscribePasskeyClaimsByIds,
+  verifyPassKeyInFirestore
+} from './firebase';
 import { TRANSLATIONS } from './utils/i18n';
 import {
+  getOrCreateDeviceId,
   getPassKeyStatus,
+  isPasskeyUsedLocally,
   loadActiveSession,
   loadAdminSettings,
   loadPassKeys,
   loadTradeHistory,
+  markPasskeyUsedLocally,
   saveActiveSession,
   saveAdminSettings,
   savePassKeys,
   saveTradeHistory,
+  unmarkPasskeyUsedLocally,
   verifySignedPassKey
 } from './utils/passkeyStorage';
 import { BN_VOICE_MESSAGES, speakBengali } from './utils/speech';
@@ -76,12 +100,19 @@ export default function App() {
   const [adminSettings, setAdminSettings] = useState<AdminSettings>(() => loadAdminSettings());
   const [trades, setTrades] = useState<TradeExecutionRecord[]>(() => loadTradeHistory());
 
-  // Admin Session State
+  // Admin Session & Firebase Cloud Sync State
   const [isAdminAuthed, setIsAdminAuthed] = useState(false);
+  const [cloudUser, setCloudUser] = useState<User | null>(null);
+  const [cloudAuthLoading, setCloudAuthLoading] = useState(false);
+  const [cloudAuthError, setCloudAuthError] = useState<string | null>(null);
+  const [passkeyClaims, setPasskeyClaims] = useState<Record<string, PassKeyClaimInfo>>({});
+  const [deviceId] = useState<string>(() => getOrCreateDeviceId());
+  const cloudSyncActive = isAuthorizedAdminUser(cloudUser);
 
   // Lock & Error Feedback
   const [expiredReason, setExpiredReason] = useState(false);
   const [lockError, setLockError] = useState<string | null>(null);
+  const [isVerifyingKey, setIsVerifyingKey] = useState(false);
 
   // Bot Workflow State
   const [selectedTimeframe, setSelectedTimeframe] = useState<Timeframe | null>(null);
@@ -120,6 +151,112 @@ export default function App() {
     saveTradeHistory(trades);
   }, [trades]);
 
+  // Listen to Firebase Auth state
+  useEffect(() => {
+    const unsub = subscribeAuthState((user) => {
+      setCloudUser(user);
+      if (user && !isAuthorizedAdminUser(user)) {
+        setCloudAuthError(
+          lang === 'bn'
+            ? `অনুগ্রহ করে অ্যাডমিন ইমেইল (${ADMIN_BOOTSTRAP_EMAIL}) দিয়ে সাইন-ইন করুন।`
+            : `Please sign in with the admin email (${ADMIN_BOOTSTRAP_EMAIL}).`
+        );
+      } else {
+        setCloudAuthError(null);
+      }
+    });
+    return unsub;
+  }, [lang]);
+
+  // Subscribe to Firestore passkeys & single-device claims when authorized admin is connected
+  useEffect(() => {
+    if (!cloudSyncActive || !cloudUser?.uid) return;
+    const unsubKeys = subscribeAdminPassKeys(cloudUser.uid, (cloudKeys) => {
+      setPassKeys((prev) => {
+        const cloudKeySet = new Set(cloudKeys.map((k) => normalizePasskeyId(k.key)));
+        const localOnly = prev.filter(
+          (k) =>
+            (k.id.startsWith('seed-') || !cloudKeySet.has(normalizePasskeyId(k.key))) &&
+            !cloudKeys.some((c) => c.key.toUpperCase() === k.key.toUpperCase())
+        );
+        return [...cloudKeys, ...localOnly];
+      });
+    });
+    return () => {
+      unsubKeys();
+    };
+  }, [cloudSyncActive, cloudUser?.uid]);
+
+  const validPassKeySignature = useMemo(() => {
+    const unique = new Set<string>();
+    passKeys.forEach((k) => {
+      const nid = normalizePasskeyId(k.key);
+      if (isValidPasskeyId(nid)) unique.add(nid);
+    });
+    return Array.from(unique).sort().join(',');
+  }, [passKeys]);
+
+  // Subscribe to per-key single-device claims via exact-ID document get listeners (zero collection list queries)
+  useEffect(() => {
+    if (!cloudSyncActive || !cloudUser?.uid) return;
+    const keyIds = validPassKeySignature ? validPassKeySignature.split(',').slice(0, 40) : [];
+    const unsubClaims = subscribePasskeyClaimsByIds(keyIds, (claims) => {
+      setPasskeyClaims(claims);
+    });
+    return () => {
+      unsubClaims();
+    };
+  }, [cloudSyncActive, cloudUser?.uid, validPassKeySignature]);
+
+  // Periodic 15s cloud revocation/expiry/device-claim check for active session
+  useEffect(() => {
+    if (!session) return;
+    const checkCloud = async () => {
+      const [cloudRec, claimInfo] = await Promise.all([
+        verifyPassKeyInFirestore(session.passKey),
+        checkPassKeyClaimInFirestore(session.passKey)
+      ]);
+      if (claimInfo && claimInfo.deviceId !== deviceId) {
+        saveActiveSession(null);
+        setSession(null);
+        setIsScanning(false);
+        setActiveSignal(null);
+        setSelectedTradeCount(null);
+        setLockError(t.alreadyUsedPasskeyErr);
+        speakBengali(BN_VOICE_MESSAGES.expiredLock, adminSettings.voiceEnabled);
+        return;
+      }
+      if (!cloudRec) return;
+      if (cloudRec.revoked || Date.now() >= cloudRec.expiresAt) {
+        saveActiveSession(null);
+        setSession(null);
+        setIsScanning(false);
+        setActiveSignal(null);
+        setSelectedTradeCount(null);
+        setExpiredReason(true);
+        speakBengali(BN_VOICE_MESSAGES.expiredLock, adminSettings.voiceEnabled);
+      } else if (cloudRec.expiresAt !== session.expiresAt) {
+        const synced: ActiveSession = {
+          passKey: cloudRec.key,
+          unlockedAt: session.unlockedAt,
+          expiresAt: cloudRec.expiresAt
+        };
+        saveActiveSession(synced);
+        setSession(synced);
+      }
+    };
+    void checkCloud();
+    const timer = window.setInterval(checkCloud, 15000);
+    return () => window.clearInterval(timer);
+  }, [
+    session?.passKey,
+    session?.unlockedAt,
+    session?.expiresAt,
+    deviceId,
+    t.alreadyUsedPasskeyErr,
+    adminSettings.voiceEnabled
+  ]);
+
   // Continuous 1-Second Interval: Passkey Expiry Auto-Lock + 5s Cooldown Countdown
   useEffect(() => {
     const interval = window.setInterval(() => {
@@ -133,8 +270,7 @@ export default function App() {
         const matchedRecord = passKeys.find(
           (k) =>
             k.key === currentSession.passKey ||
-            (k.key.startsWith('TL-') &&
-              k.key.toUpperCase() === currentSession.passKey.toUpperCase())
+            k.key.toUpperCase() === currentSession.passKey.toUpperCase()
         );
         const signedValid = matchedRecord
           ? null
@@ -161,60 +297,102 @@ export default function App() {
   }, [passKeys, adminSettings.voiceEnabled]);
 
   const handleUnlock = useCallback(
-    (rawKey: string) => {
+    async (rawKey: string) => {
       const trimmed = rawKey.trim();
       if (!trimmed) {
         setLockError(t.invalidPasskeyErr);
         return;
       }
-      const match = passKeys.find(
-        (k) =>
-          k.key === trimmed ||
-          (k.key.startsWith('TL-') && k.key.toUpperCase() === trimmed.toUpperCase())
-      );
 
-      let unlockedKey = '';
-      let unlockedExpiresAt = 0;
-
-      if (match) {
-        const status = getPassKeyStatus(match, Date.now());
-        if (status === 'REVOKED') {
-          setLockError(t.revokedPasskeyErr);
-          return;
-        }
-        if (status === 'EXPIRED') {
-          setLockError(t.expiredPasskeyErr);
-          return;
-        }
-        unlockedKey = match.key;
-        unlockedExpiresAt = match.expiresAt;
-      } else {
-        const signed = verifySignedPassKey(trimmed);
-        if (!signed) {
-          setLockError(t.invalidPasskeyErr);
-          return;
-        }
-        if (Date.now() >= signed.expiresAt) {
-          setLockError(t.expiredPasskeyErr);
-          return;
-        }
-        unlockedKey = signed.key;
-        unlockedExpiresAt = signed.expiresAt;
+      if (isPasskeyUsedLocally(trimmed)) {
+        setLockError(t.alreadyUsedPasskeyErr);
+        return;
       }
 
-      const nextSession: ActiveSession = {
-        passKey: unlockedKey,
-        unlockedAt: Date.now(),
-        expiresAt: unlockedExpiresAt
-      };
-      saveActiveSession(nextSession);
-      setSession(nextSession);
+      setIsVerifyingKey(true);
       setLockError(null);
-      setExpiredReason(false);
-      playSoundFx('signalUp', soundEnabled);
-      speakBengali(BN_VOICE_MESSAGES.unlocked, adminSettings.voiceEnabled);
+
+      try {
+        let unlockedKey = '';
+        let unlockedExpiresAt = 0;
+
+        const [cloudRec, existingClaim] = await Promise.all([
+          verifyPassKeyInFirestore(trimmed),
+          checkPassKeyClaimInFirestore(trimmed)
+        ]);
+
+        if (existingClaim) {
+          markPasskeyUsedLocally(trimmed, existingClaim.deviceId);
+          setLockError(t.alreadyUsedPasskeyErr);
+          return;
+        }
+
+        if (cloudRec) {
+          if (cloudRec.revoked) {
+            setLockError(t.revokedPasskeyErr);
+            return;
+          }
+          if (Date.now() >= cloudRec.expiresAt) {
+            setLockError(t.expiredPasskeyErr);
+            return;
+          }
+          const claimResult = await claimPassKeyInFirestore(cloudRec.key, deviceId);
+          if (claimResult === 'ALREADY_CLAIMED') {
+            markPasskeyUsedLocally(cloudRec.key, deviceId);
+            setLockError(t.alreadyUsedPasskeyErr);
+            return;
+          }
+          unlockedKey = cloudRec.key;
+          unlockedExpiresAt = cloudRec.expiresAt;
+        } else {
+          const match = passKeys.find(
+            (k) => k.key === trimmed || k.key.toUpperCase() === trimmed.toUpperCase()
+          );
+
+          if (match) {
+            const status = getPassKeyStatus(match, Date.now());
+            if (status === 'REVOKED') {
+              setLockError(t.revokedPasskeyErr);
+              return;
+            }
+            if (status === 'EXPIRED') {
+              setLockError(t.expiredPasskeyErr);
+              return;
+            }
+            unlockedKey = match.key;
+            unlockedExpiresAt = match.expiresAt;
+          } else {
+            const signed = verifySignedPassKey(trimmed);
+            if (!signed) {
+              setLockError(t.invalidPasskeyErr);
+              return;
+            }
+            if (Date.now() >= signed.expiresAt) {
+              setLockError(t.expiredPasskeyErr);
+              return;
+            }
+            unlockedKey = signed.key;
+            unlockedExpiresAt = signed.expiresAt;
+          }
+        }
+
+        markPasskeyUsedLocally(unlockedKey, deviceId);
+        const nextSession: ActiveSession = {
+          passKey: unlockedKey,
+          unlockedAt: Date.now(),
+          expiresAt: unlockedExpiresAt
+        };
+        saveActiveSession(nextSession);
+        setSession(nextSession);
+        setLockError(null);
+        setExpiredReason(false);
+        playSoundFx('signalUp', soundEnabled);
+        speakBengali(BN_VOICE_MESSAGES.unlocked, adminSettings.voiceEnabled);
+      } finally {
+        setIsVerifyingKey(false);
+      }
     },
-    [passKeys, t, adminSettings.voiceEnabled, soundEnabled]
+    [passKeys, deviceId, t, adminSettings.voiceEnabled, soundEnabled]
   );
 
   const handleLockSession = useCallback(() => {
@@ -388,8 +566,53 @@ export default function App() {
   );
 
   // Admin Handlers
+  const handleConnectCloud = async () => {
+    setCloudAuthLoading(true);
+    setCloudAuthError(null);
+    try {
+      const user = await signInAdminWithGoogle();
+      if (!isAuthorizedAdminUser(user)) {
+        setCloudAuthError(
+          lang === 'bn'
+            ? `এই অ্যাকাউন্ট (${user.email || 'Unknown'}) অনুমোদিত নয়। ${ADMIN_BOOTSTRAP_EMAIL} দিয়ে লগইন করুন।`
+            : `Unauthorized account (${user.email || 'Unknown'}). Sign in with ${ADMIN_BOOTSTRAP_EMAIL}.`
+        );
+      }
+    } catch (error) {
+      const msg = error instanceof Error ? error.message : String(error);
+      if (msg.includes('unauthorized-domain')) {
+        setCloudAuthError(
+          lang === 'bn'
+            ? `এই ডোমেইনটি (${window.location.hostname}) Firebase Authorized Domains-এ যোগ করুন।`
+            : `Add ${window.location.hostname} to Firebase Console -> Authentication -> Authorized domains.`
+        );
+      } else {
+        setCloudAuthError(msg);
+      }
+    } finally {
+      setCloudAuthLoading(false);
+    }
+  };
+
+  const handleDisconnectCloud = async () => {
+    await signOutAdminGoogle();
+    setCloudAuthError(null);
+  };
+
+  const handleSyncLocalToCloud = async () => {
+    if (!cloudSyncActive) return;
+    for (const rec of passKeys) {
+      if (getPassKeyStatus(rec) === 'ACTIVE') {
+        await savePassKeyToFirestore(rec);
+      }
+    }
+  };
+
   const handleCreatePassKey = (record: PassKeyRecord) => {
     setPassKeys((prev) => [record, ...prev]);
+    if (cloudSyncActive) {
+      void savePassKeyToFirestore(record);
+    }
   };
 
   const handleRenewPassKey = (
@@ -402,6 +625,11 @@ export default function App() {
     const signed = verifySignedPassKey(newKey);
     const nextExpires = signed ? signed.expiresAt : now + durationMs;
     const normalizedKey = signed ? signed.key : newKey;
+    const targetOld = passKeys.find((k) => k.id === id);
+
+    unmarkPasskeyUsedLocally(normalizedKey);
+    if (targetOld) unmarkPasskeyUsedLocally(targetOld.key);
+
     setPassKeys((prev) =>
       prev.map((item) =>
         item.id === id
@@ -416,6 +644,18 @@ export default function App() {
           : item
       )
     );
+
+    if (cloudSyncActive && targetOld) {
+      void renewPassKeyInFirestore(targetOld.key, {
+        ...targetOld,
+        key: normalizedKey,
+        durationMs,
+        durationLabel,
+        expiresAt: nextExpires,
+        revoked: false
+      });
+    }
+
     // Sync active session if it belongs to this key
     setSession((curr) => {
       if (
@@ -436,13 +676,22 @@ export default function App() {
   };
 
   const handleRevokePassKey = (id: string) => {
+    const target = passKeys.find((k) => k.id === id);
     setPassKeys((prev) =>
       prev.map((item) => (item.id === id ? { ...item, revoked: true } : item))
     );
+    if (cloudSyncActive && target) {
+      void revokePassKeyInFirestore(target.key);
+    }
   };
 
   const handleDeletePassKey = (id: string) => {
+    const target = passKeys.find((k) => k.id === id);
+    if (target) unmarkPasskeyUsedLocally(target.key);
     setPassKeys((prev) => prev.filter((item) => item.id !== id));
+    if (cloudSyncActive && target) {
+      void deletePassKeyFromFirestore(target.key);
+    }
   };
 
   return (
@@ -522,6 +771,7 @@ export default function App() {
               session={session}
               expiredReason={expiredReason}
               lockError={lockError}
+              isVerifying={isVerifyingKey}
               onUnlock={handleUnlock}
               onLockSession={handleLockSession}
               onNavigateAdmin={() => setActiveTab('admin')}
@@ -573,10 +823,18 @@ export default function App() {
               setAdminSettings((prev) => ({ ...prev, pin: newPin }))
             }
             passKeys={passKeys}
+            passkeyClaims={passkeyClaims}
             onCreatePassKey={handleCreatePassKey}
             onRenewPassKey={handleRenewPassKey}
             onRevokePassKey={handleRevokePassKey}
             onDeletePassKey={handleDeletePassKey}
+            cloudSyncActive={cloudSyncActive}
+            cloudUserEmail={cloudUser?.email || null}
+            cloudAuthLoading={cloudAuthLoading}
+            cloudAuthError={cloudAuthError}
+            onConnectCloud={handleConnectCloud}
+            onDisconnectCloud={handleDisconnectCloud}
+            onSyncLocalToCloud={handleSyncLocalToCloud}
           />
         )}
 
@@ -597,6 +855,7 @@ export default function App() {
         session={session}
         onUnlock={handleUnlock}
         lockError={lockError}
+        isVerifying={isVerifyingKey}
         selectedTimeframe={selectedTimeframe}
         onSelectTimeframe={handleSelectTimeframe}
         selectedTradeCount={selectedTradeCount}

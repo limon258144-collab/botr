@@ -1,0 +1,166 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isAdmin() {
+      return isVerified() && (
+        request.auth.token.email == 'limon258144@gmail.com' ||
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+
+    function isValidPassKey(data) {
+      return data.keys().hasAll([
+          'key',
+          'label',
+          'durationLabel',
+          'durationMs',
+          'createdAt',
+          'updatedAt',
+          'expiresAtMs',
+          'revoked',
+          'createdByUid'
+        ])
+        && data.keys().hasOnly([
+          'key',
+          'label',
+          'durationLabel',
+          'durationMs',
+          'createdAt',
+          'updatedAt',
+          'expiresAtMs',
+          'revoked',
+          'createdByUid'
+        ])
+        && data.key is string
+        && data.key.size() >= 4
+        && data.key.size() <= 64
+        && data.key.matches('^[A-Z0-9_-]+$')
+        && data.label is string
+        && data.label.size() >= 1
+        && data.label.size() <= 80
+        && data.durationLabel is string
+        && data.durationLabel.size() >= 1
+        && data.durationLabel.size() <= 40
+        && data.durationMs is int
+        && data.durationMs >= 60000
+        && data.durationMs <= 315360000000
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp
+        && data.expiresAtMs is int
+        && data.expiresAtMs > 1700000000000
+        && data.expiresAtMs <= 4102444800000
+        && data.revoked is bool
+        && data.createdByUid is string
+        && data.createdByUid.size() >= 1
+        && data.createdByUid.size() <= 128;
+    }
+
+    function isValidPasskeyClaim(data) {
+      return data.keys().hasAll([
+          'passkeyId',
+          'deviceId',
+          'claimedAt',
+          'claimedAtMs'
+        ])
+        && data.keys().hasOnly([
+          'passkeyId',
+          'deviceId',
+          'claimedAt',
+          'claimedAtMs'
+        ])
+        && data.passkeyId is string
+        && data.passkeyId.size() >= 4
+        && data.passkeyId.size() <= 64
+        && data.passkeyId.matches('^[A-Z0-9_-]+$')
+        && data.deviceId is string
+        && data.deviceId.size() >= 6
+        && data.deviceId.size() <= 64
+        && data.deviceId.matches('^[A-Z0-9_-]+$')
+        && data.claimedAt is timestamp
+        && data.claimedAtMs is int
+        && data.claimedAtMs > 1700000000000
+        && data.claimedAtMs <= 4102444800000;
+    }
+
+    match /passkeys/{passkeyId} {
+      allow get: if isValidId(passkeyId) && passkeyId.size() >= 4 && passkeyId.size() <= 64;
+      allow list: if isAdmin() && existing().createdByUid == request.auth.uid;
+      allow create: if isAdmin()
+        && isValidId(passkeyId)
+        && passkeyId.size() >= 4
+        && passkeyId.size() <= 64
+        && isValidPassKey(incoming())
+        && incoming().key == passkeyId
+        && incoming().createdByUid == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isAdmin()
+        && isValidId(passkeyId)
+        && passkeyId.size() >= 4
+        && passkeyId.size() <= 64
+        && isValidPassKey(incoming())
+        && incoming().key == existing().key
+        && incoming().createdByUid == existing().createdByUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          incoming().diff(existing()).affectedKeys().hasOnly(['revoked', 'updatedAt']) ||
+          incoming().diff(existing()).affectedKeys().hasOnly(['durationLabel', 'durationMs', 'expiresAtMs', 'revoked', 'updatedAt'])
+        );
+      allow delete: if isAdmin() && isValidId(passkeyId) && passkeyId.size() >= 4 && passkeyId.size() <= 64;
+    }
+
+    match /passkey_claims/{passkeyId} {
+      allow get: if isValidId(passkeyId) && passkeyId.size() >= 4 && passkeyId.size() <= 64;
+      allow list: if false;
+      allow create: if isValidId(passkeyId)
+        && passkeyId.size() >= 4
+        && passkeyId.size() <= 64
+        && isValidPasskeyClaim(incoming())
+        && incoming().passkeyId == passkeyId
+        && incoming().claimedAt == request.time
+        && !exists(/databases/$(database)/documents/passkey_claims/$(passkeyId))
+        && exists(/databases/$(database)/documents/passkeys/$(passkeyId))
+        && get(/databases/$(database)/documents/passkeys/$(passkeyId)).data.revoked == false
+        && get(/databases/$(database)/documents/passkeys/$(passkeyId)).data.expiresAtMs > request.time.toMillis();
+      allow update: if false;
+      allow delete: if isAdmin() && isValidId(passkeyId) && passkeyId.size() >= 4 && passkeyId.size() <= 64;
+    }
+
+    match /admins/{uid} {
+      allow get: if isVerified() && isValidId(uid) && (request.auth.uid == uid || isAdmin());
+      allow list: if isAdmin() && existing().role == 'admin';
+      allow create, update, delete: if false;
+    }
+
+    match /test/{testId} {
+      allow get: if isValidId(testId) && testId == 'connection';
+      allow list, create, update, delete: if false;
+    }
+  }
+}

@@ -4,6 +4,8 @@ import {
   Ban,
   Check,
   Clock,
+  Cloud,
+  CloudOff,
   Copy,
   KeyRound,
   Lock,
@@ -16,6 +18,7 @@ import {
   Wand2,
   X
 } from 'lucide-react';
+import { ADMIN_BOOTSTRAP_EMAIL, normalizePasskeyId, PassKeyClaimInfo } from '../firebase';
 import { Language, PassKeyRecord, PassKeyStatus } from '../types/trading';
 import { TRANSLATIONS } from '../utils/i18n';
 import {
@@ -24,6 +27,8 @@ import {
   formatRemainingTime,
   generateSignedPassKey,
   getPassKeyStatus,
+  isPasskeyUsedLocally,
+  signCustomPassKey,
   verifySignedPassKey
 } from '../utils/passkeyStorage';
 import { TradeLensLogo } from './TradeLensLogo';
@@ -36,10 +41,18 @@ interface AdminPanelProps {
   onAdminAuthChange: (authed: boolean) => void;
   onUpdateAdminPin: (newPin: string) => void;
   passKeys: PassKeyRecord[];
+  passkeyClaims?: Record<string, PassKeyClaimInfo>;
   onCreatePassKey: (record: PassKeyRecord) => void;
   onRenewPassKey: (id: string, newKey: string, durationMs: number, durationLabel: string) => void;
   onRevokePassKey: (id: string) => void;
   onDeletePassKey: (id: string) => void;
+  cloudSyncActive: boolean;
+  cloudUserEmail: string | null;
+  cloudAuthLoading: boolean;
+  cloudAuthError: string | null;
+  onConnectCloud: () => void;
+  onDisconnectCloud: () => void;
+  onSyncLocalToCloud: () => void;
 }
 
 export const AdminPanel: React.FC<AdminPanelProps> = ({
@@ -50,10 +63,18 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
   onAdminAuthChange,
   onUpdateAdminPin,
   passKeys,
+  passkeyClaims = {},
   onCreatePassKey,
   onRenewPassKey,
   onRevokePassKey,
-  onDeletePassKey
+  onDeletePassKey,
+  cloudSyncActive,
+  cloudUserEmail,
+  cloudAuthLoading,
+  cloudAuthError,
+  onConnectCloud,
+  onDisconnectCloud,
+  onSyncLocalToCloud
 }) => {
   const t = TRANSLATIONS[lang];
 
@@ -148,13 +169,31 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
     if (!cleanedKey) return;
 
     const durationMs = getSelectedDurationMs();
-    const verified = verifySignedPassKey(cleanedKey);
+    const isBuiltIn =
+      cleanedKey === '12345678910111213141516171820' ||
+      cleanedKey.toUpperCase() === 'TL-5MIN-DEMO';
+    const existingSigned = verifySignedPassKey(cleanedKey);
+    const normalizedCustom = normalizePasskeyId(cleanedKey);
+    const useExactCloudKey = cloudSyncActive && !existingSigned && normalizedCustom.length >= 4;
+
+    const issuedSigned =
+      isBuiltIn || useExactCloudKey
+        ? null
+        : existingSigned || signCustomPassKey(cleanedKey, durationMs);
+
+    const finalKey = isBuiltIn
+      ? cleanedKey
+      : useExactCloudKey
+      ? normalizedCustom
+      : issuedSigned!.key;
     const now = Date.now();
-    const expiresAt = verified ? verified.expiresAt : now + durationMs;
+    const expiresAt = issuedSigned ? issuedSigned.expiresAt : now + durationMs;
 
     const record: PassKeyRecord = {
-      id: `pk-${now}-${Math.random().toString(36).slice(2, 7)}`,
-      key: verified ? verified.key : cleanedKey,
+      id: useExactCloudKey
+        ? normalizedCustom
+        : `pk-${now}-${Math.random().toString(36).slice(2, 7)}`,
+      key: finalKey,
       label: newKeyLabel.trim() || 'Standard Trader',
       durationLabel: previewDurationLabel,
       durationMs,
@@ -164,10 +203,11 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
     };
 
     onCreatePassKey(record);
+    navigator.clipboard?.writeText(finalKey);
     showToast(
       lang === 'bn'
-        ? `নতুন পাস কী (${previewDurationLabel}) চালু হয়েছে`
-        : `Pass Key issued (${previewDurationLabel})`
+        ? `পাস কী তৈরি ও কপি হয়েছে: ${finalKey}`
+        : `Pass Key issued & copied: ${finalKey}`
     );
     setNewKeyStr(generateSignedPassKey(durationMs).key);
     setNewKeyLabel('');
@@ -185,9 +225,11 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
     const defaultPreset = DURATION_PRESETS[2];
     setRenewPresetId(defaultPreset.id);
     setRenewKeyInput(
-      rec.key.toUpperCase().startsWith('TL-')
-        ? generateSignedPassKey(defaultPreset.ms).key
-        : rec.key
+      rec.key === '12345678910111213141516171820' || rec.key === 'TL-5MIN-DEMO'
+        ? rec.key
+        : cloudSyncActive && !verifySignedPassKey(rec.key)
+        ? rec.key
+        : generateSignedPassKey(defaultPreset.ms).key
     );
   };
 
@@ -195,9 +237,23 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
     e.preventDefault();
     if (!renewTarget) return;
     const preset = DURATION_PRESETS.find((p) => p.id === renewPresetId) || DURATION_PRESETS[2];
-    const finalKey = renewKeyInput.trim() || renewTarget.key;
+    const rawInput = renewKeyInput.trim() || renewTarget.key;
+    const isBuiltIn =
+      rawInput === '12345678910111213141516171820' || rawInput.toUpperCase() === 'TL-5MIN-DEMO';
+    const verified = verifySignedPassKey(rawInput);
+    const normalizedCustom = normalizePasskeyId(rawInput);
+    const keepExactCloudKey = cloudSyncActive && !verified && normalizedCustom.length >= 4;
+
+    const finalKey = isBuiltIn
+      ? rawInput
+      : verified
+      ? verified.key
+      : keepExactCloudKey
+      ? normalizedCustom
+      : signCustomPassKey(rawInput, preset.ms).key;
     const label = lang === 'bn' ? preset.labelBn : preset.labelEn;
     onRenewPassKey(renewTarget.id, finalKey, preset.ms, label);
+    navigator.clipboard?.writeText(finalKey);
     showToast(lang === 'bn' ? `পাস কী রিনিউ সম্পন্ন (${label})` : `Pass Key renewed (${label})`);
     setRenewTarget(null);
   };
@@ -317,6 +373,79 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
             <Lock className="h-3.5 w-3.5" />
             <span>{t.adminLockBtn}</span>
           </button>
+        </div>
+
+        {/* Firebase Cloud Sync Strip */}
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/10 bg-[#080f20]/80 px-5 py-3 sm:px-6">
+          <div className="flex items-center gap-2.5 text-xs">
+            {cloudSyncActive ? (
+              <Cloud className="h-4 w-4 text-[#10b981]" />
+            ) : (
+              <CloudOff className="h-4 w-4 text-amber-400" />
+            )}
+            <div>
+              <span className="font-bold text-white">
+                {cloudSyncActive
+                  ? lang === 'bn'
+                    ? 'Firebase লাইভ ক্লাউড সিঙ্ক সক্রিয়'
+                    : 'Firebase Live Cloud Sync Active'
+                  : lang === 'bn'
+                  ? 'Firebase ক্লাউড সিঙ্ক সংযুক্ত নয়'
+                  : 'Firebase Cloud Sync Not Connected'}
+              </span>
+              <p className="text-[11px] text-slate-400">
+                {cloudSyncActive
+                  ? lang === 'bn'
+                    ? `${cloudUserEmail} — এখন থেকে তৈরি প্রতিটি পাস কী সরাসরি কোটেক্স বট ও সব ডিভাইসে লাইভ যাচাই হবে।`
+                    : `${cloudUserEmail} — All issued, revoked, and expired keys sync live to Quotex.`
+                  : lang === 'bn'
+                  ? `সব ডিভাইস ও কোটেক্স থেকে পাস কী লাইভ চেক ও বাতিল করতে ${ADMIN_BOOTSTRAP_EMAIL} দিয়ে Google সাইন-ইন করুন।`
+                  : `Sign in with ${ADMIN_BOOTSTRAP_EMAIL} to sync passkeys live across devices and Quotex.`}
+              </p>
+              {cloudAuthError && (
+                <p className="mt-1 text-[11px] font-medium text-[#ef4444]">{cloudAuthError}</p>
+              )}
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            {cloudSyncActive ? (
+              <>
+                <button
+                  type="button"
+                  onClick={onSyncLocalToCloud}
+                  className="btn-3d-key rounded-xl border border-[#10b981]/50 bg-[#10b981]/15 px-3 py-1.5 text-xs font-bold text-[#10b981] hover:bg-[#10b981]/25"
+                >
+                  {lang === 'bn' ? 'লোকাল কী সিঙ্ক করুন' : 'Push Local Keys'}
+                </button>
+                <button
+                  type="button"
+                  onClick={onDisconnectCloud}
+                  className="btn-3d-key rounded-xl border border-white/15 bg-[#111a30] px-3 py-1.5 text-xs font-semibold text-slate-300 hover:border-[#ef4444]/50 hover:text-[#ef4444]"
+                >
+                  {lang === 'bn' ? 'ডিসকানেক্ট' : 'Sign Out'}
+                </button>
+              </>
+            ) : (
+              <button
+                type="button"
+                disabled={cloudAuthLoading}
+                onClick={onConnectCloud}
+                className="btn-3d-cyan inline-flex items-center gap-1.5 rounded-xl bg-[#00e5ff] px-4 py-1.5 text-xs font-extrabold text-slate-950 hover:bg-[#33ecff] disabled:opacity-60"
+              >
+                <Cloud className="h-3.5 w-3.5" />
+                <span>
+                  {cloudAuthLoading
+                    ? lang === 'bn'
+                      ? 'সংযুক্ত হচ্ছে...'
+                      : 'Connecting...'
+                    : lang === 'bn'
+                    ? 'Firebase ক্লাউড সিঙ্ক চালু করুন'
+                    : 'Connect Firebase Sync'}
+                </span>
+              </button>
+            )}
+          </div>
         </div>
 
         {/* Clean 4-column unboxed stat strip with hairline dividers */}
@@ -674,6 +803,8 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                   {filteredKeys.map((item) => {
                     const status = getPassKeyStatus(item, nowMs);
                     const remaining = Math.max(0, item.expiresAt - nowMs);
+                    const claim = passkeyClaims[normalizePasskeyId(item.key)];
+                    const isUsed = Boolean(claim) || isPasskeyUsedLocally(item.key);
                     return (
                       <motion.tr
                         key={item.id}
@@ -687,7 +818,18 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                           <div className="font-mono-tabular font-semibold text-white">
                             {item.key}
                           </div>
-                          <div className="mt-0.5 text-[11px] text-slate-400">{item.label}</div>
+                          <div className="mt-0.5 text-[11px] text-slate-400">
+                            {item.label} ·{' '}
+                            <span className={isUsed ? 'text-amber-300' : 'text-[#22d3ee]'}>
+                              {isUsed
+                                ? lang === 'bn'
+                                  ? `ব্যবহৃত (${claim ? claim.deviceId : '১ ডিভাইস লক'})`
+                                  : `Used (${claim ? claim.deviceId : '1-Device Locked'})`
+                                : lang === 'bn'
+                                ? '১ বার ব্যবহারযোগ্য'
+                                : '1-Time Ready'}
+                            </span>
+                          </div>
                         </td>
                         <td className="whitespace-nowrap px-4 py-3.5 font-mono-tabular text-slate-300">
                           {item.durationLabel}

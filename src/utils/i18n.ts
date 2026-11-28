@@ -19,6 +19,7 @@ export const TRANSLATIONS: Record<Language, {
   invalidPasskeyErr: string;
   expiredPasskeyErr: string;
   revokedPasskeyErr: string;
+  alreadyUsedPasskeyErr: string;
   goToAdminBtn: string;
   fillSampleKeyBtn: string;
   // Bot Workflow
@@ -145,6 +146,7 @@ export const TRANSLATIONS: Record<Language, {
     invalidPasskeyErr: 'পাস কী সঠিক নয়। অনুগ্রহ করে অ্যাডমিন প্যানেল থেকে বৈধ পাস কী সংগ্রহ করুন।',
     expiredPasskeyErr: 'এই পাস কী-এর মেয়াদ শেষ হয়ে গেছে। নতুন পাস কী ব্যবহার করুন।',
     revokedPasskeyErr: 'অ্যাডমিন কর্তৃক এই পাস কী-টি বাতিল (Revoked) করা হয়েছে।',
+    alreadyUsedPasskeyErr: 'এই পাস কী-টি ইতিমধ্যে একবার ব্যবহার করা হয়েছে। একই পাস কী দ্বিতীয়বার বা অন্য ডিভাইসে ব্যবহার করা যাবে না।',
     goToAdminBtn: 'অ্যাডমিন প্যানেলে যান',
     fillSampleKeyBtn: 'টেস্ট পাস কী বসান',
     step1Title: '১. টাইমফ্রেম নির্বাচন করুন',
@@ -269,6 +271,7 @@ export const TRANSLATIONS: Record<Language, {
     invalidPasskeyErr: 'Invalid Pass Key. Please obtain an active Pass Key from the Admin Panel.',
     expiredPasskeyErr: 'This Pass Key has expired. Please enter a renewed or new Pass Key.',
     revokedPasskeyErr: 'This Pass Key was revoked by an administrator.',
+    alreadyUsedPasskeyErr: 'This Pass Key has already been used once. Single-device keys cannot be reused.',
     goToAdminBtn: 'Open Admin Panel',
     fillSampleKeyBtn: 'Use Test Pass Key',
     step1Title: '1. Select Timeframe',

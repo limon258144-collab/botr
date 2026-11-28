@@ -1,0 +1,149 @@
+{
+  "entities": {
+    "PassKey": {
+      "title": "PassKey",
+      "description": "Time-limited activation pass key issued by Trade Lens Admin for unlocking the dashboard and Quotex bot.",
+      "type": "object",
+      "properties": {
+        "key": {
+          "type": "string",
+          "description": "Normalized uppercase pass key string matching the document ID.",
+          "minLength": 4,
+          "maxLength": 64,
+          "pattern": "^[A-Z0-9_-]+$"
+        },
+        "label": {
+          "type": "string",
+          "description": "Non-PII trader label or batch note.",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "durationLabel": {
+          "type": "string",
+          "description": "Human-readable duration label.",
+          "minLength": 1,
+          "maxLength": 40
+        },
+        "durationMs": {
+          "type": "integer",
+          "description": "Validity duration in milliseconds (minimum 60000)."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the key was created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of the last modification."
+        },
+        "expiresAtMs": {
+          "type": "integer",
+          "description": "Unix epoch millisecond deadline after which the key auto-locks."
+        },
+        "revoked": {
+          "type": "boolean",
+          "description": "Whether the key was manually revoked by an administrator."
+        },
+        "createdByUid": {
+          "type": "string",
+          "description": "Firebase UID of the verified administrator who issued the key.",
+          "minLength": 1,
+          "maxLength": 128
+        }
+      },
+      "required": [
+        "key",
+        "label",
+        "durationLabel",
+        "durationMs",
+        "createdAt",
+        "updatedAt",
+        "expiresAtMs",
+        "revoked",
+        "createdByUid"
+      ]
+    },
+    "AdminRole": {
+      "title": "AdminRole",
+      "description": "Trusted administrator marker document.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "role": {
+          "type": "string",
+          "enum": ["admin"]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["uid", "role", "createdAt"]
+    },
+    "ConnectionCheck": {
+      "title": "ConnectionCheck",
+      "description": "Read-only health probe document for startup connectivity validation.",
+      "type": "object",
+      "properties": {
+        "ok": {
+          "type": "boolean"
+        }
+      }
+    },
+    "PassKeyClaim": {
+      "title": "PassKeyClaim",
+      "description": "Single-device one-time activation lock record for an issued PassKey.",
+      "type": "object",
+      "properties": {
+        "passkeyId": {
+          "type": "string",
+          "description": "Normalized uppercase pass key matching the document ID.",
+          "minLength": 4,
+          "maxLength": 64,
+          "pattern": "^[A-Z0-9_-]+$"
+        },
+        "deviceId": {
+          "type": "string",
+          "description": "Device installation identifier that activated this key.",
+          "minLength": 6,
+          "maxLength": 64,
+          "pattern": "^[A-Z0-9_-]+$"
+        },
+        "claimedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the key was activated."
+        },
+        "claimedAtMs": {
+          "type": "integer",
+          "description": "Client epoch millisecond timestamp when activated."
+        }
+      },
+      "required": ["passkeyId", "deviceId", "claimedAt", "claimedAtMs"]
+    }
+  },
+  "firestore": {
+    "/passkeys/{passkeyId}": {
+      "schema": { "$ref": "#/entities/PassKey" },
+      "description": "Stores active, expired, and revoked Trade Lens pass keys keyed by normalized uppercase key ID."
+    },
+    "/passkey_claims/{passkeyId}": {
+      "schema": { "$ref": "#/entities/PassKeyClaim" },
+      "description": "Enforces one-time, single-device passkey activation by locking a key after first use."
+    },
+    "/admins/{uid}": {
+      "schema": { "$ref": "#/entities/AdminRole" },
+      "description": "Server-managed administrator role records."
+    },
+    "/test/{testId}": {
+      "schema": { "$ref": "#/entities/ConnectionCheck" },
+      "description": "Connectivity verification probe path."
+    }
+  }
+}

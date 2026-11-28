@@ -174,21 +174,61 @@ export function generateSignedPassKey(durationMs: number = 24 * 60 * 60 * 1000):
   };
 }
 
+export function signCustomPassKey(
+  customPrefix: string,
+  durationMs: number = 24 * 60 * 60 * 1000
+): {
+  key: string;
+  expiresAt: number;
+} {
+  const cleaned = customPrefix
+    .trim()
+    .toUpperCase()
+    .replace(/[^A-Z0-9]/g, '')
+    .slice(0, 16);
+  if (!cleaned) {
+    return generateSignedPassKey(durationMs);
+  }
+  const expiresAt = Date.now() + Math.max(60_000, durationMs);
+  const expSec = Math.max(1, Math.floor((expiresAt - EPOCH_BASE_MS) / 1000));
+  const expB36 = expSec.toString(36).toUpperCase();
+  const sig = signPassKeyPayload(`${cleaned}-${expB36}`);
+  return {
+    key: `${cleaned}-${expB36}-${sig}`,
+    expiresAt: EPOCH_BASE_MS + expSec * 1000
+  };
+}
+
 export function verifySignedPassKey(rawKey: string): {
   key: string;
   expiresAt: number;
 } | null {
   const upper = rawKey.trim().toUpperCase();
-  const match = /^TL-([A-Z0-9]{4})-([A-Z0-9]{4,10})-([A-Z0-9]{6})$/.exec(upper);
-  if (!match) return null;
-  const [, nonce, expB36, sig] = match;
-  if (signPassKeyPayload(`${nonce}-${expB36}`) !== sig) return null;
-  const expSec = parseInt(expB36, 36);
-  if (!Number.isFinite(expSec) || expSec <= 0) return null;
-  return {
-    key: upper,
-    expiresAt: EPOCH_BASE_MS + expSec * 1000
-  };
+  const tlMatch = /^TL-([A-Z0-9]{4})-([A-Z0-9]{4,10})-([A-Z0-9]{6})$/.exec(upper);
+  if (tlMatch) {
+    const [, nonce, expB36, sig] = tlMatch;
+    if (signPassKeyPayload(`${nonce}-${expB36}`) !== sig) return null;
+    const expSec = parseInt(expB36, 36);
+    if (!Number.isFinite(expSec) || expSec <= 0) return null;
+    return {
+      key: upper,
+      expiresAt: EPOCH_BASE_MS + expSec * 1000
+    };
+  }
+
+  const customMatch = /^([A-Z0-9]{1,16})-([A-Z0-9]{4,10})-([A-Z0-9]{6})$/.exec(upper);
+  if (customMatch) {
+    const [, prefix, expB36, sig] = customMatch;
+    if (signPassKeyPayload(`${prefix}-${expB36}`) !== sig) return null;
+    const expSec = parseInt(expB36, 36);
+    if (!Number.isFinite(expSec) || expSec <= 0) return null;
+    return {
+      key: upper,
+      expiresAt: EPOCH_BASE_MS + expSec * 1000
+    };
+  }
+
+  return null;
 }
 
 export function generateRandomPassKey(durationMs: number = 24 * 60 * 60 * 1000): string {
@@ -223,3 +263,79 @@ export function formatDateTime(ts: number): string {
     return new Date(ts).toISOString().slice(11, 19);
   }
 }
+
+const DEVICE_ID_STORAGE_KEY = 'tradelens_device_id_v1';
+const USED_KEYS_STORAGE_KEY = 'tradelens_used_keys_v1';
+
+export function getOrCreateDeviceId(): string {
+  try {
+    const existing = localStorage.getItem(DEVICE_ID_STORAGE_KEY);
+    if (existing && /^[A-Z0-9_-]{6,64}$/.test(existing)) {
+      return existing;
+    }
+    const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+    let rand = '';
+    for (let i = 0; i < 10; i++) {
+      rand += chars[Math.floor(Math.random() * chars.length)];
+    }
+    const created = `DEV-${rand}`;
+    localStorage.setItem(DEVICE_ID_STORAGE_KEY, created);
+    return created;
+  } catch {
+    return 'DEV-BROWSER01';
+  }
+}
+
+function normalizeUsedKey(raw: string): string {
+  return raw
+    .trim()
+    .toUpperCase()
+    .replace(/[^A-Z0-9_-]/g, '-')
+    .replace(/-+/g, '-')
+    .replace(/^-|-$/g, '')
+    .slice(0, 64);
+}
+
+export function loadUsedPasskeys(): Record<string, { deviceId: string; usedAt: number }> {
+  try {
+    const raw = localStorage.getItem(USED_KEYS_STORAGE_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === 'object' ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
+export function isPasskeyUsedLocally(rawKey: string): boolean {
+  const norm = normalizeUsedKey(rawKey);
+  if (!norm) return false;
+  const used = loadUsedPasskeys();
+  return Boolean(used[norm] || used[rawKey.trim().toUpperCase()]);
+}
+
+export function markPasskeyUsedLocally(rawKey: string, deviceId: string): void {
+  const norm = normalizeUsedKey(rawKey);
+  if (!norm) return;
+  try {
+    const used = loadUsedPasskeys();
+    used[norm] = { deviceId, usedAt: Date.now() };
+    localStorage.setItem(USED_KEYS_STORAGE_KEY, JSON.stringify(used));
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
+export function unmarkPasskeyUsedLocally(rawKey: string): void {
+  const norm = normalizeUsedKey(rawKey);
+  if (!norm) return;
+  try {
+    const used = loadUsedPasskeys();
+    delete used[norm];
+    delete used[rawKey.trim().toUpperCase()];
+    localStorage.setItem(USED_KEYS_STORAGE_KEY, JSON.stringify(used));
+  } catch {
+    // Ignore storage errors
+  }
+}
+

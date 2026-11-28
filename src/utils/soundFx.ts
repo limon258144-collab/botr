@@ -1,4 +1,12 @@
-type SoundEffectType = 'select' | 'toggle' | 'launch' | 'signalUp' | 'signalDown' | 'tradePlace' | 'orb';
+type SoundEffectType =
+  | 'select'
+  | 'toggle'
+  | 'launch'
+  | 'startup'
+  | 'signalUp'
+  | 'signalDown'
+  | 'tradePlace'
+  | 'orb';
 
 let sharedAudioCtx: AudioContext | null = null;
 
@@ -47,13 +55,19 @@ function playTone(
   osc.stop(start + durationSec + 0.01);
 }
 
-export function playSoundFx(effect: SoundEffectType, enabled = true): void {
-  if (!enabled) return;
+export function playSoundFx(effect: SoundEffectType, enabled = true): boolean {
+  if (!enabled) return false;
   const ctx = getAudioContext();
-  if (!ctx) return;
+  if (!ctx) return false;
 
   try {
     switch (effect) {
+      case 'startup':
+        playTone(ctx, 523.25, 587.33, 0.14, 'sine', 0.08, 0);
+        playTone(ctx, 659.25, 783.99, 0.15, 'triangle', 0.085, 0.09);
+        playTone(ctx, 987.77, 1046.5, 0.22, 'sine', 0.095, 0.18);
+        playTone(ctx, 1318.5, 1567.98, 0.28, 'sine', 0.06, 0.26);
+        break;
       case 'orb':
         playTone(ctx, 540, 860, 0.075, 'sine', 0.09);
         break;
@@ -80,7 +94,8 @@ export function playSoundFx(effect: SoundEffectType, enabled = true): void {
         playTone(ctx, 980, 1480, 0.06, 'sine', 0.08);
         break;
     }
+    return ctx.state === 'running';
   } catch {
-    // Ignore audio context errors in restricted environments
+    return false;
   }
 }
