@@ -1,6 +1,13 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
-import { Lock, Minimize2, Move, Volume2, VolumeX, Zap } from 'lucide-react';
+import {
+  Clipboard,
+  ClipboardPaste,
+  Volume2,
+  VolumeX,
+  X,
+  Zap
+} from 'lucide-react';
 import { ActiveSession, Language, Timeframe, TradeCount } from '../types/trading';
 import { TRANSLATIONS } from '../utils/i18n';
 import { formatRemainingTime } from '../utils/passkeyStorage';
@@ -46,6 +53,9 @@ export const DraggableFloatingOrb: React.FC<DraggableFloatingOrbProps> = ({
   const t = TRANSLATIONS[lang];
   const [expanded, setExpanded] = useState(false);
   const [orbKeyInput, setOrbKeyInput] = useState('');
+  const [preTimeframe, setPreTimeframe] = useState<Timeframe>('5s');
+  const [pasteFeedback, setPasteFeedback] = useState<'pasted' | 'copied' | null>(null);
+
   const [pos, setPos] = useState<{ x: number; y: number }>(() => {
     if (typeof window === 'undefined') return { x: 24, y: 520 };
     return {
@@ -80,6 +90,12 @@ export const DraggableFloatingOrb: React.FC<DraggableFloatingOrbProps> = ({
     window.addEventListener('resize', onResize);
     return () => window.removeEventListener('resize', onResize);
   }, []);
+
+  useEffect(() => {
+    if (session && !selectedTimeframe) {
+      onSelectTimeframe(preTimeframe);
+    }
+  }, [session, selectedTimeframe, preTimeframe, onSelectTimeframe]);
 
   const handlePointerDown = (e: React.PointerEvent<HTMLButtonElement>) => {
     dragRef.current = {
@@ -117,89 +133,121 @@ export const DraggableFloatingOrb: React.FC<DraggableFloatingOrbProps> = ({
     }
   };
 
+  const handlePasteFromClipboard = async () => {
+    try {
+      playSoundFx('select', soundEnabled);
+      const text = await navigator.clipboard.readText();
+      if (text) {
+        setOrbKeyInput(text.trim());
+        setPasteFeedback('pasted');
+        window.setTimeout(() => setPasteFeedback(null), 1400);
+      }
+    } catch {
+      // Clipboard read might require focus/permission
+    }
+  };
+
+  const handleCopyKeyInput = () => {
+    const val = orbKeyInput.trim() || session?.passKey || '';
+    if (!val) return;
+    playSoundFx('select', soundEnabled);
+    navigator.clipboard?.writeText(val);
+    setPasteFeedback('copied');
+    window.setTimeout(() => setPasteFeedback(null), 1400);
+  };
+
   const viewportW = typeof window !== 'undefined' ? window.innerWidth : 1280;
   const viewportH = typeof window !== 'undefined' ? window.innerHeight : 720;
-  const drawerWidth = 330;
+  const drawerWidth = Math.min(368, viewportW - 24);
   const drawerLeft = Math.max(
     12,
     Math.min(viewportW - drawerWidth - 12, pos.x - drawerWidth + 64)
   );
   const openAbove = pos.y > viewportH / 2;
   const controlsDisabled = isScanning || cooldownSeconds > 0;
+  const activeTf = session ? selectedTimeframe || preTimeframe : preTimeframe;
+  const activeCount = selectedTradeCount || 1;
 
   return (
     <div className="perspective-1000 pointer-events-none fixed inset-0 z-40">
-      {/* Sculpted 3D Floating Cockpit HUD Drawer */}
+      {/* Hardware-HUD 3D Floating Panel */}
       <AnimatePresence>
         {expanded && (
           <motion.div
             key="orb-drawer"
             initial={{
               opacity: 0,
-              scale: 0.85,
-              rotateX: openAbove ? 15 : -15,
-              y: openAbove ? 20 : -20
+              scale: 0.88,
+              rotateX: openAbove ? 12 : -12,
+              y: openAbove ? 18 : -18
             }}
             animate={{ opacity: 1, scale: 1, rotateX: 0, y: 0 }}
             exit={{
               opacity: 0,
-              scale: 0.88,
-              rotateX: openAbove ? 10 : -10,
-              y: openAbove ? 14 : -14
+              scale: 0.9,
+              rotateX: openAbove ? 8 : -8,
+              y: openAbove ? 12 : -12
             }}
             transition={{ type: 'spring', stiffness: 340, damping: 24 }}
             style={{
               left: `${drawerLeft}px`,
-              top: openAbove ? 'auto' : `${Math.min(viewportH - 430, pos.y + 74)}px`,
+              top: openAbove ? 'auto' : `${Math.min(viewportH - 480, pos.y + 74)}px`,
               bottom: openAbove ? `${Math.max(12, viewportH - pos.y + 12)}px` : 'auto',
               width: `${drawerWidth}px`,
               transformOrigin: openAbove ? 'bottom right' : 'top right'
             }}
-            className="pointer-events-auto fixed overflow-hidden rounded-2xl border border-[#00e5ff]/40 bg-gradient-to-b from-[#121e3b]/95 via-[#0b1224]/95 to-[#060a14]/98 p-4 shadow-[0_28px_70px_rgba(0,0,0,0.88),0_0_34px_rgba(0,229,255,0.16),inset_0_1px_0_rgba(255,255,255,0.14)] backdrop-blur-xl"
+            className="pointer-events-auto fixed overflow-hidden rounded-[22px] border border-[#5f89c4]/35 bg-gradient-to-b from-[#162744]/98 via-[#0d172c]/98 to-[#070d1a]/98 shadow-[0_28px_70px_rgba(0,0,0,0.9),inset_0_1px_0_rgba(255,255,255,0.2)] backdrop-blur-xl"
           >
-            {/* Futuristic Corner Brackets & Top Accent Rail */}
-            <div className="pointer-events-none absolute inset-x-0 top-0 h-[2px] bg-gradient-to-r from-[#a855f7]/60 via-[#00e5ff] to-[#a855f7]/60" />
-            <span className="pointer-events-none absolute left-2 top-2 h-2.5 w-2.5 rounded-tl border-l-2 border-t-2 border-[#00e5ff]/75" />
-            <span className="pointer-events-none absolute right-2 top-2 h-2.5 w-2.5 rounded-tr border-r-2 border-t-2 border-[#a855f7]/75" />
-            <span className="pointer-events-none absolute bottom-2 left-2 h-2.5 w-2.5 rounded-bl border-b-2 border-l-2 border-[#a855f7]/75" />
-            <span className="pointer-events-none absolute bottom-2 right-2 h-2.5 w-2.5 rounded-br border-b-2 border-r-2 border-[#00e5ff]/75" />
-
-            {/* HUD Header */}
-            <div className="flex items-center justify-between border-b border-white/10 pb-3">
-              <div className="flex items-center gap-2.5">
-                <div className="rounded-full border border-[#00e5ff]/50 p-0.5 shadow-[0_0_14px_rgba(0,229,255,0.3)]">
-                  <TradeLensLogo size={26} />
+            {/* Top Header Bar */}
+            <div className="flex items-center justify-between gap-2 border-b border-white/10 px-4 py-3.5">
+              <div className="flex min-w-0 items-center gap-2.5">
+                <div className="flex h-10 w-10 shrink-0 items-center justify-center overflow-hidden rounded-xl border border-[#22d3ee]/40 bg-[#070d1a] shadow-[0_4px_12px_rgba(0,0,0,0.6),inset_0_1px_0_rgba(255,255,255,0.12)]">
+                  <TradeLensLogo size={34} />
                 </div>
-                <div>
-                  <span className="block text-xs font-extrabold tracking-wider text-white">
-                    TRADE <span className="text-[#00e5ff]">LENS</span>
-                  </span>
-                  {session && (
-                    <span className="block font-mono-tabular text-[11px] font-semibold text-[#10b981]">
-                      {formatRemainingTime(Math.max(0, session.expiresAt - nowMs))}
+                <div className="min-w-0">
+                  <div className="flex items-center gap-1.5">
+                    <span className="truncate text-sm font-extrabold tracking-tight text-white">
+                      TRADE <span className="text-[#22d3ee]">LENS</span>
                     </span>
-                  )}
+                    <span className="shrink-0 rounded-md bg-gradient-to-b from-[#ff4d4d] to-[#dc2626] px-1.5 py-0.5 text-[9px] font-black tracking-wider text-white shadow-[0_2px_8px_rgba(239,68,68,0.5)]">
+                      BOT
+                    </span>
+                  </div>
+                  <p className="truncate font-mono-tabular text-[9px] font-semibold tracking-[0.14em] text-[#7c93b5]">
+                    TRADELENS ENGINE
+                  </p>
                 </div>
               </div>
 
-              <div className="flex items-center gap-1.5">
+              <div className="flex shrink-0 items-center gap-1.5">
                 <button
                   type="button"
                   onClick={onToggleSound}
                   title={soundEnabled ? 'Mute Click Sounds' : 'Enable Click Sounds'}
-                  aria-label={soundEnabled ? 'Mute Click Sounds' : 'Enable Click Sounds'}
-                  className={`btn-3d-key rounded-lg border p-1.5 ${
-                    soundEnabled
-                      ? 'border-[#00e5ff]/45 bg-[#00e5ff]/12 text-[#00e5ff]'
-                      : 'border-white/10 bg-[#111a30] text-slate-500'
-                  }`}
+                  className="rounded-lg border border-white/12 bg-[#0b1324] px-2 py-1 font-mono-tabular text-[10px] font-bold text-slate-300 shadow-[inset_0_1px_0_rgba(255,255,255,0.08)] hover:border-[#22d3ee]/50 hover:text-white"
                 >
                   {soundEnabled ? (
-                    <Volume2 className="h-3.5 w-3.5" />
+                    <span className="inline-flex items-center gap-1">
+                      <Volume2 className="h-3 w-3 text-[#22d3ee]" />
+                      STD
+                    </span>
                   ) : (
-                    <VolumeX className="h-3.5 w-3.5" />
+                    <span className="inline-flex items-center gap-1">
+                      <VolumeX className="h-3 w-3 text-slate-500" />
+                      MUTE
+                    </span>
                   )}
                 </button>
+
+                <span
+                  className={`rounded-full border px-2.5 py-1 font-mono-tabular text-[10px] font-extrabold tracking-wider ${
+                    session
+                      ? 'border-[#10b981]/55 bg-[#10b981]/15 text-[#10b981]'
+                      : 'border-[#f59e0b]/55 bg-[#b45309]/25 text-[#fbbf24]'
+                  }`}
+                >
+                  {session ? 'ACTIVE' : 'LOCKED'}
+                </span>
 
                 <button
                   type="button"
@@ -209,216 +257,316 @@ export const DraggableFloatingOrb: React.FC<DraggableFloatingOrbProps> = ({
                   }}
                   title={t.orbMinimizeTip}
                   aria-label={t.orbMinimizeTip}
-                  className="btn-3d-key rounded-lg border border-white/10 bg-[#111a30] p-1.5 text-slate-400 hover:border-white/25 hover:text-white"
+                  className="flex h-7 w-7 items-center justify-center rounded-full border border-white/12 bg-[#0b1324] text-sm font-bold text-slate-300 shadow-[inset_0_1px_0_rgba(255,255,255,0.1)] hover:border-white/30 hover:text-white"
                 >
-                  <Minimize2 className="h-3.5 w-3.5" />
+                  —
                 </button>
               </div>
             </div>
 
-            {!session ? (
-              <form
-                onSubmit={(e) => {
-                  e.preventDefault();
-                  playSoundFx('select', soundEnabled);
-                  onUnlock(orbKeyInput.trim());
-                }}
-                className="mt-3.5 space-y-3"
-              >
-                <div className="flex items-center gap-1.5 text-xs font-semibold text-slate-200">
-                  <Lock className="h-3.5 w-3.5 text-[#ef4444]" />
-                  <span>{t.botLockedTitle}</span>
-                </div>
-                <input
-                  type="text"
-                  value={orbKeyInput}
-                  onChange={(e) => setOrbKeyInput(e.target.value)}
-                  placeholder="Pass Key..."
-                  className="w-full rounded-xl border border-white/15 bg-[#060a14] px-3 py-2.5 font-mono-tabular text-xs text-white focus-visible:outline-2 focus-visible:outline-[#00e5ff]"
-                />
-                {lockError && <p className="text-[11px] text-[#ef4444]">{lockError}</p>}
-                <button
-                  type="submit"
-                  className="btn-3d-cyan w-full rounded-xl bg-[#00e5ff] py-2.5 text-xs font-extrabold text-slate-950 hover:bg-[#33ecff]"
-                >
-                  {t.unlockBotBtn}
-                </button>
-              </form>
-            ) : (
-              <div className="mt-3.5 space-y-3.5">
-                {/* Tactile 3D Auto Trade Rocker */}
-                <div className="grid grid-cols-2 gap-1.5 rounded-xl border border-white/10 bg-[#050811] p-1.5 shadow-inner">
-                  <button
-                    type="button"
-                    onClick={() => onToggleAutoTrade(true)}
-                    className={`rounded-lg py-2 text-[11px] font-extrabold transition-all active:scale-95 ${
-                      autoTrade
-                        ? 'bg-[#10b981] text-slate-950 shadow-[0_3px_0_#097552,0_6px_16px_rgba(16,185,129,0.3)]'
-                        : 'text-slate-400 hover:text-white'
-                    }`}
-                  >
-                    {t.autoTradeOn}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => onToggleAutoTrade(false)}
-                    className={`rounded-lg py-2 text-[11px] font-extrabold transition-all active:scale-95 ${
-                      !autoTrade
-                        ? 'bg-[#a855f7] text-white shadow-[0_3px_0_#6b21a8,0_6px_16px_rgba(168,85,247,0.3)]'
-                        : 'text-slate-400 hover:text-white'
-                    }`}
-                  >
-                    {t.autoTradeOff}
-                  </button>
-                </div>
-
-                {/* Step 1: Timeframe Keycaps */}
+            <div className="space-y-3.5 p-4">
+              {/* Recessed Bot Engine / License Gate Status Box */}
+              <div className="flex items-center justify-between rounded-2xl border border-white/10 bg-[#070d1a]/80 px-3.5 py-3 shadow-[inset_0_2px_8px_rgba(0,0,0,0.65)]">
                 <div>
-                  <div className="flex items-center justify-between">
-                    <p className="text-[11px] font-bold text-slate-200">{t.step1Title}</p>
-                    <span className="font-mono-tabular text-[10px] text-[#00e5ff]">
-                      {selectedTimeframe ? selectedTimeframe : 'STEP 01'}
-                    </span>
-                  </div>
-                  <div className="mt-2 grid grid-cols-3 gap-2">
-                    {TIMEFRAMES.map((tf) => {
-                      const active = selectedTimeframe === tf;
-                      return (
-                        <motion.button
-                          key={tf}
-                          type="button"
-                          whileHover={controlsDisabled ? undefined : { y: -1.5, scale: 1.03 }}
-                          whileTap={controlsDisabled ? undefined : { y: 2, scale: 0.95 }}
-                          disabled={controlsDisabled}
-                          onClick={() => onSelectTimeframe(tf)}
-                          className={`btn-3d-key rounded-xl border py-2 font-mono-tabular text-xs font-extrabold disabled:opacity-40 ${
-                            active
-                              ? 'border-[#00e5ff] bg-gradient-to-b from-[#00e5ff]/25 to-[#00e5ff]/10 text-[#00e5ff] shadow-[0_3px_0_#00778c,0_6px_16px_rgba(0,229,255,0.25)]'
-                              : 'border-white/10 bg-gradient-to-b from-[#172340] to-[#0f172c] text-slate-200 hover:border-[#00e5ff]/55 hover:text-[#00e5ff]'
-                          }`}
-                        >
-                          {tf}
-                        </motion.button>
-                      );
-                    })}
-                  </div>
+                  <p className="font-mono-tabular text-[9px] font-bold tracking-[0.12em] text-[#7c93b5]">
+                    BOT ENGINE
+                  </p>
+                  <p className="mt-0.5 text-sm font-extrabold text-[#22d3ee]">TRADE LENS</p>
                 </div>
+                <div className="text-right">
+                  <p className="flex items-center justify-end gap-1.5 font-mono-tabular text-[9px] font-bold tracking-[0.12em] text-[#7c93b5]">
+                    <span
+                      className={`inline-block h-1.5 w-1.5 rounded-full ${
+                        session ? 'bg-[#10b981]' : 'bg-[#60a5fa]'
+                      }`}
+                    />
+                    {session ? 'SESSION LIVE' : 'LICENSE GATE'}
+                  </p>
+                  <p
+                    className={`mt-0.5 font-mono-tabular text-xs font-extrabold ${
+                      session ? 'text-[#10b981]' : 'text-white'
+                    }`}
+                  >
+                    {session
+                      ? formatRemainingTime(Math.max(0, session.expiresAt - nowMs))
+                      : 'Auth Required'}
+                  </p>
+                </div>
+              </div>
 
-                {/* Step 2: 3D Unfolding Trade Count Action Deck */}
-                <AnimatePresence mode="wait">
-                  {selectedTimeframe && (
-                    <motion.div
-                      key={`orb-cnt-${selectedTimeframe}`}
-                      initial={{ opacity: 0, rotateX: -16, y: -8 }}
-                      animate={{ opacity: 1, rotateX: 0, y: 0 }}
-                      exit={{ opacity: 0, y: -4 }}
-                      transition={{ type: 'spring', stiffness: 320, damping: 24 }}
-                      className="rounded-xl border border-[#a855f7]/45 bg-gradient-to-b from-[#131936]/90 to-[#080d1d]/95 p-3 shadow-[inset_0_1px_0_rgba(255,255,255,0.08)]"
-                    >
-                      <div className="flex items-center justify-between">
-                        <p className="text-[11px] font-bold text-white">{t.step2Title}</p>
-                        <Zap className="h-3.5 w-3.5 text-[#a855f7]" />
-                      </div>
-                      <p className="mt-0.5 text-[10px] text-slate-400">
-                        {lang === 'bn'
-                          ? 'সংখ্যায় ক্লিক করলেই অ্যানালাইজ ও অটো ট্রেড শুরু হবে'
-                          : 'Tap a number to auto-analyze & place trade'}
+              {!session ? (
+                /* Locked View Matching Screenshot */
+                <form
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    playSoundFx('select', soundEnabled);
+                    onUnlock(orbKeyInput.trim());
+                  }}
+                  className="space-y-3.5"
+                >
+                  <div>
+                    <div className="flex items-center justify-between">
+                      <label className="font-mono-tabular text-[10px] font-bold tracking-[0.1em] text-[#8ea4c8]">
+                        LICENCE KEY
+                      </label>
+                      <button
+                        type="button"
+                        onClick={handlePasteFromClipboard}
+                        className="inline-flex items-center gap-1.5 rounded-lg border border-[#22d3ee]/40 bg-[#0d2a3d] px-2.5 py-1 text-[11px] font-bold text-[#67e8f9] shadow-[inset_0_1px_0_rgba(255,255,255,0.12)] hover:bg-[#123852]"
+                      >
+                        <ClipboardPaste className="h-3.5 w-3.5" />
+                        <span>
+                          {pasteFeedback === 'pasted' ? 'Pasted!' : 'Paste Licence'}
+                        </span>
+                      </button>
+                    </div>
+
+                    <div className="mt-2 flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          playSoundFx('select', soundEnabled);
+                          setOrbKeyInput('');
+                        }}
+                        title="Clear"
+                        className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-white/12 bg-[#0c1629] text-slate-300 shadow-[0_3px_0_#040812,inset_0_1px_0_rgba(255,255,255,0.1)] hover:text-white active:translate-y-0.5"
+                      >
+                        <X className="h-4 w-4" />
+                      </button>
+
+                      <input
+                        type="text"
+                        value={orbKeyInput}
+                        onChange={(e) => setOrbKeyInput(e.target.value)}
+                        placeholder="Enter or paste pass key"
+                        className="h-10 min-w-0 flex-1 rounded-xl border border-white/10 bg-[#060b16] px-3 text-center font-mono-tabular text-xs text-white placeholder:text-slate-500 shadow-[inset_0_2px_8px_rgba(0,0,0,0.75)] focus-visible:outline-2 focus-visible:outline-[#22d3ee]"
+                      />
+
+                      <button
+                        type="button"
+                        onClick={handleCopyKeyInput}
+                        title="Copy"
+                        className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-white/12 bg-[#0c1629] text-slate-300 shadow-[0_3px_0_#040812,inset_0_1px_0_rgba(255,255,255,0.1)] hover:text-[#22d3ee] active:translate-y-0.5"
+                      >
+                        <Clipboard className="h-4 w-4" />
+                      </button>
+                    </div>
+
+                    {lockError && (
+                      <p className="mt-1.5 text-center text-[11px] font-semibold text-[#ef4444]">
+                        {lockError}
                       </p>
+                    )}
+                    {pasteFeedback === 'copied' && (
+                      <p className="mt-1 text-center text-[10px] font-semibold text-[#10b981]">
+                        Copied to clipboard
+                      </p>
+                    )}
+                  </div>
 
-                      <div className="mt-2.5 grid grid-cols-5 gap-2">
-                        {TRADE_COUNTS.map((cnt, idx) => {
-                          const active = selectedTradeCount === cnt;
-                          return (
-                            <motion.button
-                              key={cnt}
-                              type="button"
-                              initial={{ opacity: 0, scale: 0.85, y: 6 }}
-                              animate={{ opacity: 1, scale: 1, y: 0 }}
-                              transition={{ delay: idx * 0.03, type: 'spring', stiffness: 320, damping: 20 }}
-                              whileHover={controlsDisabled ? undefined : { y: -1.5, scale: 1.04 }}
-                              whileTap={controlsDisabled ? undefined : { y: 2, scale: 0.94 }}
-                              disabled={controlsDisabled}
-                              onClick={() => onSelectTradeCount(cnt)}
-                              className={`btn-3d-key rounded-xl border py-2 font-mono-tabular text-xs font-extrabold disabled:opacity-40 ${
-                                active
-                                  ? 'border-[#a855f7] bg-gradient-to-b from-[#a855f7]/40 to-[#a855f7]/20 text-white shadow-[0_3px_0_#6b21a8,0_6px_16px_rgba(168,85,247,0.35)]'
-                                  : 'border-white/15 bg-gradient-to-b from-[#172340] to-[#0f172c] text-slate-100 hover:border-[#a855f7]/70 hover:text-white'
-                              }`}
-                            >
-                              {cnt}
-                            </motion.button>
-                          );
-                        })}
-                      </div>
-                    </motion.div>
-                  )}
-                </AnimatePresence>
+                  {/* Duration / Timeframe Row */}
+                  <div>
+                    <div className="flex items-center justify-between">
+                      <span className="font-mono-tabular text-[10px] font-bold tracking-[0.1em] text-[#8ea4c8]">
+                        DURATION (SECONDS)
+                      </span>
+                      <span className="font-mono-tabular text-[10px] font-extrabold text-[#22d3ee]">
+                        [{preTimeframe.toUpperCase()} READY]
+                      </span>
+                    </div>
 
-                {/* Live Analyzing Radar Bar Inside HUD */}
-                <AnimatePresence>
-                  {isScanning && (
-                    <motion.div
-                      initial={{ opacity: 0, scale: 0.95 }}
-                      animate={{ opacity: 1, scale: 1 }}
-                      exit={{ opacity: 0, scale: 0.95 }}
-                      className="overflow-hidden rounded-xl border border-[#00e5ff]/50 bg-[#00e5ff]/10 p-2.5"
+                    <div className="mt-2 grid grid-cols-6 gap-1.5">
+                      {TIMEFRAMES.map((tf) => {
+                        const active = preTimeframe === tf;
+                        return (
+                          <button
+                            key={tf}
+                            type="button"
+                            onClick={() => {
+                              playSoundFx('select', soundEnabled);
+                              setPreTimeframe(tf);
+                            }}
+                            className={`rounded-xl border py-2 font-mono-tabular text-[11px] font-extrabold transition-all active:translate-y-0.5 ${
+                              active
+                                ? 'border-[#67e8f9] bg-gradient-to-b from-[#4be8ff] to-[#0ea5e9] text-[#04101f] shadow-[0_3px_0_#0369a1,0_0_16px_rgba(34,211,238,0.45)]'
+                                : 'border-white/10 bg-[#0d182d] text-slate-200 shadow-[0_3px_0_#040812,inset_0_1px_0_rgba(255,255,255,0.08)] hover:border-[#22d3ee]/50'
+                            }`}
+                          >
+                            {tf}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  <button
+                    type="submit"
+                    className="flex w-full items-center justify-center gap-2 rounded-2xl border border-[#7ef3ff]/70 bg-gradient-to-b from-[#6df1ff] via-[#34dcfa] to-[#11b5dc] py-3 text-sm font-black tracking-wide text-[#04101f] shadow-[0_4px_0_#0881a3,0_10px_28px_rgba(34,211,238,0.4)] transition-transform hover:brightness-105 active:translate-y-0.5"
+                  >
+                    <Zap className="h-4 w-4 fill-current" />
+                    <span>VERIFY &amp; START BOT</span>
+                  </button>
+                </form>
+              ) : (
+                /* Unlocked Cockpit Controls (Same Chassis) */
+                <div className="space-y-3.5">
+                  {/* Auto Trade Toggle */}
+                  <div className="grid grid-cols-2 gap-1.5 rounded-xl border border-white/10 bg-[#060b16] p-1 shadow-inner">
+                    <button
+                      type="button"
+                      onClick={() => onToggleAutoTrade(true)}
+                      className={`rounded-lg py-1.5 text-[11px] font-extrabold transition-all active:scale-95 ${
+                        autoTrade
+                          ? 'bg-[#10b981] text-slate-950 shadow-[0_2px_0_#097552]'
+                          : 'text-slate-400 hover:text-white'
+                      }`}
                     >
-                      <div className="flex items-center justify-between text-[11px] font-bold text-[#00e5ff]">
+                      {t.autoTradeOn}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => onToggleAutoTrade(false)}
+                      className={`rounded-lg py-1.5 text-[11px] font-extrabold transition-all active:scale-95 ${
+                        !autoTrade
+                          ? 'bg-[#a855f7] text-white shadow-[0_2px_0_#6b21a8]'
+                          : 'text-slate-400 hover:text-white'
+                      }`}
+                    >
+                      {t.autoTradeOff}
+                    </button>
+                  </div>
+
+                  {/* Timeframes Row */}
+                  <div>
+                    <div className="flex items-center justify-between">
+                      <span className="font-mono-tabular text-[10px] font-bold tracking-[0.1em] text-[#8ea4c8]">
+                        DURATION (SECONDS)
+                      </span>
+                      <span className="font-mono-tabular text-[10px] font-extrabold text-[#22d3ee]">
+                        [{activeTf.toUpperCase()} READY]
+                      </span>
+                    </div>
+
+                    <div className="mt-2 grid grid-cols-6 gap-1.5">
+                      {TIMEFRAMES.map((tf) => {
+                        const active = activeTf === tf;
+                        return (
+                          <button
+                            key={tf}
+                            type="button"
+                            disabled={controlsDisabled}
+                            onClick={() => onSelectTimeframe(tf)}
+                            className={`rounded-xl border py-2 font-mono-tabular text-[11px] font-extrabold transition-all disabled:opacity-45 active:translate-y-0.5 ${
+                              active
+                                ? 'border-[#67e8f9] bg-gradient-to-b from-[#4be8ff] to-[#0ea5e9] text-[#04101f] shadow-[0_3px_0_#0369a1,0_0_16px_rgba(34,211,238,0.45)]'
+                                : 'border-white/10 bg-[#0d182d] text-slate-200 shadow-[0_3px_0_#040812,inset_0_1px_0_rgba(255,255,255,0.08)] hover:border-[#22d3ee]/50'
+                            }`}
+                          >
+                            {tf}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  {/* Trade Count 1-5 */}
+                  <div>
+                    <div className="flex items-center justify-between">
+                      <span className="font-mono-tabular text-[10px] font-bold tracking-[0.1em] text-[#8ea4c8]">
+                        {lang === 'bn' ? '২. ট্রেড সংখ্যা (১-৫)' : 'TRADE COUNT (1-5)'}
+                      </span>
+                      <span className="font-mono-tabular text-[10px] font-bold text-[#a855f7]">
+                        [{activeCount}x]
+                      </span>
+                    </div>
+                    <div className="mt-2 grid grid-cols-5 gap-1.5">
+                      {TRADE_COUNTS.map((cnt) => {
+                        const active = selectedTradeCount === cnt;
+                        return (
+                          <button
+                            key={cnt}
+                            type="button"
+                            disabled={controlsDisabled}
+                            onClick={() => onSelectTradeCount(cnt)}
+                            className={`rounded-xl border py-2 font-mono-tabular text-xs font-extrabold transition-all disabled:opacity-45 active:translate-y-0.5 ${
+                              active
+                                ? 'border-[#c084fc] bg-gradient-to-b from-[#a855f7] to-[#7e22ce] text-white shadow-[0_3px_0_#581c87,0_0_14px_rgba(168,85,247,0.4)]'
+                                : 'border-white/10 bg-[#0d182d] text-slate-200 shadow-[0_3px_0_#040812] hover:border-[#a855f7]/60'
+                            }`}
+                          >
+                            {cnt}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  {/* Live Analyzing / Cooldown */}
+                  {isScanning && (
+                    <div className="overflow-hidden rounded-xl border border-[#22d3ee]/45 bg-[#22d3ee]/10 p-2.5">
+                      <div className="flex items-center justify-between text-[11px] font-bold text-[#22d3ee]">
                         <span>
                           {lang === 'bn' ? 'মার্কেট অ্যানালাইজ হচ্ছে...' : 'Analyzing Market...'}
                         </span>
                         <span className="font-mono-tabular">
-                          {selectedTimeframe} · {selectedTradeCount}x
+                          {activeTf} · {activeCount}x
                         </span>
                       </div>
-                      <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-black/50">
+                      <div className="mt-1.5 h-1.5 w-full overflow-hidden rounded-full bg-black/50">
                         <motion.div
                           initial={{ x: '-100%' }}
                           animate={{ x: '100%' }}
                           transition={{ duration: 0.9, repeat: Infinity, ease: 'easeInOut' }}
-                          className="h-full w-1/2 rounded-full bg-gradient-to-r from-transparent via-[#00e5ff] to-transparent"
+                          className="h-full w-1/2 rounded-full bg-gradient-to-r from-transparent via-[#22d3ee] to-transparent"
                         />
                       </div>
-                    </motion.div>
+                    </div>
                   )}
-                </AnimatePresence>
 
-                {/* Live 5s Cooldown Bar */}
-                <AnimatePresence>
                   {cooldownSeconds > 0 && (
-                    <motion.div
-                      initial={{ opacity: 0, scale: 0.94 }}
-                      animate={{ opacity: 1, scale: 1 }}
-                      exit={{ opacity: 0, scale: 0.94 }}
-                      className="overflow-hidden rounded-xl border border-[#a855f7]/45 bg-[#a855f7]/15 p-2.5"
-                    >
-                      <div className="flex items-center justify-between font-mono-tabular text-xs font-bold text-[#00e5ff]">
+                    <div className="overflow-hidden rounded-xl border border-[#a855f7]/45 bg-[#a855f7]/15 p-2.5">
+                      <div className="flex items-center justify-between font-mono-tabular text-xs font-bold text-[#22d3ee]">
                         <span>{t.cooldownLabel}</span>
                         <span>{cooldownSeconds}s</span>
                       </div>
                       <div className="mt-1.5 h-1.5 w-full overflow-hidden rounded-full bg-black/45">
-                        <motion.div
-                          initial={{ width: '100%' }}
-                          animate={{ width: `${(cooldownSeconds / 5) * 100}%` }}
-                          transition={{ duration: 0.35 }}
-                          className="h-full bg-gradient-to-r from-[#a855f7] to-[#00e5ff]"
+                        <div
+                          style={{ width: `${(cooldownSeconds / 5) * 100}%` }}
+                          className="h-full bg-gradient-to-r from-[#a855f7] to-[#22d3ee] transition-all duration-300"
                         />
                       </div>
-                    </motion.div>
+                    </div>
                   )}
-                </AnimatePresence>
-              </div>
-            )}
 
-            <div className="mt-3.5 flex items-center justify-center gap-1.5 border-t border-white/10 pt-2.5 text-[10px] text-slate-400">
-              <Move className="h-3 w-3 text-[#00e5ff]/70" />
-              <span>{t.orbDragHint}</span>
+                  {/* Quick Execute Giant Cyan CTA */}
+                  <button
+                    type="button"
+                    disabled={controlsDisabled}
+                    onClick={() => onSelectTradeCount(activeCount)}
+                    className="flex w-full items-center justify-center gap-2 rounded-2xl border border-[#7ef3ff]/70 bg-gradient-to-b from-[#6df1ff] via-[#34dcfa] to-[#11b5dc] py-3 text-sm font-black tracking-wide text-[#04101f] shadow-[0_4px_0_#0881a3,0_10px_28px_rgba(34,211,238,0.4)] transition-transform hover:brightness-105 active:translate-y-0.5 disabled:opacity-50"
+                  >
+                    <Zap className="h-4 w-4 fill-current" />
+                    <span>
+                      {isScanning
+                        ? 'SCANNING MARKET...'
+                        : cooldownSeconds > 0
+                        ? `WAIT ${cooldownSeconds}S COOLDOWN`
+                        : `SCAN & TRADE (${activeTf.toUpperCase()} · ${activeCount}X)`}
+                    </span>
+                  </button>
+                </div>
+              )}
+            </div>
+
+            {/* Footer */}
+            <div className="border-t border-white/10 bg-[#060b16]/75 py-2.5 text-center font-mono-tabular text-[10px] font-bold tracking-[0.18em] text-[#8ea4c8]">
+              ↵ TRADE LENS
             </div>
           </motion.div>
         )}
       </AnimatePresence>
 
-      {/* Draggable Circular Logo Orb with 3D Bezel */}
+      {/* Draggable Circular Logo Orb */}
       <motion.button
         type="button"
         whileHover={{ scale: 1.07 }}
@@ -437,12 +585,12 @@ export const DraggableFloatingOrb: React.FC<DraggableFloatingOrbProps> = ({
           cooldownSeconds > 0
             ? 'border-[#a855f7] shadow-[0_8px_30px_rgba(168,85,247,0.6),inset_0_2px_4px_rgba(255,255,255,0.2)]'
             : session
-            ? 'border-[#00e5ff]'
+            ? 'border-[#22d3ee]'
             : 'border-slate-500 shadow-[0_6px_18px_rgba(100,116,139,0.35)]'
         }`}
       >
         {cooldownSeconds > 0 ? (
-          <span className="font-mono-tabular text-xl font-extrabold text-[#00e5ff]">
+          <span className="font-mono-tabular text-xl font-extrabold text-[#22d3ee]">
             {cooldownSeconds}s
           </span>
         ) : (
