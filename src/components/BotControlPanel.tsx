@@ -1,0 +1,372 @@
+import React, { useState } from 'react';
+import { AnimatePresence, motion } from 'motion/react';
+import {
+  AlertTriangle,
+  Clock,
+  KeyRound,
+  Lock,
+  RotateCcw,
+  ShieldAlert,
+  Volume2,
+  VolumeX
+} from 'lucide-react';
+import { ActiveSession, Language, Timeframe, TradeCount } from '../types/trading';
+import { TRANSLATIONS } from '../utils/i18n';
+import { formatRemainingTime } from '../utils/passkeyStorage';
+
+export const TIMEFRAMES: Timeframe[] = ['5s', '10s', '15s', '20s', '30s', '1m'];
+export const TRADE_COUNTS: TradeCount[] = [1, 2, 3, 4, 5];
+
+interface BotControlPanelProps {
+  lang: Language;
+  nowMs: number;
+  session: ActiveSession | null;
+  expiredReason: boolean;
+  lockError: string | null;
+  onUnlock: (key: string) => void;
+  onLockSession: () => void;
+  onNavigateAdmin: () => void;
+  selectedTimeframe: Timeframe | null;
+  onSelectTimeframe: (tf: Timeframe) => void;
+  selectedTradeCount: TradeCount | null;
+  onSelectTradeCount: (count: TradeCount) => void;
+  onResetSelection: () => void;
+  autoTrade: boolean;
+  onToggleAutoTrade: (enabled: boolean) => void;
+  isScanning: boolean;
+  cooldownSeconds: number;
+  voiceEnabled: boolean;
+  onToggleVoice: () => void;
+}
+
+export const BotControlPanel: React.FC<BotControlPanelProps> = ({
+  lang,
+  nowMs,
+  session,
+  expiredReason,
+  lockError,
+  onUnlock,
+  onLockSession,
+  onNavigateAdmin,
+  selectedTimeframe,
+  onSelectTimeframe,
+  selectedTradeCount,
+  onSelectTradeCount,
+  onResetSelection,
+  autoTrade,
+  onToggleAutoTrade,
+  isScanning,
+  cooldownSeconds,
+  voiceEnabled,
+  onToggleVoice
+}) => {
+  const t = TRANSLATIONS[lang];
+  const [keyInput, setKeyInput] = useState('');
+
+  const handleSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    onUnlock(keyInput.trim());
+  };
+
+  if (!session) {
+    return (
+      <motion.div
+        initial={{ opacity: 0, y: 10 }}
+        animate={{ opacity: 1, y: 0 }}
+        transition={{ duration: 0.25 }}
+        className="rounded-xl border border-white/10 bg-gradient-to-b from-[#101933] to-[#0b1120] p-5 shadow-xl sm:p-6"
+      >
+        <AnimatePresence>
+          {expiredReason && (
+            <motion.div
+              initial={{ opacity: 0, scale: 0.96, y: -6 }}
+              animate={{ opacity: 1, scale: 1, y: 0 }}
+              exit={{ opacity: 0, scale: 0.96 }}
+              className="mb-5 flex items-start gap-3 rounded-xl border border-[#ef4444]/40 bg-[#ef4444]/10 p-4 text-xs text-red-200"
+            >
+              <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-[#ef4444]" />
+              <div>
+                <p className="font-semibold text-white">{t.expiredAlertTitle}</p>
+                <p className="mt-1 text-red-200/80">{t.expiredAlertDesc}</p>
+              </div>
+            </motion.div>
+          )}
+        </AnimatePresence>
+
+        <div className="flex flex-col gap-5 lg:flex-row lg:items-center lg:justify-between">
+          <div className="max-w-xl">
+            <div className="flex items-center gap-2.5 text-[#00e5ff]">
+              <Lock className="h-5 w-5" />
+              <h2 className="text-lg font-bold text-white">{t.botLockedTitle}</h2>
+            </div>
+            <p className="mt-1.5 text-sm text-slate-400">{t.botLockedDesc}</p>
+          </div>
+
+          <form onSubmit={handleSubmit} className="flex w-full max-w-xl flex-col gap-2.5 sm:flex-row">
+            <div className="relative flex-1">
+              <KeyRound className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+              <input
+                type="text"
+                value={keyInput}
+                onChange={(e) => setKeyInput(e.target.value)}
+                placeholder={t.passkeyInputPlaceholder}
+                className="w-full rounded-xl border border-white/15 bg-[#060a14] py-2.5 pl-9 pr-3 font-mono-tabular text-sm text-white placeholder:text-slate-500 focus-visible:outline-2 focus-visible:outline-[#00e5ff]"
+              />
+            </div>
+            <button
+              type="submit"
+              className="btn-3d-cyan whitespace-nowrap rounded-xl bg-[#00e5ff] px-5 py-2.5 text-sm font-bold text-slate-950 hover:bg-[#33ecff] focus-visible:outline-2 focus-visible:outline-white"
+            >
+              {t.unlockBotBtn}
+            </button>
+          </form>
+        </div>
+
+        <AnimatePresence>
+          {lockError && (
+            <motion.div
+              initial={{ opacity: 0, y: -4 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0 }}
+              className="mt-3 flex items-center gap-2 text-xs font-medium text-[#ef4444]"
+            >
+              <ShieldAlert className="h-4 w-4 shrink-0" />
+              <span>{lockError}</span>
+            </motion.div>
+          )}
+        </AnimatePresence>
+
+        <div className="mt-4 flex flex-wrap items-center gap-3 border-t border-white/10 pt-4 text-xs">
+          <button
+            type="button"
+            onClick={() => setKeyInput('12345678910111213141516171820')}
+            className="btn-3d-key whitespace-nowrap rounded-lg border border-white/15 bg-[#111a30] px-3 py-1.5 font-medium text-slate-200 hover:border-[#00e5ff]/60 hover:text-[#00e5ff]"
+          >
+            {t.fillSampleKeyBtn}
+          </button>
+          <button
+            type="button"
+            onClick={onNavigateAdmin}
+            className="whitespace-nowrap font-medium text-[#00e5ff] underline-offset-4 hover:underline"
+          >
+            {t.goToAdminBtn}
+          </button>
+        </div>
+      </motion.div>
+    );
+  }
+
+  const remainingMs = Math.max(0, session.expiresAt - nowMs);
+  const controlsDisabled = isScanning || cooldownSeconds > 0;
+
+  return (
+    <motion.div
+      initial={{ opacity: 0, y: 8 }}
+      animate={{ opacity: 1, y: 0 }}
+      transition={{ duration: 0.24 }}
+      className="perspective-1000 rounded-xl border border-white/10 bg-gradient-to-b from-[#101933] to-[#0c1324] p-5 shadow-xl"
+    >
+      {/* Session & Voice Top Utility Strip */}
+      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/10 pb-4">
+        <div className="flex flex-wrap items-center gap-3 text-xs">
+          <span className="font-semibold text-[#10b981]">{t.sessionActive}</span>
+          <span aria-hidden="true" className="text-slate-600">·</span>
+          <span className="font-mono-tabular text-slate-300">
+            {session.passKey.length > 18
+              ? `${session.passKey.slice(0, 8)}...${session.passKey.slice(-6)}`
+              : session.passKey}
+          </span>
+          <span aria-hidden="true" className="text-slate-600">·</span>
+          <span className="inline-flex items-center gap-1.5 text-slate-300">
+            <Clock className="h-3.5 w-3.5 text-[#00e5ff]" />
+            <span>{t.expiresIn}:</span>
+            <strong
+              className={`font-mono-tabular ${
+                remainingMs < 60_000 ? 'text-[#ef4444]' : 'text-[#00e5ff]'
+              }`}
+            >
+              {formatRemainingTime(remainingMs)}
+            </strong>
+          </span>
+        </div>
+
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={onToggleVoice}
+            className={`btn-3d-key inline-flex items-center gap-1.5 whitespace-nowrap rounded-lg border px-3 py-1.5 text-xs font-medium ${
+              voiceEnabled
+                ? 'border-[#00e5ff]/45 bg-[#00e5ff]/12 text-[#00e5ff]'
+                : 'border-white/10 bg-[#111a30] text-slate-400'
+            }`}
+          >
+            {voiceEnabled ? <Volume2 className="h-3.5 w-3.5" /> : <VolumeX className="h-3.5 w-3.5" />}
+            <span>{voiceEnabled ? t.voiceOn : t.voiceOff}</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={onLockSession}
+            className="btn-3d-key inline-flex items-center gap-1.5 whitespace-nowrap rounded-lg border border-white/10 bg-[#111a30] px-3 py-1.5 text-xs font-medium text-slate-300 hover:border-[#ef4444]/50 hover:text-[#ef4444]"
+          >
+            <Lock className="h-3.5 w-3.5" />
+            <span>{t.lockSessionBtn}</span>
+          </button>
+        </div>
+      </div>
+
+      {/* Main Bot Controls Grid */}
+      <div className="mt-5 grid grid-cols-1 gap-6 lg:grid-cols-12">
+        {/* Auto Trade Two-Option Toggle */}
+        <div className="lg:col-span-4">
+          <p className="text-xs font-semibold text-slate-300">{t.autoTradeLabel}</p>
+          <div className="mt-2.5 grid grid-cols-2 gap-2 rounded-xl border border-white/10 bg-[#060a14] p-1.5 shadow-inner">
+            <button
+              type="button"
+              onClick={() => onToggleAutoTrade(true)}
+              className={`relative whitespace-nowrap rounded-lg px-3 py-2 text-xs font-bold transition-all active:scale-[0.97] focus-visible:outline-2 focus-visible:outline-[#00e5ff] ${
+                autoTrade
+                  ? 'bg-[#10b981] text-slate-950 shadow-[0_3px_0_#097552,0_6px_16px_rgba(16,185,129,0.28)]'
+                  : 'text-slate-400 hover:text-white'
+              }`}
+            >
+              {t.autoTradeOn}
+            </button>
+            <button
+              type="button"
+              onClick={() => onToggleAutoTrade(false)}
+              className={`relative whitespace-nowrap rounded-lg px-3 py-2 text-xs font-bold transition-all active:scale-[0.97] focus-visible:outline-2 focus-visible:outline-[#00e5ff] ${
+                !autoTrade
+                  ? 'bg-[#a855f7] text-white shadow-[0_3px_0_#6b21a8,0_6px_16px_rgba(168,85,247,0.3)]'
+                  : 'text-slate-400 hover:text-white'
+              }`}
+            >
+              {t.autoTradeOff}
+            </button>
+          </div>
+          <p className="mt-2.5 text-xs leading-relaxed text-slate-400">
+            {autoTrade ? t.autoTradeOnDesc : t.autoTradeOffDesc}
+          </p>
+        </div>
+
+        {/* Step 1: Timeframe & Step 2: Trade Count */}
+        <div className="space-y-5 lg:col-span-8">
+          <div>
+            <div className="flex items-center justify-between gap-2">
+              <div>
+                <h3 className="text-sm font-bold text-white">{t.step1Title}</h3>
+                <p className="text-xs text-slate-400">{t.step1Hint}</p>
+              </div>
+              {selectedTimeframe && (
+                <button
+                  type="button"
+                  disabled={controlsDisabled}
+                  onClick={onResetSelection}
+                  className="btn-3d-key inline-flex items-center gap-1 whitespace-nowrap rounded-lg border border-white/10 bg-[#111a30] px-2.5 py-1 text-xs text-slate-300 hover:border-white/25 hover:text-white disabled:opacity-40"
+                >
+                  <RotateCcw className="h-3 w-3" />
+                  <span>{t.resetSelection}</span>
+                </button>
+              )}
+            </div>
+
+            <div className="mt-3 grid grid-cols-3 gap-2.5 sm:grid-cols-6">
+              {TIMEFRAMES.map((tf) => {
+                const isSelected = selectedTimeframe === tf;
+                return (
+                  <motion.button
+                    key={tf}
+                    type="button"
+                    whileHover={controlsDisabled ? undefined : { y: -2, scale: 1.02 }}
+                    whileTap={controlsDisabled ? undefined : { y: 2, scale: 0.97 }}
+                    disabled={controlsDisabled}
+                    onClick={() => onSelectTimeframe(tf)}
+                    className={`btn-3d-key relative min-h-[44px] rounded-xl border font-mono-tabular text-sm font-bold focus-visible:outline-2 focus-visible:outline-[#00e5ff] disabled:cursor-not-allowed disabled:opacity-45 ${
+                      isSelected
+                        ? 'border-[#00e5ff] bg-[#00e5ff]/20 text-[#00e5ff] shadow-[0_3px_0_#00778c,0_8px_20px_rgba(0,229,255,0.22)]'
+                        : 'border-white/10 bg-[#111a30] text-slate-200 hover:border-[#00e5ff]/55 hover:text-[#00e5ff]'
+                    }`}
+                  >
+                    {tf}
+                  </motion.button>
+                );
+              })}
+            </div>
+          </div>
+
+          <AnimatePresence mode="wait">
+            {selectedTimeframe && (
+              <motion.div
+                key={`step2-${selectedTimeframe}`}
+                initial={{ opacity: 0, rotateX: -18, y: -10, scale: 0.97 }}
+                animate={{ opacity: 1, rotateX: 0, y: 0, scale: 1 }}
+                exit={{ opacity: 0, rotateX: 12, y: -6, scale: 0.97 }}
+                transition={{ type: 'spring', stiffness: 300, damping: 24 }}
+                style={{ transformOrigin: 'top center' }}
+                className="rounded-xl border border-[#a855f7]/35 bg-[#091020]/90 p-4 shadow-[0_12px_30px_rgba(0,0,0,0.4)]"
+              >
+                <h3 className="text-sm font-bold text-white">{t.step2Title}</h3>
+                <p className="text-xs text-slate-400">{t.step2Hint}</p>
+
+                <div className="mt-3 grid grid-cols-5 gap-2.5">
+                  {TRADE_COUNTS.map((cnt, idx) => {
+                    const isSelected = selectedTradeCount === cnt;
+                    return (
+                      <motion.button
+                        key={cnt}
+                        type="button"
+                        initial={{ opacity: 0, y: 8, scale: 0.9 }}
+                        animate={{ opacity: 1, y: 0, scale: 1 }}
+                        transition={{ delay: idx * 0.035, type: 'spring', stiffness: 320, damping: 20 }}
+                        whileHover={controlsDisabled ? undefined : { y: -2, scale: 1.03 }}
+                        whileTap={controlsDisabled ? undefined : { y: 2, scale: 0.96 }}
+                        disabled={controlsDisabled}
+                        onClick={() => onSelectTradeCount(cnt)}
+                        className={`btn-3d-key min-h-[44px] rounded-xl border font-mono-tabular text-sm font-bold focus-visible:outline-2 focus-visible:outline-[#00e5ff] disabled:cursor-not-allowed disabled:opacity-45 ${
+                          isSelected
+                            ? 'border-[#a855f7] bg-[#a855f7]/25 text-white shadow-[0_3px_0_#6b21a8,0_8px_20px_rgba(168,85,247,0.3)]'
+                            : 'border-white/15 bg-[#111a30] text-slate-200 hover:border-[#a855f7]/65 hover:text-white'
+                        }`}
+                      >
+                        {cnt}
+                      </motion.button>
+                    );
+                  })}
+                </div>
+              </motion.div>
+            )}
+          </AnimatePresence>
+
+          <AnimatePresence>
+            {cooldownSeconds > 0 && (
+              <motion.div
+                initial={{ opacity: 0, scale: 0.95, y: 6 }}
+                animate={{ opacity: 1, scale: 1, y: 0 }}
+                exit={{ opacity: 0, scale: 0.95, y: -4 }}
+                className="overflow-hidden rounded-xl border border-[#a855f7]/50 bg-[#a855f7]/12 px-4 py-3 shadow-[0_10px_24px_rgba(168,85,247,0.18)]"
+              >
+                <div className="flex items-center justify-between">
+                  <div>
+                    <p className="text-xs font-semibold text-white">{t.cooldownLabel}</p>
+                    <p className="text-xs text-purple-200/80">{t.cooldownWaitMsg}</p>
+                  </div>
+                  <span className="font-mono-tabular text-2xl font-extrabold text-[#00e5ff]">
+                    {cooldownSeconds}s
+                  </span>
+                </div>
+                <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-black/40">
+                  <motion.div
+                    initial={{ width: '100%' }}
+                    animate={{ width: `${(cooldownSeconds / 5) * 100}%` }}
+                    transition={{ duration: 0.35, ease: 'easeOut' }}
+                    className="h-full bg-gradient-to-r from-[#a855f7] to-[#00e5ff]"
+                  />
+                </div>
+              </motion.div>
+            )}
+          </AnimatePresence>
+        </div>
+      </div>
+    </motion.div>
+  );
+};

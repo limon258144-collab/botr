@@ -1,0 +1,6 @@
+{
+  "name": "TRADE LENS — Smart Trading Tool & Admin Passkey System",
+  "description": "Smart trading assistant dashboard with laser scan signal analysis, auto-trade execution, time-limited admin passkey lock system, and exportable JS bot generator in Bengali and English.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
