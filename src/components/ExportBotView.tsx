@@ -12,7 +12,21 @@ interface ExportBotViewProps {
 export const ExportBotView: React.FC<ExportBotViewProps> = ({ lang, passKeys }) => {
   const t = TRANSLATIONS[lang];
   const [includeActiveKeys, setIncludeActiveKeys] = useState(true);
-  const [copiedMode, setCopiedMode] = useState<'js' | 'bm' | null>(null);
+  const [copiedMode, setCopiedMode] = useState<'js' | 'bm' | 'short' | 'gh' | null>(null);
+  const [ghUser, setGhUser] = useState('your-username');
+  const [ghRepo, setGhRepo] = useState('trade-lens');
+
+  const originUrl =
+    typeof window !== 'undefined' && window.location?.origin?.startsWith('http')
+      ? window.location.origin
+      : 'https://your-app.vercel.app';
+
+  const cleanUser = ghUser.trim() || 'your-username';
+  const cleanRepo = ghRepo.trim() || 'trade-lens';
+
+  const githubShortCode = `javascript:(()=>{var s=document.createElement('script');s.src='https://cdn.jsdelivr.net/gh/${cleanUser}/${cleanRepo}@main/public/trade-lens-bot.js';document.head.appendChild(s);})();`;
+
+  const shortOneLineLoader = `javascript:(()=>{var s=document.createElement('script');s.src='${originUrl}/trade-lens-bot.js?v='+Date.now();document.head.appendChild(s);})();`;
 
   const jsCode = useMemo(
     () => generateStandaloneBotCode(passKeys, includeActiveKeys),
@@ -21,8 +35,15 @@ export const ExportBotView: React.FC<ExportBotViewProps> = ({ lang, passKeys }) 
 
   const bookmarkletUrl = useMemo(() => generateBookmarkletUrl(jsCode), [jsCode]);
 
-  const handleCopy = (mode: 'js' | 'bm') => {
-    const payload = mode === 'js' ? jsCode : bookmarkletUrl;
+  const handleCopy = (mode: 'js' | 'bm' | 'short' | 'gh') => {
+    const payload =
+      mode === 'js'
+        ? jsCode
+        : mode === 'bm'
+        ? bookmarkletUrl
+        : mode === 'gh'
+        ? githubShortCode
+        : shortOneLineLoader;
     navigator.clipboard?.writeText(payload);
     setCopiedMode(mode);
     window.setTimeout(() => setCopiedMode((prev) => (prev === mode ? null : prev)), 1800);
@@ -42,6 +63,105 @@ export const ExportBotView: React.FC<ExportBotViewProps> = ({ lang, passKeys }) 
 
   return (
     <div className="space-y-6">
+      {/* Direct GitHub Short Code Generator */}
+      <div className="rounded-xl border border-[#10b981]/40 bg-gradient-to-r from-[#0b1f29] to-[#0c1324] p-5 sm:p-6">
+        <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+          <div>
+            <h2 className="text-base font-bold text-white">
+              {lang === 'bn'
+                ? 'গিটহাব থেকে শর্ট কোড (Vercel ছাড়াই কাজ করবে)'
+                : 'Direct GitHub Short Code (jsDelivr CDN)'}
+            </h2>
+            <p className="mt-1 text-xs text-slate-300">
+              {lang === 'bn'
+                ? 'প্রজেক্টটি গিটহাবে আপলোড করে আপনার GitHub Username ও Repo Name বসালেই কোটেক্সের জন্য শর্ট কোড তৈরি হয়ে যাবে।'
+                : 'Enter your GitHub username and repository name to get a 1-line short code directly from GitHub.'}
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={() => handleCopy('gh')}
+            className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg bg-[#10b981] px-4 py-2.5 text-xs font-bold text-slate-950 hover:bg-[#14c98d]"
+          >
+            {copiedMode === 'gh' ? <Check className="h-4 w-4" /> : <Copy className="h-4 w-4" />}
+            <span>
+              {copiedMode === 'gh'
+                ? t.copiedBtn
+                : lang === 'bn'
+                ? 'গিটহাব শর্ট কোড কপি'
+                : 'Copy GitHub Short Code'}
+            </span>
+          </button>
+        </div>
+
+        <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-2">
+          <div>
+            <label className="block text-[11px] font-medium text-slate-400">
+              GitHub Username
+            </label>
+            <input
+              type="text"
+              value={ghUser}
+              onChange={(e) => setGhUser(e.target.value)}
+              placeholder="your-username"
+              className="mt-1 w-full rounded-lg border border-white/15 bg-[#060a14] px-3 py-2 font-mono-tabular text-xs text-white focus-visible:outline-2 focus-visible:outline-[#10b981]"
+            />
+          </div>
+          <div>
+            <label className="block text-[11px] font-medium text-slate-400">
+              GitHub Repository Name
+            </label>
+            <input
+              type="text"
+              value={ghRepo}
+              onChange={(e) => setGhRepo(e.target.value)}
+              placeholder="trade-lens"
+              className="mt-1 w-full rounded-lg border border-white/15 bg-[#060a14] px-3 py-2 font-mono-tabular text-xs text-white focus-visible:outline-2 focus-visible:outline-[#10b981]"
+            />
+          </div>
+        </div>
+
+        <pre className="mt-3 overflow-x-auto rounded-lg border border-white/10 bg-[#060a14] p-3 font-mono-tabular text-xs text-[#10b981]">
+          <code>{githubShortCode}</code>
+        </pre>
+      </div>
+
+      {/* Short 1-Line Vercel Loader Card */}
+      <div className="rounded-xl border border-[#00e5ff]/35 bg-gradient-to-r from-[#0e1a36] to-[#0c1324] p-5 sm:p-6">
+        <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+          <div>
+            <h2 className="text-base font-bold text-white">
+              {lang === 'bn'
+                ? 'শর্ট ১-লাইন JS বুকমার্কলেট (Vercel-এর জন্য)'
+                : 'Short 1-Line JS Bookmarklet (Vercel Ready)'}
+            </h2>
+            <p className="mt-1 text-xs text-slate-300">
+              {lang === 'bn'
+                ? 'Vercel-এ ডিপ্লয় করার পর এই ১ লাইনের শর্ট কোডটি বুকমার্ক হিসেবে সেভ করে কোটেক্স পেজে ক্লিক করলেই ফুল স্ক্রিনে মুভেবল লোগো অর্ব চালু হবে।'
+                : 'Save this 1-line loader as a browser bookmark after deploying to Vercel and tap it on Quotex to launch the movable orb.'}
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={() => handleCopy('short')}
+            className="btn-3d-cyan inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg bg-[#00e5ff] px-4 py-2.5 text-xs font-bold text-slate-950 hover:bg-[#33ecff]"
+          >
+            {copiedMode === 'short' ? <Check className="h-4 w-4" /> : <Copy className="h-4 w-4" />}
+            <span>
+              {copiedMode === 'short'
+                ? t.copiedBtn
+                : lang === 'bn'
+                ? 'শর্ট কোড কপি করুন'
+                : 'Copy 1-Line Loader'}
+            </span>
+          </button>
+        </div>
+
+        <pre className="mt-3 overflow-x-auto rounded-lg border border-white/10 bg-[#060a14] p-3 font-mono-tabular text-xs text-[#00e5ff]">
+          <code>{shortOneLineLoader}</code>
+        </pre>
+      </div>
+
       <div className="rounded-xl border border-white/10 bg-[#0c1324] p-5 sm:p-6">
         <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
           <div>
