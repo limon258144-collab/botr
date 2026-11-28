@@ -399,13 +399,15 @@ export default function App() {
     durationLabel: string
   ) => {
     const now = Date.now();
-    const nextExpires = now + durationMs;
+    const signed = verifySignedPassKey(newKey);
+    const nextExpires = signed ? signed.expiresAt : now + durationMs;
+    const normalizedKey = signed ? signed.key : newKey;
     setPassKeys((prev) =>
       prev.map((item) =>
         item.id === id
           ? {
               ...item,
-              key: newKey,
+              key: normalizedKey,
               durationMs,
               durationLabel,
               expiresAt: nextExpires,
@@ -416,9 +418,13 @@ export default function App() {
     );
     // Sync active session if it belongs to this key
     setSession((curr) => {
-      if (curr && (curr.passKey === newKey || passKeys.find((k) => k.id === id)?.key === curr.passKey)) {
+      if (
+        curr &&
+        (curr.passKey === normalizedKey ||
+          passKeys.find((k) => k.id === id)?.key === curr.passKey)
+      ) {
         const updated: ActiveSession = {
-          passKey: newKey,
+          passKey: normalizedKey,
           unlockedAt: curr.unlockedAt,
           expiresAt: nextExpires
         };

@@ -13,18 +13,47 @@ export const ExportBotView: React.FC<ExportBotViewProps> = ({ lang, passKeys }) 
   const t = TRANSLATIONS[lang];
   const [includeActiveKeys, setIncludeActiveKeys] = useState(true);
   const [copiedMode, setCopiedMode] = useState<'js' | 'bm' | 'short' | 'gh' | null>(null);
-  const [ghUser, setGhUser] = useState('your-username');
-  const [ghRepo, setGhRepo] = useState('trade-lens');
+  const [ghUser, setGhUser] = useState(() => {
+    try {
+      return localStorage.getItem('tradelens_gh_user') || 'your-username';
+    } catch {
+      return 'your-username';
+    }
+  });
+  const [ghRepo, setGhRepo] = useState(() => {
+    try {
+      return localStorage.getItem('tradelens_gh_repo') || 'trade-lens';
+    } catch {
+      return 'trade-lens';
+    }
+  });
+  const [ghBranch, setGhBranch] = useState(() => {
+    try {
+      return localStorage.getItem('tradelens_gh_branch') || 'main';
+    } catch {
+      return 'main';
+    }
+  });
 
   const originUrl =
     typeof window !== 'undefined' && window.location?.origin?.startsWith('http')
       ? window.location.origin
       : 'https://botr-wrys.vercel.app';
 
-  const cleanUser = ghUser.trim() || 'your-username';
-  const cleanRepo = ghRepo.trim() || 'trade-lens';
+  const cleanUser =
+    ghUser
+      .trim()
+      .replace(/^https?:\/\/(www\.)?github\.com\//i, '')
+      .split('/')[0] || 'your-username';
+  const cleanRepo =
+    ghRepo
+      .trim()
+      .replace(/^https?:\/\/(www\.)?github\.com\/[^/]+\//i, '')
+      .replace(/\.git$/i, '')
+      .split('/')[0] || 'trade-lens';
+  const cleanBranch = ghBranch.trim() || 'main';
 
-  const githubShortCode = `javascript:(function(){var s=document.createElement('script');s.src='https://cdn.jsdelivr.net/gh/${cleanUser}/${cleanRepo}@main/trade-lens-bot.js';s.onerror=function(){var d=document.createElement('div');d.textContent='TRADE LENS: Blocked by site CSP or repo not public. Use Direct Bookmarklet!';d.style.cssText='position:fixed;bottom:20px;left:20px;z-index:2147483647;background:rgb(17,26,48);color:rgb(0,229,255);border:1px solid rgb(0,229,255);padding:10px 14px;border-radius:10px;font:12px sans-serif';document.body.appendChild(d);setTimeout(function(){d.remove()},4500)};(document.head||document.documentElement).appendChild(s);})();`;
+  const githubShortCode = `javascript:(function(){var s=document.createElement('script');s.src='https://cdn.jsdelivr.net/gh/${cleanUser}/${cleanRepo}@${cleanBranch}/trade-lens-bot.js';s.onerror=function(){var d=document.createElement('div');d.textContent='TRADE LENS: Blocked by site CSP or repo not public. Use Direct Bookmarklet!';d.style.cssText='position:fixed;bottom:20px;left:20px;z-index:2147483647;background:rgb(17,26,48);color:rgb(0,229,255);border:1px solid rgb(0,229,255);padding:10px 14px;border-radius:10px;font:12px sans-serif';document.body.appendChild(d);setTimeout(function(){d.remove()},4500)};(document.head||document.documentElement).appendChild(s);})();`;
 
   const shortOneLineLoader = `javascript:(function(){var s=document.createElement('script');s.src='${originUrl}/trade-lens-bot.js?v='+Date.now();s.onerror=function(){var d=document.createElement('div');d.textContent='TRADE LENS: Blocked by CSP or not deployed yet. Use Bookmarklet Copy button below!';d.style.cssText='position:fixed;bottom:20px;left:20px;z-index:2147483647;background:rgb(17,26,48);color:rgb(0,229,255);border:1px solid rgb(0,229,255);padding:10px 14px;border-radius:10px;font:12px sans-serif';document.body.appendChild(d);setTimeout(function(){d.remove()},4500)};(document.head||document.documentElement).appendChild(s);})();`;
 
@@ -74,8 +103,8 @@ export const ExportBotView: React.FC<ExportBotViewProps> = ({ lang, passKeys }) 
             </h2>
             <p className="mt-1 text-xs text-slate-300">
               {lang === 'bn'
-                ? 'প্রজেক্টটি গিটহাবে আপলোড করে আপনার GitHub Username ও Repo Name বসালেই কোটেক্সের জন্য শর্ট কোড তৈরি হয়ে যাবে।'
-                : 'Enter your GitHub username and repository name to get a 1-line short code directly from GitHub.'}
+                ? 'প্রজেক্টটি গিটহাবে Public হিসেবে আপলোড করে আপনার GitHub Username ও Repo Name বসালেই কোটেক্সের জন্য শর্ট কোড তৈরি হয়ে যাবে।'
+                : 'Make your GitHub repository Public, enter your GitHub username and repository name to get a 1-line short code directly from GitHub.'}
             </p>
           </div>
           <button
@@ -94,7 +123,7 @@ export const ExportBotView: React.FC<ExportBotViewProps> = ({ lang, passKeys }) 
           </button>
         </div>
 
-        <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-2">
+        <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-3">
           <div>
             <label className="block text-[11px] font-medium text-slate-400">
               GitHub Username
@@ -102,7 +131,13 @@ export const ExportBotView: React.FC<ExportBotViewProps> = ({ lang, passKeys }) 
             <input
               type="text"
               value={ghUser}
-              onChange={(e) => setGhUser(e.target.value)}
+              onChange={(e) => {
+                const v = e.target.value;
+                setGhUser(v);
+                try {
+                  localStorage.setItem('tradelens_gh_user', v);
+                } catch {}
+              }}
               placeholder="your-username"
               className="mt-1 w-full rounded-lg border border-white/15 bg-[#060a14] px-3 py-2 font-mono-tabular text-xs text-white focus-visible:outline-2 focus-visible:outline-[#10b981]"
             />
@@ -114,8 +149,32 @@ export const ExportBotView: React.FC<ExportBotViewProps> = ({ lang, passKeys }) 
             <input
               type="text"
               value={ghRepo}
-              onChange={(e) => setGhRepo(e.target.value)}
+              onChange={(e) => {
+                const v = e.target.value;
+                setGhRepo(v);
+                try {
+                  localStorage.setItem('tradelens_gh_repo', v);
+                } catch {}
+              }}
               placeholder="trade-lens"
+              className="mt-1 w-full rounded-lg border border-white/15 bg-[#060a14] px-3 py-2 font-mono-tabular text-xs text-white focus-visible:outline-2 focus-visible:outline-[#10b981]"
+            />
+          </div>
+          <div>
+            <label className="block text-[11px] font-medium text-slate-400">
+              Branch
+            </label>
+            <input
+              type="text"
+              value={ghBranch}
+              onChange={(e) => {
+                const v = e.target.value;
+                setGhBranch(v);
+                try {
+                  localStorage.setItem('tradelens_gh_branch', v);
+                } catch {}
+              }}
+              placeholder="main"
               className="mt-1 w-full rounded-lg border border-white/15 bg-[#060a14] px-3 py-2 font-mono-tabular text-xs text-white focus-visible:outline-2 focus-visible:outline-[#10b981]"
             />
           </div>

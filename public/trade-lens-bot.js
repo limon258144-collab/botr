@@ -154,7 +154,8 @@
 
   var scriptSrc = (document.currentScript && document.currentScript.src) || '';
   var originBase = scriptSrc ? scriptSrc.replace(/\/trade-lens-bot\.js.*$/, '') : '';
-  var LOGO_URL = (originBase || '') + '/assets/aistudio/image_6afebafa.png';
+  var isJsDelivr = originBase.indexOf('cdn.jsdelivr.net') !== -1 && originBase.indexOf('/public') === -1;
+  var LOGO_URL = (originBase || '') + (isJsDelivr ? '/public/assets/aistudio/image_6afebafa.png' : '/assets/aistudio/image_6afebafa.png');
   var FALLBACK_SVG = '<svg width="28" height="28" viewBox="0 0 32 32" fill="none"><line x1="9" y1="6" x2="9" y2="26" stroke="#00e5ff" stroke-width="2"/><rect x="6.5" y="10" width="5" height="10" rx="1" fill="#00e5ff"/><line x1="16" y1="4" x2="16" y2="28" stroke="#a855f7" stroke-width="2"/><rect x="13.5" y="9" width="5" height="13" rx="1" fill="#a855f7"/><line x1="23" y1="8" x2="23" y2="24" stroke="#10b981" stroke-width="2"/><rect x="20.5" y="12" width="5" height="7" rx="1" fill="#10b981"/></svg>';
   var ORB_IMG_HTML = '<img src="' + LOGO_URL + '" alt="TRADE LENS" draggable="false" style="width:56px;height:56px;border-radius:9999px;object-fit:cover;pointer-events:none"/>';
 
