@@ -37,7 +37,7 @@ export function generateStandaloneBotCode(
     unlocked: false,
     activeKey: null,
     expiresAt: 0,
-    expanded: true,
+    expanded: false,
     timeframe: null,
     tradeCount: null,
     autoTrade: true,
@@ -344,7 +344,6 @@ export function generateStandaloneBotCode(
     }
   }, 1000);
 
-  // Draggable orb (mouse + touch)
   var dragging = false, moved = false, startX = 0, startY = 0, origLeft = 24, origTop = window.innerHeight - 86;
   function applyPos(x, y) {
     var clampedX = Math.max(8, Math.min(window.innerWidth - 70, x));
@@ -390,6 +389,7 @@ export function generateStandaloneBotCode(
 
 export function generateBookmarkletUrl(jsCode: string): string {
   const compact = jsCode
+    .replace(/^\s*\/\/.*$/gm, '')
     .replace(/\r?\n/g, ' ')
     .replace(/\s{2,}/g, ' ')
     .trim();

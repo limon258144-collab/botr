@@ -19,14 +19,14 @@ export const ExportBotView: React.FC<ExportBotViewProps> = ({ lang, passKeys }) 
   const originUrl =
     typeof window !== 'undefined' && window.location?.origin?.startsWith('http')
       ? window.location.origin
-      : 'https://your-app.vercel.app';
+      : 'https://botr-wrys.vercel.app';
 
   const cleanUser = ghUser.trim() || 'your-username';
   const cleanRepo = ghRepo.trim() || 'trade-lens';
 
-  const githubShortCode = `javascript:(()=>{var s=document.createElement('script');s.src='https://cdn.jsdelivr.net/gh/${cleanUser}/${cleanRepo}@main/public/trade-lens-bot.js';document.head.appendChild(s);})();`;
+  const githubShortCode = `javascript:(function(){var s=document.createElement('script');s.src='https://cdn.jsdelivr.net/gh/${cleanUser}/${cleanRepo}@main/trade-lens-bot.js';s.onerror=function(){var d=document.createElement('div');d.textContent='TRADE LENS: Blocked by site CSP or repo not public. Use Direct Bookmarklet!';d.style.cssText='position:fixed;bottom:20px;left:20px;z-index:2147483647;background:rgb(17,26,48);color:rgb(0,229,255);border:1px solid rgb(0,229,255);padding:10px 14px;border-radius:10px;font:12px sans-serif';document.body.appendChild(d);setTimeout(function(){d.remove()},4500)};(document.head||document.documentElement).appendChild(s);})();`;
 
-  const shortOneLineLoader = `javascript:(()=>{var s=document.createElement('script');s.src='${originUrl}/trade-lens-bot.js?v='+Date.now();document.head.appendChild(s);})();`;
+  const shortOneLineLoader = `javascript:(function(){var s=document.createElement('script');s.src='${originUrl}/trade-lens-bot.js?v='+Date.now();s.onerror=function(){var d=document.createElement('div');d.textContent='TRADE LENS: Blocked by CSP or not deployed yet. Use Bookmarklet Copy button below!';d.style.cssText='position:fixed;bottom:20px;left:20px;z-index:2147483647;background:rgb(17,26,48);color:rgb(0,229,255);border:1px solid rgb(0,229,255);padding:10px 14px;border-radius:10px;font:12px sans-serif';document.body.appendChild(d);setTimeout(function(){d.remove()},4500)};(document.head||document.documentElement).appendChild(s);})();`;
 
   const jsCode = useMemo(
     () => generateStandaloneBotCode(passKeys, includeActiveKeys),

@@ -28,7 +28,7 @@
     unlocked: false,
     activeKey: null,
     expiresAt: 0,
-    expanded: true,
+    expanded: false,
     timeframe: null,
     tradeCount: null,
     autoTrade: true,

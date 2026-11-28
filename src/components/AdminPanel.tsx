@@ -249,19 +249,12 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
               )}
             </AnimatePresence>
 
-            <div className="flex flex-col gap-3 pt-1 sm:flex-row">
+            <div className="pt-1">
               <button
                 type="submit"
-                className="btn-3d-cyan flex-1 rounded-xl bg-[#00e5ff] px-5 py-3 text-sm font-bold text-slate-950 hover:bg-[#33ecff]"
+                className="btn-3d-cyan w-full rounded-xl bg-[#00e5ff] px-5 py-3 text-sm font-bold text-slate-950 hover:bg-[#33ecff]"
               >
                 {t.adminLoginBtn}
-              </button>
-              <button
-                type="button"
-                onClick={() => onAdminAuthChange(true)}
-                className="btn-3d-key rounded-xl border border-[#a855f7]/50 bg-[#a855f7]/15 px-4 py-3 text-xs font-semibold text-purple-200 hover:bg-[#a855f7]/25"
-              >
-                {t.adminQuickDemoBtn}
               </button>
             </div>
           </form>

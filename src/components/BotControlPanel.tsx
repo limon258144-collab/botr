@@ -135,23 +135,6 @@ export const BotControlPanel: React.FC<BotControlPanelProps> = ({
             </motion.div>
           )}
         </AnimatePresence>
-
-        <div className="mt-4 flex flex-wrap items-center gap-3 border-t border-white/10 pt-4 text-xs">
-          <button
-            type="button"
-            onClick={() => setKeyInput('12345678910111213141516171820')}
-            className="btn-3d-key whitespace-nowrap rounded-lg border border-white/15 bg-[#111a30] px-3 py-1.5 font-medium text-slate-200 hover:border-[#00e5ff]/60 hover:text-[#00e5ff]"
-          >
-            {t.fillSampleKeyBtn}
-          </button>
-          <button
-            type="button"
-            onClick={onNavigateAdmin}
-            className="whitespace-nowrap font-medium text-[#00e5ff] underline-offset-4 hover:underline"
-          >
-            {t.goToAdminBtn}
-          </button>
-        </div>
       </motion.div>
     );
   }
