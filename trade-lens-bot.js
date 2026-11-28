@@ -81,6 +81,31 @@
     return (d > 0 ? d + 'd ' : '') + p(h) + ':' + p(m) + ':' + p(sec);
   }
 
+  var EPOCH_BASE_MS = 1700000000000;
+  function signPassKeyPayload(payload) {
+    var s1 = 2166136261;
+    var s2 = 3735928559;
+    var full = payload + '|TRADELENS_2026_VAULT_991';
+    for (var i = 0; i < full.length; i++) {
+      var c = full.charCodeAt(i);
+      s1 ^= c;
+      s1 = Math.imul(s1, 16777619);
+      s2 ^= c + i * 17;
+      s2 = Math.imul(s2, 2246822519);
+    }
+    var h = ((s1 >>> 0).toString(36) + (s2 >>> 0).toString(36)).toUpperCase();
+    return (h + '000000').slice(0, 6);
+  }
+  function verifySignedPassKey(rawKey) {
+    var upper = (rawKey || '').replace(/^\s+|\s+$/g, '').toUpperCase();
+    var m = /^TL-([A-Z0-9]{4})-([A-Z0-9]{4,10})-([A-Z0-9]{6})$/.exec(upper);
+    if (!m) return null;
+    if (signPassKeyPayload(m[1] + '-' + m[2]) !== m[3]) return null;
+    var expSec = parseInt(m[2], 36);
+    if (!isFinite(expSec) || expSec <= 0) return null;
+    return { key: upper, expiresAt: EPOCH_BASE_MS + expSec * 1000 };
+  }
+
   function restoreSession() {
     try {
       var raw = localStorage.getItem(SESSION_KEY);
@@ -202,6 +227,9 @@
         var found = null;
         for (var i = 0; i < PASSKEYS.length; i++) {
           if (PASSKEYS[i].key === val) { found = PASSKEYS[i]; break; }
+        }
+        if (!found) {
+          found = verifySignedPassKey(val);
         }
         if (!found) {
           document.getElementById('tl-err').textContent = 'পাস কী সঠিক নয়।';

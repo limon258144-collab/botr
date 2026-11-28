@@ -22,8 +22,9 @@ import {
   DURATION_PRESETS,
   formatDateTime,
   formatRemainingTime,
-  generateRandomPassKey,
-  getPassKeyStatus
+  generateSignedPassKey,
+  getPassKeyStatus,
+  verifySignedPassKey
 } from '../utils/passkeyStorage';
 import { TradeLensLogo } from './TradeLensLogo';
 
@@ -61,7 +62,9 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
   const [pinError, setPinError] = useState(false);
 
   // Create Key Form State
-  const [newKeyStr, setNewKeyStr] = useState(() => generateRandomPassKey());
+  const [newKeyStr, setNewKeyStr] = useState(
+    () => generateSignedPassKey(24 * 60 * 60 * 1000).key
+  );
   const [newKeyLabel, setNewKeyLabel] = useState('');
   const [selectedPresetId, setSelectedPresetId] = useState<string>('1d');
   const [useCustomDuration, setUseCustomDuration] = useState(false);
@@ -119,30 +122,44 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
     return lang === 'bn' ? preset.labelBn : preset.labelEn;
   }, [useCustomDuration, customValue, customUnit, selectedPresetId, lang]);
 
+  const getSelectedDurationMs = (
+    customMode: boolean = useCustomDuration,
+    presetId: string = selectedPresetId,
+    cVal: number = customValue,
+    cUnit: 'minutes' | 'days' = customUnit
+  ): number => {
+    if (customMode) {
+      const safeVal = Math.max(1, Number(cVal) || 1);
+      return cUnit === 'minutes' ? safeVal * 60 * 1000 : safeVal * 24 * 60 * 60 * 1000;
+    }
+    const preset = DURATION_PRESETS.find((p) => p.id === presetId) || DURATION_PRESETS[2];
+    return preset.ms;
+  };
+
+  const syncSignedKeyForDuration = (durationMs: number) => {
+    if (newKeyStr.trim().toUpperCase().startsWith('TL-')) {
+      setNewKeyStr(generateSignedPassKey(durationMs).key);
+    }
+  };
+
   const handleIssueKey = (e: React.FormEvent) => {
     e.preventDefault();
     const cleanedKey = newKeyStr.trim();
     if (!cleanedKey) return;
 
-    let durationMs = 24 * 60 * 60 * 1000;
-    if (useCustomDuration) {
-      const safeVal = Math.max(1, Number(customValue) || 1);
-      durationMs =
-        customUnit === 'minutes' ? safeVal * 60 * 1000 : safeVal * 24 * 60 * 60 * 1000;
-    } else {
-      const preset = DURATION_PRESETS.find((p) => p.id === selectedPresetId) || DURATION_PRESETS[2];
-      durationMs = preset.ms;
-    }
-
+    const durationMs = getSelectedDurationMs();
+    const verified = verifySignedPassKey(cleanedKey);
     const now = Date.now();
+    const expiresAt = verified ? verified.expiresAt : now + durationMs;
+
     const record: PassKeyRecord = {
       id: `pk-${now}-${Math.random().toString(36).slice(2, 7)}`,
-      key: cleanedKey,
+      key: verified ? verified.key : cleanedKey,
       label: newKeyLabel.trim() || 'Standard Trader',
       durationLabel: previewDurationLabel,
       durationMs,
       createdAt: now,
-      expiresAt: now + durationMs,
+      expiresAt,
       revoked: false
     };
 
@@ -152,7 +169,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
         ? `নতুন পাস কী (${previewDurationLabel}) চালু হয়েছে`
         : `Pass Key issued (${previewDurationLabel})`
     );
-    setNewKeyStr(generateRandomPassKey());
+    setNewKeyStr(generateSignedPassKey(durationMs).key);
     setNewKeyLabel('');
   };
 
@@ -165,8 +182,13 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
 
   const openRenewModal = (rec: PassKeyRecord) => {
     setRenewTarget(rec);
-    setRenewKeyInput(rec.key);
-    setRenewPresetId('1d');
+    const defaultPreset = DURATION_PRESETS[2];
+    setRenewPresetId(defaultPreset.id);
+    setRenewKeyInput(
+      rec.key.toUpperCase().startsWith('TL-')
+        ? generateSignedPassKey(defaultPreset.ms).key
+        : rec.key
+    );
   };
 
   const confirmRenew = (e: React.FormEvent) => {
@@ -355,7 +377,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                 />
                 <button
                   type="button"
-                  onClick={() => setNewKeyStr(generateRandomPassKey())}
+                  onClick={() => setNewKeyStr(generateSignedPassKey(getSelectedDurationMs()).key)}
                   className="btn-3d-key inline-flex items-center gap-1.5 whitespace-nowrap rounded-xl border border-white/15 bg-[#111a30] px-3 py-2 text-xs font-semibold text-slate-200 hover:border-[#00e5ff]/60 hover:text-[#00e5ff]"
                 >
                   <Wand2 className="h-3.5 w-3.5" />
@@ -369,6 +391,11 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                   {t.presetSampleKeyBtn}
                 </button>
               </div>
+              <p className="mt-1.5 text-[11px] text-slate-400">
+                {lang === 'bn'
+                  ? 'TL-... সাইনড পাস কী সরাসরি কোটেক্স বট এবং ড্যাশবোর্ড—উভয় জায়গায় তাৎক্ষণিক কাজ করে।'
+                  : 'Signed TL-... pass keys work immediately on both the dashboard and external Quotex scripts.'}
+              </p>
             </div>
 
             <div>
@@ -397,6 +424,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                       onClick={() => {
                         setUseCustomDuration(false);
                         setSelectedPresetId(preset.id);
+                        syncSignedKeyForDuration(preset.ms);
                       }}
                       className={`btn-3d-key whitespace-nowrap rounded-xl border px-3.5 py-2 text-xs font-bold ${
                         active
@@ -412,7 +440,12 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                 <motion.button
                   type="button"
                   whileTap={{ y: 2, scale: 0.97 }}
-                  onClick={() => setUseCustomDuration(true)}
+                  onClick={() => {
+                    setUseCustomDuration(true);
+                    syncSignedKeyForDuration(
+                      getSelectedDurationMs(true, selectedPresetId, customValue, customUnit)
+                    );
+                  }}
                   className={`btn-3d-key whitespace-nowrap rounded-xl border px-3.5 py-2 text-xs font-bold ${
                     useCustomDuration
                       ? 'border-[#a855f7] bg-[#a855f7]/25 text-white shadow-[0_3px_0_#6b21a8]'
@@ -437,13 +470,24 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                       min={1}
                       max={3650}
                       value={customValue}
-                      onChange={(e) => setCustomValue(Math.max(1, Number(e.target.value) || 1))}
+                      onChange={(e) => {
+                        const nextVal = Math.max(1, Number(e.target.value) || 1);
+                        setCustomValue(nextVal);
+                        syncSignedKeyForDuration(
+                          getSelectedDurationMs(true, selectedPresetId, nextVal, customUnit)
+                        );
+                      }}
                       className="w-28 rounded-xl border border-white/15 bg-[#060a14] px-3 py-2 font-mono-tabular text-sm text-white focus-visible:outline-2 focus-visible:outline-[#00e5ff]"
                     />
                     <div className="flex rounded-xl border border-white/10 bg-[#060a14] p-1">
                       <button
                         type="button"
-                        onClick={() => setCustomUnit('minutes')}
+                        onClick={() => {
+                          setCustomUnit('minutes');
+                          syncSignedKeyForDuration(
+                            getSelectedDurationMs(true, selectedPresetId, customValue, 'minutes')
+                          );
+                        }}
                         className={`rounded-lg px-3 py-1.5 text-xs font-semibold ${
                           customUnit === 'minutes'
                             ? 'bg-[#a855f7] text-white'
@@ -454,7 +498,12 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                       </button>
                       <button
                         type="button"
-                        onClick={() => setCustomUnit('days')}
+                        onClick={() => {
+                          setCustomUnit('days');
+                          syncSignedKeyForDuration(
+                            getSelectedDurationMs(true, selectedPresetId, customValue, 'days')
+                          );
+                        }}
                         className={`rounded-lg px-3 py-1.5 text-xs font-semibold ${
                           customUnit === 'days'
                             ? 'bg-[#a855f7] text-white'
@@ -828,7 +877,12 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                         key={p.id}
                         type="button"
                         whileTap={{ y: 1.5, scale: 0.96 }}
-                        onClick={() => setRenewPresetId(p.id)}
+                        onClick={() => {
+                          setRenewPresetId(p.id);
+                          if (renewKeyInput.trim().toUpperCase().startsWith('TL-')) {
+                            setRenewKeyInput(generateSignedPassKey(p.ms).key);
+                          }
+                        }}
                         className={`btn-3d-key rounded-xl border py-2 text-xs font-bold ${
                           renewPresetId === p.id
                             ? 'border-[#00e5ff] bg-[#00e5ff]/20 text-[#00e5ff]'

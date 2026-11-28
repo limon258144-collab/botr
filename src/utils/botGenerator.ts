@@ -18,6 +18,13 @@ export function generateStandaloneBotCode(
       ];
 
   const serializedKeys = JSON.stringify(activeRecords, null, 2);
+  const appOrigin =
+    typeof window !== 'undefined' &&
+    window.location &&
+    window.location.origin &&
+    window.location.origin.indexOf('http') === 0
+      ? window.location.origin
+      : 'https://botr-wrys.vercel.app';
 
   return `(function () {
   'use strict';
@@ -90,6 +97,31 @@ export function generateStandaloneBotCode(
     return (d > 0 ? d + 'd ' : '') + p(h) + ':' + p(m) + ':' + p(sec);
   }
 
+  var EPOCH_BASE_MS = 1700000000000;
+  function signPassKeyPayload(payload) {
+    var s1 = 2166136261;
+    var s2 = 3735928559;
+    var full = payload + '|TRADELENS_2026_VAULT_991';
+    for (var i = 0; i < full.length; i++) {
+      var c = full.charCodeAt(i);
+      s1 ^= c;
+      s1 = Math.imul(s1, 16777619);
+      s2 ^= c + i * 17;
+      s2 = Math.imul(s2, 2246822519);
+    }
+    var h = ((s1 >>> 0).toString(36) + (s2 >>> 0).toString(36)).toUpperCase();
+    return (h + '000000').slice(0, 6);
+  }
+  function verifySignedPassKey(rawKey) {
+    var upper = (rawKey || '').replace(/^\\s+|\\s+$/g, '').toUpperCase();
+    var m = /^TL-([A-Z0-9]{4})-([A-Z0-9]{4,10})-([A-Z0-9]{6})$/.exec(upper);
+    if (!m) return null;
+    if (signPassKeyPayload(m[1] + '-' + m[2]) !== m[3]) return null;
+    var expSec = parseInt(m[2], 36);
+    if (!isFinite(expSec) || expSec <= 0) return null;
+    return { key: upper, expiresAt: EPOCH_BASE_MS + expSec * 1000 };
+  }
+
   function restoreSession() {
     try {
       var raw = localStorage.getItem(SESSION_KEY);
@@ -150,7 +182,7 @@ export function generateStandaloneBotCode(
   ].join('');
   document.head.appendChild(style);
 
-  var LOGO_URL = (typeof window !== 'undefined' && window.location && window.location.origin && window.location.origin.indexOf('http') === 0 ? window.location.origin : '') + '/assets/aistudio/image_6afebafa.png';
+  var LOGO_URL = '${appOrigin}/assets/aistudio/image_6afebafa.png';
   var FALLBACK_SVG = '<svg width="28" height="28" viewBox="0 0 32 32" fill="none"><line x1="9" y1="6" x2="9" y2="26" stroke="#00e5ff" stroke-width="2"/><rect x="6.5" y="10" width="5" height="10" rx="1" fill="#00e5ff"/><line x1="16" y1="4" x2="16" y2="28" stroke="#a855f7" stroke-width="2"/><rect x="13.5" y="9" width="5" height="13" rx="1" fill="#a855f7"/><line x1="23" y1="8" x2="23" y2="24" stroke="#10b981" stroke-width="2"/><rect x="20.5" y="12" width="5" height="7" rx="1" fill="#10b981"/></svg>';
   var ORB_IMG_HTML = '<img src="' + LOGO_URL + '" alt="TRADE LENS" draggable="false" style="width:56px;height:56px;border-radius:9999px;object-fit:cover;pointer-events:none"/>';
 
@@ -207,6 +239,9 @@ export function generateStandaloneBotCode(
           if (PASSKEYS[i].key === val) { found = PASSKEYS[i]; break; }
         }
         if (!found) {
+          found = verifySignedPassKey(val);
+        }
+        if (!found) {
           document.getElementById('tl-err').textContent = 'পাস কী সঠিক নয়।';
           return;
         }
@@ -218,6 +253,7 @@ export function generateStandaloneBotCode(
         state.activeKey = found.key;
         state.expiresAt = found.expiresAt;
         localStorage.setItem(SESSION_KEY, JSON.stringify({ key: found.key, expiresAt: found.expiresAt }));
+        playFx(587, 1046, 0.14);
         speakBn('পাস কী সফলভাবে যাচাই হয়েছে। ট্রেড লেন্স আনলক করা হয়েছে।');
         renderPanel();
       };

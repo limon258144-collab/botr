@@ -27,7 +27,8 @@ import {
   saveActiveSession,
   saveAdminSettings,
   savePassKeys,
-  saveTradeHistory
+  saveTradeHistory,
+  verifySignedPassKey
 } from './utils/passkeyStorage';
 import { BN_VOICE_MESSAGES, speakBengali } from './utils/speech';
 import { playSoundFx } from './utils/soundFx';
@@ -129,9 +130,18 @@ export default function App() {
 
       setSession((currentSession) => {
         if (!currentSession) return null;
-        const matchedRecord = passKeys.find((k) => k.key === currentSession.passKey);
-        const recordExpiredOrRevoked =
-          !matchedRecord || getPassKeyStatus(matchedRecord, current) !== 'ACTIVE';
+        const matchedRecord = passKeys.find(
+          (k) =>
+            k.key === currentSession.passKey ||
+            (k.key.startsWith('TL-') &&
+              k.key.toUpperCase() === currentSession.passKey.toUpperCase())
+        );
+        const signedValid = matchedRecord
+          ? null
+          : verifySignedPassKey(currentSession.passKey);
+        const recordExpiredOrRevoked = matchedRecord
+          ? getPassKeyStatus(matchedRecord, current) !== 'ACTIVE'
+          : !signedValid || current >= signedValid.expiresAt;
         const sessionTimeExpired = current >= currentSession.expiresAt;
 
         if (sessionTimeExpired || recordExpiredOrRevoked) {
@@ -157,25 +167,45 @@ export default function App() {
         setLockError(t.invalidPasskeyErr);
         return;
       }
-      const match = passKeys.find((k) => k.key === trimmed);
-      if (!match) {
-        setLockError(t.invalidPasskeyErr);
-        return;
-      }
-      const status = getPassKeyStatus(match, Date.now());
-      if (status === 'REVOKED') {
-        setLockError(t.revokedPasskeyErr);
-        return;
-      }
-      if (status === 'EXPIRED') {
-        setLockError(t.expiredPasskeyErr);
-        return;
+      const match = passKeys.find(
+        (k) =>
+          k.key === trimmed ||
+          (k.key.startsWith('TL-') && k.key.toUpperCase() === trimmed.toUpperCase())
+      );
+
+      let unlockedKey = '';
+      let unlockedExpiresAt = 0;
+
+      if (match) {
+        const status = getPassKeyStatus(match, Date.now());
+        if (status === 'REVOKED') {
+          setLockError(t.revokedPasskeyErr);
+          return;
+        }
+        if (status === 'EXPIRED') {
+          setLockError(t.expiredPasskeyErr);
+          return;
+        }
+        unlockedKey = match.key;
+        unlockedExpiresAt = match.expiresAt;
+      } else {
+        const signed = verifySignedPassKey(trimmed);
+        if (!signed) {
+          setLockError(t.invalidPasskeyErr);
+          return;
+        }
+        if (Date.now() >= signed.expiresAt) {
+          setLockError(t.expiredPasskeyErr);
+          return;
+        }
+        unlockedKey = signed.key;
+        unlockedExpiresAt = signed.expiresAt;
       }
 
       const nextSession: ActiveSession = {
-        passKey: match.key,
+        passKey: unlockedKey,
         unlockedAt: Date.now(),
-        expiresAt: match.expiresAt
+        expiresAt: unlockedExpiresAt
       };
       saveActiveSession(nextSession);
       setSession(nextSession);

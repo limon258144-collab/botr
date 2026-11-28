@@ -138,16 +138,61 @@ export function getPassKeyStatus(record: PassKeyRecord, now: number = Date.now()
   return 'ACTIVE';
 }
 
-export function generateRandomPassKey(): string {
+const EPOCH_BASE_MS = 1700000000000;
+
+function signPassKeyPayload(payload: string): string {
+  let s1 = 2166136261;
+  let s2 = 3735928559;
+  const full = `${payload}|TRADELENS_2026_VAULT_991`;
+  for (let i = 0; i < full.length; i++) {
+    const c = full.charCodeAt(i);
+    s1 ^= c;
+    s1 = Math.imul(s1, 16777619);
+    s2 ^= c + i * 17;
+    s2 = Math.imul(s2, 2246822519);
+  }
+  const h = ((s1 >>> 0).toString(36) + (s2 >>> 0).toString(36)).toUpperCase();
+  return (h + '000000').slice(0, 6);
+}
+
+export function generateSignedPassKey(durationMs: number = 24 * 60 * 60 * 1000): {
+  key: string;
+  expiresAt: number;
+} {
   const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
-  const seg = (len: number) => {
-    let out = '';
-    for (let i = 0; i < len; i++) {
-      out += chars[Math.floor(Math.random() * chars.length)];
-    }
-    return out;
+  let nonce = '';
+  for (let i = 0; i < 4; i++) {
+    nonce += chars[Math.floor(Math.random() * chars.length)];
+  }
+  const expiresAt = Date.now() + Math.max(60_000, durationMs);
+  const expSec = Math.max(1, Math.floor((expiresAt - EPOCH_BASE_MS) / 1000));
+  const expB36 = expSec.toString(36).toUpperCase();
+  const sig = signPassKeyPayload(`${nonce}-${expB36}`);
+  return {
+    key: `TL-${nonce}-${expB36}-${sig}`,
+    expiresAt: EPOCH_BASE_MS + expSec * 1000
   };
-  return `TL-${seg(4)}-${seg(4)}-${seg(4)}`;
+}
+
+export function verifySignedPassKey(rawKey: string): {
+  key: string;
+  expiresAt: number;
+} | null {
+  const upper = rawKey.trim().toUpperCase();
+  const match = /^TL-([A-Z0-9]{4})-([A-Z0-9]{4,10})-([A-Z0-9]{6})$/.exec(upper);
+  if (!match) return null;
+  const [, nonce, expB36, sig] = match;
+  if (signPassKeyPayload(`${nonce}-${expB36}`) !== sig) return null;
+  const expSec = parseInt(expB36, 36);
+  if (!Number.isFinite(expSec) || expSec <= 0) return null;
+  return {
+    key: upper,
+    expiresAt: EPOCH_BASE_MS + expSec * 1000
+  };
+}
+
+export function generateRandomPassKey(durationMs: number = 24 * 60 * 60 * 1000): string {
+  return generateSignedPassKey(durationMs).key;
 }
 
 export function formatRemainingTime(ms: number): string {
