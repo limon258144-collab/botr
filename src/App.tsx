@@ -57,9 +57,9 @@ import {
   unmarkPasskeyUsedLocally,
   verifySignedPassKey
 } from './utils/passkeyStorage';
-import { BN_VOICE_MESSAGES, speakBengali } from './utils/speech';
+import { BN_VOICE_MESSAGES, speakBengali, stopSpeaking } from './utils/speech';
 import { playSoundFx } from './utils/soundFx';
-import { analyzeCandlesForSignal, generateBotLiveReply } from './utils/tradeAnalysis';
+import { analyzeCandlesForSignal } from './utils/tradeAnalysis';
 
 type ActiveTab = 'terminal' | 'admin' | 'export';
 
@@ -131,10 +131,19 @@ export default function App() {
     {
       id: 'bot-welcome',
       sender: 'bot',
-      text: 'হ্যালো! আমি ট্রেড লেন্স লাইভ বট। স্ক্যান দিলে আমি মার্কেট অ্যানালাইজ করে ট্রেড নেব এবং ৩ শব্দে কারণ বলব—তারপর চাইলে আমাকে প্রশ্ন করতে পারেন!',
+      text: 'হ্যালো! আমি ট্রেড লেন্স Gemini লাইভ বট। শুধুমাত্র ট্রেডিং, চার্ট অ্যানালাইসিস ও সিগন্যাল নিয়ে কথা বলুন—প্রতিবার অন করলে ১০ সেকেন্ড লাইভ থাকবে, তারপর অটো মিউট হবে।',
       timestamp: Date.now()
     }
   ]);
+  const [talkActive, setTalkActive] = useState(false);
+  const [talkMuted, setTalkMuted] = useState(true);
+  const [talkSecondsLeft, setTalkSecondsLeft] = useState(0);
+  const [isBotThinking, setIsBotThinking] = useState(false);
+  const [talkError, setTalkError] = useState<string | null>(null);
+  const talkMutedRef = useRef(true);
+  talkMutedRef.current = talkMuted;
+  const chatMessagesRef = useRef<BotChatMessage[]>(chatMessages);
+  chatMessagesRef.current = chatMessages;
   const [lastAutoClickedAction, setLastAutoClickedAction] = useState<SignalDirection | null>(null);
 
   // Simulated Market Terminal State
@@ -598,36 +607,105 @@ export default function App() {
     ]
   );
 
-  const handleAskBotQuestion = useCallback(
-    (questionText: string) => {
-      const reply = generateBotLiveReply(questionText, lastTradeContext, lang);
-      setChatMessages((prev) => [
-        ...prev.slice(-24),
-        {
-          id: `usr-${Date.now()}`,
-          sender: 'user',
-          text: questionText,
-          timestamp: Date.now()
-        },
-        {
-          id: `bot-${Date.now() + 1}`,
-          sender: 'bot',
-          text: reply,
-          timestamp: Date.now() + 1
+  // 10-Second Auto-Mute Countdown for Gemini Live Trading Talk
+  useEffect(() => {
+    if (!talkActive || talkMuted) return;
+    const timer = window.setInterval(() => {
+      setTalkSecondsLeft((prev) => {
+        if (prev <= 1) {
+          talkMutedRef.current = true;
+          setTalkActive(false);
+          setTalkMuted(true);
+          stopSpeaking();
+          return 0;
         }
-      ]);
+        return prev - 1;
+      });
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [talkActive, talkMuted]);
+
+  const handleStartTalkSession = useCallback(() => {
+    talkMutedRef.current = false;
+    setTalkError(null);
+    setTalkMuted(false);
+    setTalkSecondsLeft(10);
+    setTalkActive(true);
+  }, []);
+
+  const handleMuteTalkSession = useCallback(() => {
+    talkMutedRef.current = true;
+    setTalkActive(false);
+    setTalkMuted(true);
+    setTalkSecondsLeft(0);
+    stopSpeaking();
+  }, []);
+
+  const handleAskBotQuestion = useCallback(
+    async (questionText: string) => {
+      const clean = questionText.trim();
+      if (!clean || talkMutedRef.current) return;
+
+      const userMsg: BotChatMessage = {
+        id: `usr-${Date.now()}`,
+        sender: 'user',
+        text: clean,
+        timestamp: Date.now()
+      };
+      const recentHistory = [...chatMessagesRef.current, userMsg]
+        .slice(-6)
+        .map((m) => ({ sender: m.sender, text: m.text }));
+
+      setChatMessages((prev) => [...prev.slice(-24), userMsg]);
+      setTalkError(null);
+      setIsBotThinking(true);
       playSoundFx('orb', soundEnabled);
-      speakBengali(reply, adminSettings.voiceEnabled);
+
+      try {
+        const res = await fetch('/api/trading-talk', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            message: clean,
+            lang,
+            lastTrade: lastTradeContext,
+            history: recentHistory
+          })
+        });
+        const data = (await res.json().catch(() => ({}))) as {
+          reply?: string;
+          error?: string;
+        };
+        if (!res.ok || !data.reply) {
+          throw new Error(data.error || `Request failed (${res.status})`);
+        }
+        const replyText = data.reply.trim();
+        setChatMessages((prev) => [
+          ...prev.slice(-24),
+          {
+            id: `bot-${Date.now() + 1}`,
+            sender: 'bot',
+            text: replyText,
+            timestamp: Date.now() + 1
+          }
+        ]);
+        if (!talkMutedRef.current && adminSettings.voiceEnabled) {
+          speakBengali(replyText, true);
+        }
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        setTalkError(msg);
+      } finally {
+        setIsBotThinking(false);
+      }
     },
     [lastTradeContext, lang, soundEnabled, adminSettings.voiceEnabled]
   );
 
-  const handleSpeakBotReply = useCallback(
-    (text: string) => {
-      speakBengali(text, true);
-    },
-    []
-  );
+  const handleSpeakBotReply = useCallback((text: string) => {
+    if (talkMutedRef.current) return;
+    speakBengali(text, true);
+  }, []);
 
   // Admin Handlers
   const handleConnectCloud = async () => {
@@ -862,6 +940,13 @@ export default function App() {
               chatMessages={chatMessages}
               onAskQuestion={handleAskBotQuestion}
               onSpeakReply={handleSpeakBotReply}
+              talkActive={talkActive}
+              talkMuted={talkMuted}
+              talkSecondsLeft={talkSecondsLeft}
+              isBotThinking={isBotThinking}
+              talkError={talkError}
+              onStartTalkSession={handleStartTalkSession}
+              onMuteTalkSession={handleMuteTalkSession}
             />
 
             <TradingChartTerminal
@@ -946,6 +1031,13 @@ export default function App() {
         chatMessages={chatMessages}
         onAskQuestion={handleAskBotQuestion}
         onSpeakReply={handleSpeakBotReply}
+        talkActive={talkActive}
+        talkMuted={talkMuted}
+        talkSecondsLeft={talkSecondsLeft}
+        isBotThinking={isBotThinking}
+        talkError={talkError}
+        onStartTalkSession={handleStartTalkSession}
+        onMuteTalkSession={handleMuteTalkSession}
       />
     </div>
   );

@@ -21,6 +21,17 @@ export function speakBengali(text: string, enabled = true): void {
   }
 }
 
+export function stopSpeaking(): void {
+  if (typeof window === 'undefined' || !('speechSynthesis' in window)) {
+    return;
+  }
+  try {
+    window.speechSynthesis.cancel();
+  } catch {
+    // Ignore speech synthesis cancel errors
+  }
+}
+
 export const BN_VOICE_MESSAGES = {
   scanStart: (timeframe: string, count: number) =>
     `ট্রেড লেন্স লেজার স্ক্যান শুরু হচ্ছে। টাইমফ্রেম ${timeframe}, ট্রেড সংখ্যা ${count}।`,

@@ -46,6 +46,13 @@ interface DraggableFloatingOrbProps {
   chatMessages: BotChatMessage[];
   onAskQuestion: (text: string) => void;
   onSpeakReply: (text: string) => void;
+  talkActive: boolean;
+  talkMuted: boolean;
+  talkSecondsLeft: number;
+  isBotThinking: boolean;
+  talkError: string | null;
+  onStartTalkSession: () => void;
+  onMuteTalkSession: () => void;
 }
 
 export const DraggableFloatingOrb: React.FC<DraggableFloatingOrbProps> = ({
@@ -68,7 +75,14 @@ export const DraggableFloatingOrb: React.FC<DraggableFloatingOrbProps> = ({
   lastTrade,
   chatMessages,
   onAskQuestion,
-  onSpeakReply
+  onSpeakReply,
+  talkActive,
+  talkMuted,
+  talkSecondsLeft,
+  isBotThinking,
+  talkError,
+  onStartTalkSession,
+  onMuteTalkSession
 }) => {
   const t = TRANSLATIONS[lang];
   const [expanded, setExpanded] = useState(false);
@@ -487,12 +501,13 @@ export const DraggableFloatingOrb: React.FC<DraggableFloatingOrbProps> = ({
                 <div className="space-y-3">
                   <div className="flex items-center justify-between">
                     <span className="font-mono-tabular text-[11px] font-extrabold text-[#22d3ee]">
-                      {lang === 'bn' ? 'কথা বলুন · লাইভ বট' : 'TALK LIVE · BOT ASSISTANT'}
+                      {lang === 'bn' ? 'কথা বলুন · GEMINI লাইভ' : 'TALK LIVE · GEMINI VOICE'}
                     </span>
                     <button
                       type="button"
                       onClick={() => {
                         playSoundFx('select', soundEnabled);
+                        onMuteTalkSession();
                         setTalkMode(false);
                       }}
                       className="inline-flex items-center gap-1 rounded-lg border border-white/15 bg-[#0f1d38] px-2.5 py-1 text-[11px] font-bold text-slate-200 hover:border-[#22d3ee]/50"
@@ -508,6 +523,13 @@ export const DraggableFloatingOrb: React.FC<DraggableFloatingOrbProps> = ({
                     onAskQuestion={onAskQuestion}
                     onSpeakReply={onSpeakReply}
                     soundEnabled={soundEnabled}
+                    talkActive={talkActive}
+                    talkMuted={talkMuted}
+                    talkSecondsLeft={talkSecondsLeft}
+                    isThinking={isBotThinking}
+                    talkError={talkError}
+                    onStartTalkSession={onStartTalkSession}
+                    onMuteTalkSession={onMuteTalkSession}
                     compact
                   />
                 </div>
@@ -688,6 +710,7 @@ export const DraggableFloatingOrb: React.FC<DraggableFloatingOrbProps> = ({
                       onClick={() => {
                         playSoundFx('orb', soundEnabled);
                         setTalkMode(true);
+                        onStartTalkSession();
                       }}
                       className="flex shrink-0 items-center justify-center gap-1.5 rounded-2xl border border-[#c084fc]/60 bg-gradient-to-b from-[#a855f7] to-[#7e22ce] px-3.5 py-3 text-xs font-black text-white shadow-[0_4px_0_#581c87,0_8px_20px_rgba(168,85,247,0.35)] transition-transform hover:brightness-110 active:translate-y-0.5 whitespace-nowrap"
                     >

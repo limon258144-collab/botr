@@ -52,6 +52,13 @@ interface BotControlPanelProps {
   chatMessages: BotChatMessage[];
   onAskQuestion: (text: string) => void;
   onSpeakReply: (text: string) => void;
+  talkActive: boolean;
+  talkMuted: boolean;
+  talkSecondsLeft: number;
+  isBotThinking: boolean;
+  talkError: string | null;
+  onStartTalkSession: () => void;
+  onMuteTalkSession: () => void;
 }
 
 export const BotControlPanel: React.FC<BotControlPanelProps> = ({
@@ -79,7 +86,14 @@ export const BotControlPanel: React.FC<BotControlPanelProps> = ({
   lastTrade,
   chatMessages,
   onAskQuestion,
-  onSpeakReply
+  onSpeakReply,
+  talkActive,
+  talkMuted,
+  talkSecondsLeft,
+  isBotThinking,
+  talkError,
+  onStartTalkSession,
+  onMuteTalkSession
 }) => {
   const t = TRANSLATIONS[lang];
   const [keyInput, setKeyInput] = useState('');
@@ -203,7 +217,15 @@ export const BotControlPanel: React.FC<BotControlPanelProps> = ({
         <div className="flex flex-wrap items-center gap-2">
           <button
             type="button"
-            onClick={() => setShowTalkPanel((prev) => !prev)}
+            onClick={() => {
+              if (!showTalkPanel) {
+                setShowTalkPanel(true);
+                onStartTalkSession();
+              } else {
+                setShowTalkPanel(false);
+                onMuteTalkSession();
+              }
+            }}
             className={`btn-3d-key inline-flex items-center gap-1.5 whitespace-nowrap rounded-lg border px-3 py-1.5 text-xs font-bold ${
               showTalkPanel
                 ? 'border-[#a855f7] bg-[#a855f7] text-white'
@@ -211,7 +233,15 @@ export const BotControlPanel: React.FC<BotControlPanelProps> = ({
             }`}
           >
             <MessageSquare className="h-3.5 w-3.5" />
-            <span>{lang === 'bn' ? 'কথা বলুন' : 'Talk Live'}</span>
+            <span>
+              {talkActive && !talkMuted && talkSecondsLeft > 0
+                ? lang === 'bn'
+                  ? `লাইভ কথা (${talkSecondsLeft}s)`
+                  : `Live Talk (${talkSecondsLeft}s)`
+                : lang === 'bn'
+                ? 'কথা বলুন'
+                : 'Talk Live'}
+            </span>
           </button>
 
           <button
@@ -257,7 +287,10 @@ export const BotControlPanel: React.FC<BotControlPanelProps> = ({
               {!showTalkPanel && (
                 <button
                   type="button"
-                  onClick={() => setShowTalkPanel(true)}
+                  onClick={() => {
+                    setShowTalkPanel(true);
+                    onStartTalkSession();
+                  }}
                   className="font-bold text-[#c084fc] hover:underline whitespace-nowrap"
                 >
                   {lang === 'bn' ? 'বটের সাথে কথা বলুন →' : 'Ask bot why →'}
@@ -275,6 +308,13 @@ export const BotControlPanel: React.FC<BotControlPanelProps> = ({
                 onAskQuestion={onAskQuestion}
                 onSpeakReply={onSpeakReply}
                 soundEnabled={soundEnabled}
+                talkActive={talkActive}
+                talkMuted={talkMuted}
+                talkSecondsLeft={talkSecondsLeft}
+                isThinking={isBotThinking}
+                talkError={talkError}
+                onStartTalkSession={onStartTalkSession}
+                onMuteTalkSession={onMuteTalkSession}
               />
             </div>
           )}

@@ -83,10 +83,15 @@ export function generateStandaloneBotCode(
     chatInput: '',
     micListening: false,
     micNote: '',
+    talkActive: false,
+    talkMuted: true,
+    talkSeconds: 0,
+    talkThinking: false,
+    talkError: '',
     chatMessages: [
       {
         sender: 'bot',
-        text: 'হ্যালো! আমি ট্রেড লেন্স লাইভ বট। স্ক্যান দিলে আমি মার্কেট অ্যানালাইজ করে ট্রেড নেব এবং ৩ শব্দে কারণ বলব—তারপর চাইলে আমাকে প্রশ্ন করতে পারেন!'
+        text: 'হ্যালো! আমি ট্রেড লেন্স Gemini লাইভ বট। শুধুমাত্র ট্রেডিং, চার্ট অ্যানালাইসিস ও সিগন্যাল নিয়ে কথা বলুন—প্রতিবার অন করলে ১০ সেকেন্ড লাইভ থাকবে, তারপর অটো মিউট হবে।'
       }
     ]
   };
@@ -147,6 +152,12 @@ export function generateStandaloneBotCode(
       u.lang = 'bn-BD';
       u.rate = 1.02;
       window.speechSynthesis.speak(u);
+    } catch (e) {}
+  }
+
+  function stopSpeakBn() {
+    try {
+      if ('speechSynthesis' in window) window.speechSynthesis.cancel();
     } catch (e) {}
   }
 
@@ -570,39 +581,138 @@ export function generateStandaloneBotCode(
     };
   }
 
-  function buildBotLiveReply(questionRaw) {
-    var q = (questionRaw || '').trim().toLowerCase();
-    var lt = state.lastTrade;
-    if (!lt) {
-      if (/hello|hi|হ্যালো|হাই|কেমন|সালাম/.test(q)) {
-        return 'হ্যালো! আমি ট্রেড লেন্স লাইভ বট। টাইমফ্রেম ও ট্রেড সংখ্যা বেছে স্ক্যান দিন—আমি অ্যানালাইজ করে ট্রেড নেব এবং ৩ শব্দে কারণ বলব।';
-      }
-      return 'এখনো কোনো ট্রেড নেওয়া হয়নি। স্ক্যান দিয়ে একটি ট্রেড নিলে আমি কেন ট্রেডটি নেওয়া হয়েছে তা বিস্তারিত বলব।';
-    }
-    var dirBn = lt.direction === 'UP' ? 'UP (BUY / CALL)' : 'DOWN (SELL / PUT)';
-    var trendBn = lt.emaTrend === 'BULLISH' ? 'বুলিশ (উর্ধ্বমুখী)' : 'বেয়ারিশ (নিম্নমুখী)';
-    if (/কেন|কারণ|কিভাবে|কীভাবে|কিসের|নিছ|নিয়েছ|নিলাম|why|reason|how|logic/.test(q)) {
-      return 'আমরা এই ' + dirBn + ' ট্রেডটা "' + lt.reason3Words + '"-এর জন্য নিছি। ' + lt.asset + ' চার্টে RSI ছিল ' + lt.rsi + ' এবং EMA ট্রেন্ড ' + trendBn + ' থাকায় ' + lt.timeframe + ' টাইমফ্রেমে ' + lt.confidence + '% কনফিডেন্সে এন্ট্রি নেওয়া হয়েছে।';
-    }
-    if (/ট্রেন্ড|মার্কেট|rsi|ema|চার্ট|এনালাইজ|অ্যানালাইজ|trend|market|chart|analysis/.test(q)) {
-      return 'সর্বশেষ অ্যানালাইসিস অনুযায়ী ' + lt.asset + '-এ মার্কেট ট্রেন্ড এখন ' + trendBn + ', RSI লেভেল ' + lt.rsi + ' এবং মূল সিগন্যাল হলো "' + lt.reason3Words + '"।';
-    }
-    if (/উইন|লাভ|রিস্ক|চান্স|কনফিডেন্স|win|risk|chance|safe|confidence/.test(q)) {
-      return 'এই ' + dirBn + ' ট্রেডটির সিগন্যাল কনফিডেন্স ' + lt.confidence + '% (' + lt.reason3Words + ')। তবে ট্রেডিংয়ে সবসময় ঝুঁকি থাকে—ছোট অ্যামাউন্ট ও ৫ সেকেন্ড কুলডাউন মেনে চলুন।';
-    }
-    if (/পরের|নেক্সট|এখন|করব|next|now|wait|cooldown/.test(q)) {
-      return 'কুলডাউন শেষ হলেই পরবর্তী টাইমফ্রেম ও সংখ্যায় ক্লিক করে নতুন স্ক্যান শুরু করতে পারবেন।';
-    }
-    return 'আমরা এই ' + dirBn + ' ট্রেডটা "' + lt.reason3Words + '"-এর জন্য নিছি (' + lt.asset + ', ' + lt.timeframe + ', RSI ' + lt.rsi + ', কনফিডেন্স ' + lt.confidence + '%)। আরও কিছু জানতে চাইলে জিজ্ঞাসা করুন!';
-  }
-
   restoreSession();
   state.expanded = !state.unlocked;
 
+  var TALK_API_URL = '${appOrigin}/api/trading-talk';
   var LOGO_URL = '${appOrigin}/assets/aistudio/image_6afebafa.png';
   var FALLBACK_SVG = '<svg width="26" height="26" viewBox="0 0 32 32" fill="none"><line x1="9" y1="6" x2="9" y2="26" stroke="#22d3ee" stroke-width="2"/><rect x="6.5" y="10" width="5" height="10" rx="1" fill="#22d3ee"/><line x1="16" y1="4" x2="16" y2="28" stroke="#a855f7" stroke-width="2"/><rect x="13.5" y="9" width="5" height="13" rx="1" fill="#a855f7"/><line x1="23" y1="8" x2="23" y2="24" stroke="#10b981" stroke-width="2"/><rect x="20.5" y="12" width="5" height="7" rx="1" fill="#10b981"/></svg>';
   var ORB_IMG_HTML = '<img src="' + LOGO_URL + '" alt="TRADE LENS" draggable="false" style="position:relative;z-index:2;width:54px;height:54px;border-radius:9999px;object-fit:cover;pointer-events:none"/>';
   var HEADER_LOGO_HTML = '<img src="' + LOGO_URL + '" alt="TL" draggable="false" style="position:relative;z-index:2;width:34px;height:34px;border-radius:8px;object-fit:cover;pointer-events:none"/>';
+
+  var activeRec = null;
+  function stopTalkMic() {
+    try {
+      if (activeRec) {
+        if (typeof activeRec.abort === 'function') activeRec.abort();
+        activeRec.stop();
+      }
+    } catch (e) {}
+    activeRec = null;
+    state.micListening = false;
+  }
+
+  function askGeminiTrading(txt) {
+    var clean = (txt || '').trim();
+    if (!clean || state.talkMuted || !state.talkActive || state.talkThinking) return;
+    state.chatInput = '';
+    state.talkError = '';
+    state.talkThinking = true;
+    state.chatMessages.push({ sender: 'user', text: clean });
+    if (state.chatMessages.length > 26) state.chatMessages = state.chatMessages.slice(-26);
+    playFx(540, 860, 0.06);
+    renderPanel();
+
+    var historyPayload = state.chatMessages.slice(-6).map(function (m) {
+      return { sender: m.sender, text: m.text };
+    });
+    fetch(TALK_API_URL, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        message: clean,
+        lang: 'bn',
+        lastTrade: state.lastTrade,
+        history: historyPayload
+      })
+    })
+      .then(function (res) {
+        return res.json().catch(function () { return {}; }).then(function (data) {
+          if (!res.ok || !data.reply) {
+            throw new Error(data.error || ('Request failed (' + res.status + ')'));
+          }
+          state.talkThinking = false;
+          state.chatMessages.push({ sender: 'bot', text: data.reply });
+          if (state.chatMessages.length > 26) state.chatMessages = state.chatMessages.slice(-26);
+          if (!state.talkMuted && state.talkActive) {
+            speakBn(data.reply);
+          }
+          renderPanel();
+        });
+      })
+      .catch(function (err) {
+        state.talkThinking = false;
+        state.talkError = (err && err.message) ? err.message : 'Gemini সংযোগ ব্যর্থ হয়েছে।';
+        renderPanel();
+      });
+  }
+
+  function startTalkMic() {
+    if (!state.talkActive || state.talkMuted || state.talkSeconds <= 0) return;
+    var Rec = window.SpeechRecognition || window.webkitSpeechRecognition;
+    if (!Rec) {
+      state.micNote = 'এই ব্রাউজারে মাইক সাপোর্ট নেই—লিখে বা উপরের বাটনে ট্যাপ করুন।';
+      return;
+    }
+    stopTalkMic();
+    try {
+      var rec = new Rec();
+      rec.lang = 'bn-BD';
+      rec.interimResults = false;
+      rec.maxAlternatives = 1;
+      rec.onresult = function (ev) {
+        state.micListening = false;
+        var spoken = ev.results && ev.results[0] && ev.results[0][0] && ev.results[0][0].transcript;
+        if (spoken && state.talkActive && !state.talkMuted) {
+          askGeminiTrading(spoken);
+        }
+      };
+      rec.onerror = function (ev) {
+        state.micListening = false;
+        if (ev && (ev.error === 'not-allowed' || ev.error === 'service-not-allowed')) {
+          state.micNote = 'মাইক্রোফোন অনুমতি পাওয়া যায়নি—লিখে প্রশ্ন করুন।';
+        }
+        renderPanel();
+      };
+      rec.onend = function () {
+        state.micListening = false;
+        activeRec = null;
+        if (state.talkActive && !state.talkMuted && state.talkSeconds > 0 && state.talkMode) {
+          setTimeout(function () {
+            if (state.talkActive && !state.talkMuted && state.talkSeconds > 0 && state.talkMode) {
+              startTalkMic();
+              renderPanel();
+            }
+          }, 180);
+        }
+      };
+      activeRec = rec;
+      state.micListening = true;
+      state.micNote = '';
+      rec.start();
+    } catch (e) {
+      state.micListening = false;
+    }
+  }
+
+  function startTalkSession() {
+    state.talkMuted = false;
+    state.talkActive = true;
+    state.talkSeconds = 10;
+    state.talkError = '';
+    playFx(600, 960, 0.08);
+    startTalkMic();
+    renderPanel();
+  }
+
+  function muteTalkSession() {
+    state.talkActive = false;
+    state.talkMuted = true;
+    state.talkSeconds = 0;
+    stopTalkMic();
+    stopSpeakBn();
+    renderPanel();
+  }
 
   var style = document.createElement('style');
   style.textContent = [
@@ -886,6 +996,8 @@ export function generateStandaloneBotCode(
           '<button id="tl-unlock" class="tl-cta" ' + (state.verifying ? 'disabled' : '') + '>' + (state.verifying ? 'VERIFYING...' : '⚡ VERIFY &amp; START BOT') + '</button>' +
         '</div>';
     } else if (state.talkMode) {
+      var isLiveTalk = state.talkActive && !state.talkMuted && state.talkSeconds > 0;
+      var talkPct = Math.max(0, Math.min(100, (state.talkSeconds / 10) * 100));
       var msgHtml = state.chatMessages.map(function (m) {
         var isUsr = m.sender === 'user';
         return '<div style="display:flex;justify-content:' + (isUsr ? 'flex-end' : 'flex-start') + '">' +
@@ -896,33 +1008,51 @@ export function generateStandaloneBotCode(
           '">' + m.text + '</div>' +
         '</div>';
       }).join('');
+      if (state.talkThinking) {
+        msgHtml += '<div style="display:flex;justify-content:flex-start"><div style="border-radius:11px;padding:7px 10px;font-size:11px;background:#0f1d38;border:1px solid rgba(34,211,238,0.3);color:#67e8f9;font-weight:700">Gemini ভাবছে...</div></div>';
+      }
 
       bodyHtml =
         '<div class="tl-body">' +
           '<div style="display:flex;align-items:center;justify-content:space-between">' +
-            '<span style="font-family:monospace;font-size:11px;font-weight:800;color:#22d3ee">কথা বলুন · লাইভ বট</span>' +
+            '<span style="font-family:monospace;font-size:11px;font-weight:800;color:#22d3ee">কথা বলুন · GEMINI লাইভ</span>' +
             '<button id="tl-talk-back" class="tl-pill-btn">← ট্রেড প্যানেল</button>' +
+          '</div>' +
+          '<div style="border-radius:12px;padding:9px 10px;border:1px solid ' + (isLiveTalk ? 'rgba(34,211,238,0.55)' : 'rgba(255,255,255,0.14)') + ';background:' + (isLiveTalk ? 'linear-gradient(90deg,#0b2342,#131d44,#1d123b)' : '#080f1f') + '">' +
+            '<div style="display:flex;align-items:center;justify-content:space-between;gap:8px">' +
+              '<div style="min-width:0">' +
+                '<div id="tl-talk-status" style="font-size:11px;font-weight:800;color:#fff">' + (isLiveTalk ? '🎙️ Gemini লাইভ চালু · ' + state.talkSeconds + ' সেকেন্ড' : '🔇 অটো মিউট (১০ সেকেন্ড শেষ)') + '</div>' +
+                '<div style="font-size:9px;font-weight:600;color:#8ab4e8;margin-top:2px">শুধু ট্রেডিং নিয়েই কথা বলে</div>' +
+              '</div>' +
+              '<button id="tl-talk-toggle" class="tl-paste-btn" style="flex-shrink:0;' + (isLiveTalk ? 'background:rgba(239,68,68,0.2);border-color:rgba(239,68,68,0.6);color:#fca5a5' : 'background:linear-gradient(180deg,#38bdf8,#0284c7);color:#04101f;border-color:#67e8f9') + '">' +
+                (isLiveTalk ? 'মিউট (' + state.talkSeconds + 's)' : 'আবার অন করুন (১০সে)') +
+              '</button>' +
+            '</div>' +
+            '<div style="margin-top:7px;height:5px;width:100%;border-radius:9999px;background:rgba(0,0,0,0.45);overflow:hidden">' +
+              '<div id="tl-talk-bar" style="height:100%;width:' + talkPct + '%;background:' + (isLiveTalk ? 'linear-gradient(90deg,#22d3ee,#a855f7)' : '#334155') + ';transition:width .25s"></div>' +
+            '</div>' +
           '</div>' +
           (state.lastTrade
             ? '<div style="display:flex;align-items:center;justify-content:space-between;gap:8px;padding:8px 10px;border-radius:11px;background:#081327;border:1px solid rgba(34,211,238,0.3);font-size:11px">' +
                 '<div style="min-width:0">' +
-                  '<div style="font-family:monospace;font-size:10px;color:#94a3b8">' + state.lastTrade.direction + ' · ' + state.lastTrade.timeframe + '</div>' +
+                  '<div style="font-family:monospace;font-size:10px;color:#94a3b8">' + state.lastTrade.direction + ' · ' + state.lastTrade.timeframe + ' · RSI ' + state.lastTrade.rsi + '</div>' +
                   '<div style="font-weight:800;color:#22d3ee;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">কারণ: ' + state.lastTrade.reason3Words + '</div>' +
                 '</div>' +
-                '<button id="tl-hear-reason" class="tl-paste-btn" style="flex-shrink:0">🔊 শুনুন</button>' +
+                '<button id="tl-hear-reason" class="tl-paste-btn" style="flex-shrink:0" ' + (isLiveTalk ? '' : 'disabled') + '>🔊 শুনুন</button>' +
               '</div>'
             : '') +
           '<div style="display:flex;flex-wrap:wrap;gap:6px">' +
-            '<button class="tl-pill-btn tl-qchip" data-q="কেন এই ট্রেড নিলে?" style="border-color:rgba(168,85,247,0.45);background:#1a1336;color:#e9d5ff">কেন এই ট্রেড নিলে?</button>' +
-            '<button class="tl-pill-btn tl-qchip" data-q="মার্কেট ট্রেন্ড কী?" style="border-color:rgba(168,85,247,0.45);background:#1a1336;color:#e9d5ff">মার্কেট ট্রেন্ড কী?</button>' +
-            '<button class="tl-pill-btn tl-qchip" data-q="উইন চান্স কেমন?" style="border-color:rgba(168,85,247,0.45);background:#1a1336;color:#e9d5ff">উইন চান্স কেমন?</button>' +
+            '<button class="tl-pill-btn tl-qchip" data-q="কেন এই ট্রেড নিলে?" ' + (isLiveTalk && !state.talkThinking ? '' : 'disabled') + ' style="border-color:rgba(168,85,247,0.45);background:#1a1336;color:#e9d5ff">কেন এই ট্রেড নিলে?</button>' +
+            '<button class="tl-pill-btn tl-qchip" data-q="মার্কেট ট্রেন্ড কী?" ' + (isLiveTalk && !state.talkThinking ? '' : 'disabled') + ' style="border-color:rgba(168,85,247,0.45);background:#1a1336;color:#e9d5ff">মার্কেট ট্রেন্ড কী?</button>' +
+            '<button class="tl-pill-btn tl-qchip" data-q="রিস্ক ম্যানেজমেন্ট বলো" ' + (isLiveTalk && !state.talkThinking ? '' : 'disabled') + ' style="border-color:rgba(168,85,247,0.45);background:#1a1336;color:#e9d5ff">রিস্ক ম্যানেজমেন্ট বলো</button>' +
           '</div>' +
-          '<div id="tl-chat-box" style="height:152px;overflow-y:auto;display:flex;flex-direction:column;gap:7px;padding:9px;border-radius:12px;background:#060c19;border:1px solid rgba(255,255,255,0.1);box-shadow:inset 0 2px 8px rgba(0,0,0,0.75)">' + msgHtml + '</div>' +
+          '<div id="tl-chat-box" style="height:138px;overflow-y:auto;display:flex;flex-direction:column;gap:7px;padding:9px;border-radius:12px;background:#060c19;border:1px solid rgba(255,255,255,0.1);box-shadow:inset 0 2px 8px rgba(0,0,0,0.75)">' + msgHtml + '</div>' +
+          (state.talkError ? '<div style="font-size:10px;font-weight:700;color:#fca5a5;text-align:center">' + state.talkError + '</div>' : '') +
           (state.micNote ? '<div style="font-size:10px;font-weight:700;color:#fbbf24;text-align:center">' + state.micNote + '</div>' : '') +
           '<div style="display:flex;align-items:center;gap:6px">' +
-            '<button id="tl-mic-btn" class="tl-sq-btn" title="বলে প্রশ্ন করুন" style="width:36px;height:36px;' + (state.micListening ? 'background:#ef4444;border-color:#ef4444;color:#fff' : 'color:#22d3ee;border-color:rgba(34,211,238,0.45)') + '">' + (state.micListening ? '⏹' : '🎤') + '</button>' +
-            '<input id="tl-chat-in" class="tl-key-in" style="height:36px;text-align:left;font-family:inherit" type="text" value="' + (state.chatInput || '').replace(/"/g, '&quot;') + '" placeholder="' + (state.micListening ? 'শুনছি... কথা বলুন' : 'কেন ট্রেড নিলো জিজ্ঞাসা করুন...') + '"/>' +
-            '<button id="tl-chat-send" class="tl-sq-btn" style="width:36px;height:36px;background:linear-gradient(180deg,#38bdf8,#0284c7);color:#04101f;border-color:#67e8f9">➤</button>' +
+            '<button id="tl-mic-btn" class="tl-sq-btn" title="মাইক / অন" style="width:36px;height:36px;' + (isLiveTalk && state.micListening ? 'background:#ef4444;border-color:#ef4444;color:#fff' : isLiveTalk ? 'color:#22d3ee;border-color:rgba(34,211,238,0.55)' : 'color:#94a3b8;border-color:rgba(148,163,184,0.25)') + '">' + (isLiveTalk && state.micListening ? '⏹' : '🎤') + '</button>' +
+            '<input id="tl-chat-in" class="tl-key-in" style="height:36px;text-align:left;font-family:inherit" type="text" ' + (isLiveTalk && !state.talkThinking ? '' : 'disabled') + ' value="' + (state.chatInput || '').replace(/"/g, '&quot;') + '" placeholder="' + (!isLiveTalk ? 'মিউট আছে — আবার অন করুন (১০সে)' : state.micListening ? 'শুনছি (' + state.talkSeconds + 's)... কথা বলুন' : 'ট্রেডিং নিয়ে প্রশ্ন লিখুন বা বলুন...') + '"/>' +
+            '<button id="tl-chat-send" class="tl-sq-btn" ' + (isLiveTalk && !state.talkThinking ? '' : 'disabled') + ' style="width:36px;height:36px;background:linear-gradient(180deg,#38bdf8,#0284c7);color:#04101f;border-color:#67e8f9">➤</button>' +
           '</div>' +
         '</div>';
     } else {
@@ -1048,33 +1178,31 @@ export function generateStandaloneBotCode(
     if (state.talkMode) {
       var chatBox = document.getElementById('tl-chat-box');
       if (chatBox) chatBox.scrollTop = chatBox.scrollHeight;
-      var askAndReply = function (txt) {
-        var clean = (txt || '').trim();
-        if (!clean) return;
-        var reply = buildBotLiveReply(clean);
-        state.chatInput = '';
-        state.chatMessages.push({ sender: 'user', text: clean });
-        state.chatMessages.push({ sender: 'bot', text: reply });
-        if (state.chatMessages.length > 26) state.chatMessages = state.chatMessages.slice(-26);
-        playFx(540, 860, 0.06);
-        speakBn(reply);
-        renderPanel();
-      };
       document.getElementById('tl-talk-back').onclick = function () {
         playFx(520, 420, 0.06);
+        muteTalkSession();
         state.talkMode = false;
         renderPanel();
+      };
+      document.getElementById('tl-talk-toggle').onclick = function () {
+        if (state.talkActive && !state.talkMuted) {
+          playFx(480, 360, 0.06);
+          muteTalkSession();
+        } else {
+          startTalkSession();
+        }
       };
       var hearBtn = document.getElementById('tl-hear-reason');
       if (hearBtn && state.lastTrade) {
         hearBtn.onclick = function () {
+          if (state.talkMuted) return;
           speakBn('আমরা এই ' + (state.lastTrade.direction === 'UP' ? 'আপ' : 'ডাউন') + ' ট্রেডটা ' + state.lastTrade.reason3Words + ' এর জন্য নিছি।');
         };
       }
       var qChips = panel.querySelectorAll('.tl-qchip');
       for (var qIdx = 0; qIdx < qChips.length; qIdx++) {
         qChips[qIdx].onclick = function () {
-          askAndReply(this.getAttribute('data-q'));
+          askGeminiTrading(this.getAttribute('data-q'));
         };
       }
       var chatIn = document.getElementById('tl-chat-in');
@@ -1082,45 +1210,20 @@ export function generateStandaloneBotCode(
       chatIn.onkeydown = function (e) {
         if (e.key === 'Enter') {
           e.preventDefault();
-          askAndReply(chatIn.value);
+          askGeminiTrading(chatIn.value);
         }
       };
       document.getElementById('tl-chat-send').onclick = function () {
-        askAndReply(chatIn.value);
+        askGeminiTrading(chatIn.value);
       };
       document.getElementById('tl-mic-btn').onclick = function () {
-        var Rec = window.SpeechRecognition || window.webkitSpeechRecognition;
-        if (!Rec) {
-          state.micNote = 'এই ব্রাউজারে মাইক সাপোর্ট নেই—লিখে বা উপরের বাটনে ট্যাপ করুন।';
+        if (!state.talkActive || state.talkMuted) {
+          startTalkSession();
+        } else if (state.micListening) {
+          stopTalkMic();
           renderPanel();
-          return;
-        }
-        try {
-          var rec = new Rec();
-          rec.lang = 'bn-BD';
-          rec.interimResults = false;
-          rec.maxAlternatives = 1;
-          rec.onresult = function (ev) {
-            state.micListening = false;
-            var spoken = ev.results && ev.results[0] && ev.results[0][0] && ev.results[0][0].transcript;
-            if (spoken) askAndReply(spoken);
-            else renderPanel();
-          };
-          rec.onerror = function () {
-            state.micListening = false;
-            state.micNote = 'মাইক্রোফোন অনুমতি পাওয়া যায়নি।';
-            renderPanel();
-          };
-          rec.onend = function () {
-            state.micListening = false;
-            renderPanel();
-          };
-          state.micListening = true;
-          state.micNote = '';
-          renderPanel();
-          rec.start();
-        } catch (e) {
-          state.micListening = false;
+        } else {
+          startTalkMic();
           renderPanel();
         }
       };
@@ -1129,7 +1232,7 @@ export function generateStandaloneBotCode(
 
     document.getElementById('tl-auto-on').onclick = function () { playFx(480, 760, 0.07); state.autoTrade = true; renderPanel(); };
     document.getElementById('tl-auto-off').onclick = function () { playFx(480, 760, 0.07); state.autoTrade = false; renderPanel(); };
-    document.getElementById('tl-talk-open').onclick = function () { playFx(540, 860, 0.07); state.talkMode = true; renderPanel(); };
+    document.getElementById('tl-talk-open').onclick = function () { state.talkMode = true; startTalkSession(); };
 
     var cntBtns = panel.querySelectorAll('.tl-cnt');
     for (var j = 0; j < cntBtns.length; j++) {
@@ -1270,6 +1373,21 @@ export function generateStandaloneBotCode(
           }
         }
       });
+    }
+    if (state.talkActive && !state.talkMuted) {
+      if (state.talkSeconds <= 1) {
+        muteTalkSession();
+      } else {
+        state.talkSeconds -= 1;
+        if (state.expanded && state.talkMode) {
+          var stEl = document.getElementById('tl-talk-status');
+          if (stEl) stEl.textContent = '🎙️ Gemini লাইভ চালু · ' + state.talkSeconds + ' সেকেন্ড';
+          var tgEl = document.getElementById('tl-talk-toggle');
+          if (tgEl) tgEl.textContent = 'মিউট (' + state.talkSeconds + 's)';
+          var barEl = document.getElementById('tl-talk-bar');
+          if (barEl) barEl.style.width = ((state.talkSeconds / 10) * 100) + '%';
+        }
+      }
     }
     if (state.cooldown > 0) {
       state.cooldown -= 1;
