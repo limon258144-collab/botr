@@ -32,7 +32,7 @@ export interface TradingTalkResult {
   body: { reply?: string; error?: string };
 }
 
-function buildTradingSystemInstruction(
+export function buildTradingSystemInstruction(
   lang: 'bn' | 'en',
   lastTrade: TradingTalkTradeContext | null | undefined
 ): string {

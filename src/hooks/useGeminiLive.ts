@@ -1,0 +1,418 @@
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { Language, TradeAnalysisContext } from '../types/trading';
+
+export type GeminiLiveStatus = 'idle' | 'connecting' | 'live' | 'fallback' | 'error';
+
+interface UseGeminiLiveOptions {
+  apiKey: string;
+  lang: Language;
+  lastTrade: TradeAnalysisContext | null;
+  onUserTranscript: (chunk: string) => void;
+  onBotTranscript: (chunk: string) => void;
+  onTurnComplete?: () => void;
+}
+
+function downsampleFloat32To16kPcmBase64(
+  input: Float32Array,
+  sourceSampleRate: number
+): string {
+  const targetRate = 16000;
+  let samples: Float32Array;
+  if (sourceSampleRate === targetRate || sourceSampleRate <= 0) {
+    samples = input;
+  } else {
+    const ratio = sourceSampleRate / targetRate;
+    const outLength = Math.max(1, Math.round(input.length / ratio));
+    samples = new Float32Array(outLength);
+    for (let i = 0; i < outLength; i++) {
+      const idx = i * ratio;
+      const idx0 = Math.floor(idx);
+      const idx1 = Math.min(input.length - 1, idx0 + 1);
+      const frac = idx - idx0;
+      samples[i] = input[idx0] * (1 - frac) + input[idx1] * frac;
+    }
+  }
+
+  const pcm = new Int16Array(samples.length);
+  for (let i = 0; i < samples.length; i++) {
+    const s = Math.max(-1, Math.min(1, samples[i]));
+    pcm[i] = s < 0 ? s * 0x8000 : s * 0x7fff;
+  }
+
+  const bytes = new Uint8Array(pcm.buffer);
+  let binary = '';
+  const chunkSize = 0x8000;
+  for (let i = 0; i < bytes.length; i += chunkSize) {
+    binary += String.fromCharCode(...bytes.subarray(i, i + chunkSize));
+  }
+  return btoa(binary);
+}
+
+function decodeBase64PcmToFloat32(base64: string): Float32Array {
+  const binary = atob(base64);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i++) {
+    bytes[i] = binary.charCodeAt(i);
+  }
+  const int16 = new Int16Array(bytes.buffer, bytes.byteOffset, Math.floor(bytes.byteLength / 2));
+  const float32 = new Float32Array(int16.length);
+  for (let i = 0; i < int16.length; i++) {
+    float32[i] = int16[i] / 32768;
+  }
+  return float32;
+}
+
+export function useGeminiLive({
+  apiKey,
+  lang,
+  lastTrade,
+  onUserTranscript,
+  onBotTranscript,
+  onTurnComplete
+}: UseGeminiLiveOptions) {
+  const [liveStatus, setLiveStatus] = useState<GeminiLiveStatus>('idle');
+  const [micActive, setMicActive] = useState(false);
+  const [isSpeaking, setIsSpeaking] = useState(false);
+  const [liveError, setLiveError] = useState<string | null>(null);
+
+  const wsRef = useRef<WebSocket | null>(null);
+  const readyRef = useRef(false);
+  const activeRef = useRef(false);
+  const micStreamRef = useRef<MediaStream | null>(null);
+  const inputCtxRef = useRef<AudioContext | null>(null);
+  const processorRef = useRef<ScriptProcessorNode | null>(null);
+  const outputCtxRef = useRef<AudioContext | null>(null);
+  const nextStartTimeRef = useRef<number>(0);
+  const activeSourcesRef = useRef<Set<AudioBufferSourceNode>>(new Set());
+
+  const apiKeyRef = useRef(apiKey);
+  apiKeyRef.current = apiKey;
+  const langRef = useRef(lang);
+  langRef.current = lang;
+  const lastTradeRef = useRef(lastTrade);
+  lastTradeRef.current = lastTrade;
+  const onUserTranscriptRef = useRef(onUserTranscript);
+  onUserTranscriptRef.current = onUserTranscript;
+  const onBotTranscriptRef = useRef(onBotTranscript);
+  onBotTranscriptRef.current = onBotTranscript;
+  const onTurnCompleteRef = useRef(onTurnComplete);
+  onTurnCompleteRef.current = onTurnComplete;
+
+  const stopOutputPlayback = useCallback(() => {
+    for (const src of activeSourcesRef.current) {
+      try {
+        src.stop();
+        src.disconnect();
+      } catch {
+        // Ignore already stopped sources
+      }
+    }
+    activeSourcesRef.current.clear();
+    nextStartTimeRef.current = 0;
+    setIsSpeaking(false);
+  }, []);
+
+  const stopMicCapture = useCallback(() => {
+    if (processorRef.current) {
+      try {
+        processorRef.current.onaudioprocess = null;
+        processorRef.current.disconnect();
+      } catch {
+        // Ignore
+      }
+      processorRef.current = null;
+    }
+    if (micStreamRef.current) {
+      for (const track of micStreamRef.current.getTracks()) {
+        try {
+          track.stop();
+        } catch {
+          // Ignore
+        }
+      }
+      micStreamRef.current = null;
+    }
+    if (inputCtxRef.current) {
+      try {
+        void inputCtxRef.current.close();
+      } catch {
+        // Ignore
+      }
+      inputCtxRef.current = null;
+    }
+    setMicActive(false);
+  }, []);
+
+  const stopLive = useCallback(() => {
+    activeRef.current = false;
+    readyRef.current = false;
+    stopMicCapture();
+    stopOutputPlayback();
+
+    if (wsRef.current) {
+      const ws = wsRef.current;
+      wsRef.current = null;
+      try {
+        if (ws.readyState === WebSocket.OPEN) {
+          ws.send(JSON.stringify({ type: 'stop' }));
+        }
+        ws.close();
+      } catch {
+        // Ignore
+      }
+    }
+
+    if (outputCtxRef.current) {
+      try {
+        void outputCtxRef.current.close();
+      } catch {
+        // Ignore
+      }
+      outputCtxRef.current = null;
+    }
+
+    setLiveStatus('idle');
+  }, [stopMicCapture, stopOutputPlayback]);
+
+  const schedulePcmPlayback = useCallback((base64Audio: string) => {
+    const outputCtx = outputCtxRef.current;
+    if (!outputCtx || !activeRef.current) return;
+
+    if (outputCtx.state === 'suspended') {
+      void outputCtx.resume();
+    }
+
+    const floatSamples = decodeBase64PcmToFloat32(base64Audio);
+    if (floatSamples.length === 0) return;
+
+    const buffer = outputCtx.createBuffer(1, floatSamples.length, 24000);
+    buffer.getChannelData(0).set(floatSamples);
+
+    const source = outputCtx.createBufferSource();
+    source.buffer = buffer;
+    source.connect(outputCtx.destination);
+
+    const startAt = Math.max(outputCtx.currentTime, nextStartTimeRef.current);
+    source.start(startAt);
+    nextStartTimeRef.current = startAt + buffer.duration;
+
+    activeSourcesRef.current.add(source);
+    setIsSpeaking(true);
+
+    source.onended = () => {
+      activeSourcesRef.current.delete(source);
+      if (activeSourcesRef.current.size === 0) {
+        setIsSpeaking(false);
+      }
+    };
+  }, []);
+
+  const startMicCapture = useCallback(async () => {
+    if (!activeRef.current) return;
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+      setLiveError(
+        langRef.current === 'bn'
+          ? 'মাইক্রোফোন সাপোর্ট পাওয়া যায়নি—লিখে কথা বলুন।'
+          : 'Microphone unavailable—type to talk with Gemini Live.'
+      );
+      return;
+    }
+
+    stopMicCapture();
+
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({
+        audio: {
+          channelCount: 1,
+          echoCancellation: true,
+          noiseSuppression: true,
+          autoGainControl: true
+        }
+      });
+
+      if (!activeRef.current) {
+        for (const t of stream.getTracks()) t.stop();
+        return;
+      }
+
+      const AudioCtx = window.AudioContext;
+      const inputCtx = new AudioCtx({ sampleRate: 16000 });
+      if (inputCtx.state === 'suspended') {
+        await inputCtx.resume();
+      }
+
+      const source = inputCtx.createMediaStreamSource(stream);
+      const processor = inputCtx.createScriptProcessor(4096, 1, 1);
+      const silentGain = inputCtx.createGain();
+      silentGain.gain.value = 0;
+
+      processor.onaudioprocess = (ev) => {
+        const ws = wsRef.current;
+        if (!activeRef.current || !readyRef.current || !ws || ws.readyState !== WebSocket.OPEN) {
+          return;
+        }
+        const raw = ev.inputBuffer.getChannelData(0);
+        const base64 = downsampleFloat32To16kPcmBase64(raw, inputCtx.sampleRate);
+        ws.send(JSON.stringify({ type: 'audio', audio: base64 }));
+      };
+
+      source.connect(processor);
+      processor.connect(silentGain);
+      silentGain.connect(inputCtx.destination);
+
+      micStreamRef.current = stream;
+      inputCtxRef.current = inputCtx;
+      processorRef.current = processor;
+      setMicActive(true);
+      setLiveError(null);
+    } catch {
+      setMicActive(false);
+      setLiveError(
+        langRef.current === 'bn'
+          ? 'মাইক্রোফোন অনুমতি পাওয়া যায়নি—লিখে বা চিপস ট্যাপ করে কথা বলুন।'
+          : 'Microphone permission denied—type or tap quick prompts.'
+      );
+    }
+  }, [stopMicCapture]);
+
+  const startLive = useCallback(() => {
+    stopLive();
+    activeRef.current = true;
+    readyRef.current = false;
+    setLiveError(null);
+    setLiveStatus('connecting');
+
+    try {
+      const outCtx = new window.AudioContext({ sampleRate: 24000 });
+      if (outCtx.state === 'suspended') {
+        void outCtx.resume();
+      }
+      outputCtxRef.current = outCtx;
+      nextStartTimeRef.current = 0;
+    } catch {
+      // Ignore output AudioContext creation errors
+    }
+
+    const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+    const ws = new WebSocket(`${proto}//${window.location.host}/ws/gemini-live`);
+    wsRef.current = ws;
+
+    ws.onopen = () => {
+      if (!activeRef.current) {
+        ws.close();
+        return;
+      }
+      ws.send(
+        JSON.stringify({
+          type: 'start',
+          apiKey: apiKeyRef.current,
+          lang: langRef.current,
+          lastTrade: lastTradeRef.current
+        })
+      );
+    };
+
+    ws.onmessage = (event) => {
+      if (!activeRef.current) return;
+      let msg: { type?: string; data?: string; text?: string; error?: string } = {};
+      try {
+        msg = JSON.parse(String(event.data || '{}')) as typeof msg;
+      } catch {
+        return;
+      }
+
+      if (msg.type === 'ready') {
+        if (!readyRef.current) {
+          readyRef.current = true;
+          setLiveStatus('live');
+          void startMicCapture();
+        }
+        return;
+      }
+
+      if (msg.type === 'audio' && msg.data) {
+        schedulePcmPlayback(msg.data);
+        return;
+      }
+
+      if (msg.type === 'inputTranscript' && msg.text) {
+        onUserTranscriptRef.current(msg.text);
+        return;
+      }
+
+      if (msg.type === 'outputTranscript' && msg.text) {
+        onBotTranscriptRef.current(msg.text);
+        return;
+      }
+
+      if (msg.type === 'interrupted') {
+        stopOutputPlayback();
+        onTurnCompleteRef.current?.();
+        return;
+      }
+
+      if (msg.type === 'turnComplete') {
+        onTurnCompleteRef.current?.();
+        return;
+      }
+
+      if (msg.type === 'error') {
+        const errText = msg.error || 'Gemini Live error';
+        setLiveError(errText);
+        if (!readyRef.current) {
+          setLiveStatus('fallback');
+        }
+      }
+    };
+
+    ws.onerror = () => {
+      if (!activeRef.current) return;
+      if (!readyRef.current) {
+        setLiveStatus('fallback');
+      }
+    };
+
+    ws.onclose = () => {
+      if (!activeRef.current) return;
+      if (!readyRef.current) {
+        setLiveStatus('fallback');
+      }
+    };
+  }, [schedulePcmPlayback, startMicCapture, stopLive, stopOutputPlayback]);
+
+  const sendLiveText = useCallback((text: string): boolean => {
+    const clean = text.trim();
+    const ws = wsRef.current;
+    if (!clean || !activeRef.current || !readyRef.current || !ws || ws.readyState !== WebSocket.OPEN) {
+      return false;
+    }
+    ws.send(JSON.stringify({ type: 'text', text: clean }));
+    return true;
+  }, []);
+
+  const toggleMic = useCallback(() => {
+    if (!activeRef.current) return;
+    if (micActive) {
+      stopMicCapture();
+    } else {
+      void startMicCapture();
+    }
+  }, [micActive, startMicCapture, stopMicCapture]);
+
+  useEffect(() => {
+    return () => {
+      stopLive();
+    };
+  }, [stopLive]);
+
+  return {
+    liveStatus,
+    micActive,
+    isSpeaking,
+    liveError,
+    startLive,
+    stopLive,
+    toggleMic,
+    sendLiveText
+  };
+}

@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Mic, MicOff, Power, Send, ShieldCheck, Volume2, VolumeX } from 'lucide-react';
+import type { GeminiLiveStatus } from '../hooks/useGeminiLive';
 import { BotChatMessage, Language, TradeAnalysisContext } from '../types/trading';
 import { playSoundFx } from '../utils/soundFx';
 
@@ -17,6 +18,11 @@ interface LiveBotTalkPanelProps {
   talkError: string | null;
   onStartTalkSession: () => void;
   onMuteTalkSession: () => void;
+  liveStatus?: GeminiLiveStatus;
+  liveMicActive?: boolean;
+  isLiveSpeaking?: boolean;
+  liveError?: string | null;
+  onToggleLiveMic?: () => void;
   compact?: boolean;
 }
 
@@ -61,10 +67,15 @@ export const LiveBotTalkPanel: React.FC<LiveBotTalkPanelProps> = ({
   talkError,
   onStartTalkSession,
   onMuteTalkSession,
+  liveStatus = 'idle',
+  liveMicActive = false,
+  isLiveSpeaking = false,
+  liveError = null,
+  onToggleLiveMic,
   compact = false
 }) => {
   const [input, setInput] = useState('');
-  const [listening, setListening] = useState(false);
+  const [fallbackListening, setFallbackListening] = useState(false);
   const [micNote, setMicNote] = useState<string | null>(null);
   const listRef = useRef<HTMLDivElement | null>(null);
   const recognitionRef = useRef<SpeechRecognitionInstance | null>(null);
@@ -73,15 +84,17 @@ export const LiveBotTalkPanel: React.FC<LiveBotTalkPanelProps> = ({
 
   onAskRef.current = onAskQuestion;
   const isLive = talkActive && !talkMuted && talkSecondsLeft > 0;
-  activeSessionRef.current = isLive;
+  const usingNativeLive = liveStatus === 'connecting' || liveStatus === 'live';
+  const listening = usingNativeLive ? liveMicActive : fallbackListening;
+  activeSessionRef.current = isLive && liveStatus === 'fallback';
 
   useEffect(() => {
     if (listRef.current) {
       listRef.current.scrollTop = listRef.current.scrollHeight;
     }
-  }, [messages.length, isThinking]);
+  }, [messages, isThinking, isLiveSpeaking]);
 
-  const stopMic = () => {
+  const stopFallbackMic = () => {
     try {
       recognitionRef.current?.abort?.();
       recognitionRef.current?.stop();
@@ -89,10 +102,10 @@ export const LiveBotTalkPanel: React.FC<LiveBotTalkPanelProps> = ({
       // ignore mic cleanup errors
     }
     recognitionRef.current = null;
-    setListening(false);
+    setFallbackListening(false);
   };
 
-  const startMic = () => {
+  const startFallbackMic = () => {
     const win = window as unknown as {
       SpeechRecognition?: SpeechRecognitionCtor;
       webkitSpeechRecognition?: SpeechRecognitionCtor;
@@ -101,13 +114,13 @@ export const LiveBotTalkPanel: React.FC<LiveBotTalkPanelProps> = ({
     if (!Rec) {
       setMicNote(
         lang === 'bn'
-          ? 'এই ব্রাউজারে লাইভ ভয়েস মাইক নেই—লিখে বা নিচের বাটনে ট্যাপ করুন (১০ সেকেন্ড লাইভ)।'
-          : 'Voice mic unavailable in this browser—type or tap a quick question during the 10s live window.'
+          ? 'মাইক পাওয়া যায়নি—লিখে বা নিচের বাটনে ট্যাপ করুন (১০ সেকেন্ড লাইভ)।'
+          : 'Voice mic unavailable—type or tap a quick question during the 10s live window.'
       );
       return;
     }
 
-    stopMic();
+    stopFallbackMic();
     try {
       const rec = new Rec();
       rec.lang = lang === 'bn' ? 'bn-BD' : 'en-US';
@@ -124,7 +137,7 @@ export const LiveBotTalkPanel: React.FC<LiveBotTalkPanelProps> = ({
 
       rec.onerror = (ev) => {
         const errCode = ev?.error || '';
-        setListening(false);
+        setFallbackListening(false);
         if (errCode === 'not-allowed' || errCode === 'service-not-allowed') {
           setMicNote(
             lang === 'bn'
@@ -135,11 +148,11 @@ export const LiveBotTalkPanel: React.FC<LiveBotTalkPanelProps> = ({
       };
 
       rec.onend = () => {
-        setListening(false);
+        setFallbackListening(false);
         if (activeSessionRef.current) {
           window.setTimeout(() => {
             if (activeSessionRef.current && !recognitionRef.current) {
-              startMic();
+              startFallbackMic();
             }
           }, 180);
         }
@@ -147,24 +160,23 @@ export const LiveBotTalkPanel: React.FC<LiveBotTalkPanelProps> = ({
 
       recognitionRef.current = rec;
       setMicNote(null);
-      setListening(true);
+      setFallbackListening(true);
       rec.start();
     } catch {
-      setListening(false);
+      setFallbackListening(false);
     }
   };
 
-  // Automatically start/stop live voice recognition in lockstep with the 10-second live gate
   useEffect(() => {
-    if (isLive) {
-      startMic();
+    if (isLive && liveStatus === 'fallback') {
+      startFallbackMic();
     } else {
-      stopMic();
+      stopFallbackMic();
     }
     return () => {
-      stopMic();
+      stopFallbackMic();
     };
-  }, [isLive, lang]);
+  }, [isLive, liveStatus, lang]);
 
   const handleSend = (raw?: string) => {
     if (!isLive || isThinking) return;
@@ -178,7 +190,7 @@ export const LiveBotTalkPanel: React.FC<LiveBotTalkPanelProps> = ({
   const handleToggleLiveSession = () => {
     if (isLive) {
       playSoundFx('select', soundEnabled);
-      stopMic();
+      stopFallbackMic();
       onMuteTalkSession();
     } else {
       playSoundFx('orb', soundEnabled);
@@ -192,6 +204,31 @@ export const LiveBotTalkPanel: React.FC<LiveBotTalkPanelProps> = ({
       : ['Why this trade?', 'Market trend?', 'Risk management tip'];
 
   const progressPct = Math.max(0, Math.min(100, (talkSecondsLeft / 10) * 100));
+  const combinedError = liveError || talkError;
+
+  const liveHeadline = !isLive
+    ? lang === 'bn'
+      ? compact
+        ? 'অটো মিউট (১০সে)'
+        : 'অটো মিউট হয়েছে (১০ সেকেন্ড শেষ)'
+      : 'Auto-Muted (10s)'
+    : liveStatus === 'connecting'
+    ? lang === 'bn'
+      ? `কানেক্ট হচ্ছে... (${talkSecondsLeft}s)`
+      : `Connecting... (${talkSecondsLeft}s)`
+    : isLiveSpeaking
+    ? lang === 'bn'
+      ? compact
+        ? `Gemini বলছে · ${talkSecondsLeft}s`
+        : `Gemini কথা বলছে · ${talkSecondsLeft} সেকেন্ড বাকি`
+      : `Gemini Speaking · ${talkSecondsLeft}s`
+    : lang === 'bn'
+    ? compact
+      ? `শুনছি · ${talkSecondsLeft} সে.`
+      : `Gemini লাইভ চালু · সরাসরি কথা বলুন (${talkSecondsLeft}s)`
+    : compact
+    ? `Listening · ${talkSecondsLeft}s`
+    : `Gemini Live · Speak Now (${talkSecondsLeft}s)`;
 
   return (
     <div className={compact ? 'space-y-1.5' : 'space-y-2.5'}>
@@ -208,34 +245,32 @@ export const LiveBotTalkPanel: React.FC<LiveBotTalkPanelProps> = ({
             <span
               className={`flex ${compact ? 'h-6 w-6' : 'h-7 w-7'} shrink-0 items-center justify-center rounded-full border ${
                 isLive
-                  ? 'animate-pulse border-[#22d3ee] bg-[#22d3ee]/20 text-[#22d3ee] shadow-[0_0_12px_rgba(34,211,238,0.5)]'
+                  ? isLiveSpeaking
+                    ? 'animate-pulse border-[#a855f7] bg-[#a855f7]/25 text-[#e9d5ff] shadow-[0_0_14px_rgba(168,85,247,0.65)]'
+                    : 'animate-pulse border-[#22d3ee] bg-[#22d3ee]/20 text-[#22d3ee] shadow-[0_0_12px_rgba(34,211,238,0.5)]'
                   : 'border-slate-600 bg-slate-800/70 text-slate-400'
               }`}
             >
-              {isLive ? <Mic className="h-3 w-3" /> : <VolumeX className="h-3 w-3" />}
+              {isLive ? (
+                isLiveSpeaking ? (
+                  <Volume2 className="h-3 w-3" />
+                ) : (
+                  <Mic className="h-3 w-3" />
+                )
+              ) : (
+                <VolumeX className="h-3 w-3" />
+              )}
             </span>
             <div className="min-w-0">
               <p className={`truncate ${compact ? 'text-[10px]' : 'text-[11px]'} font-extrabold text-white`}>
-                {isLive
-                  ? lang === 'bn'
-                    ? compact
-                      ? `লাইভ · ${talkSecondsLeft} সে.`
-                      : `Gemini লাইভ চালু · ${talkSecondsLeft} সেকেন্ড বাকি`
-                    : compact
-                    ? `Live · ${talkSecondsLeft}s`
-                    : `Gemini Live Active · ${talkSecondsLeft}s left`
-                  : lang === 'bn'
-                  ? compact
-                    ? 'অটো মিউট (১০সে)'
-                    : 'অটো মিউট হয়েছে (১০ সেকেন্ড শেষ)'
-                  : 'Auto-Muted (10s)'}
+                {liveHeadline}
               </p>
               <p className={`flex items-center gap-1 ${compact ? 'text-[8.5px]' : 'text-[9px]'} font-semibold text-[#8ab4e8]`}>
                 <ShieldCheck className="h-2.5 w-2.5 shrink-0 text-[#34d399]" />
                 <span className="truncate">
                   {lang === 'bn'
-                    ? 'শুধু ট্রেডিং নিয়েই কথা বলে'
-                    : 'Strictly trading topics only'}
+                    ? 'শুধু ট্রেডিং নিয়ে সরাসরি ভয়েস কথা'
+                    : 'Real-time Gemini voice · trading only'}
                 </span>
               </p>
             </div>
@@ -360,9 +395,9 @@ export const LiveBotTalkPanel: React.FC<LiveBotTalkPanelProps> = ({
         )}
       </div>
 
-      {talkError && (
+      {combinedError && (
         <p className="rounded-lg border border-[#ef4444]/40 bg-[#ef4444]/10 px-2 py-1 text-center text-[9.5px] font-semibold text-[#fca5a5]">
-          {talkError}
+          {combinedError}
         </p>
       )}
 
@@ -383,10 +418,12 @@ export const LiveBotTalkPanel: React.FC<LiveBotTalkPanelProps> = ({
           onClick={() => {
             if (!isLive) {
               handleToggleLiveSession();
-            } else if (listening) {
-              stopMic();
+            } else if (usingNativeLive) {
+              onToggleLiveMic?.();
+            } else if (fallbackListening) {
+              stopFallbackMic();
             } else {
-              startMic();
+              startFallbackMic();
             }
           }}
           title={
@@ -446,3 +483,4 @@ export const LiveBotTalkPanel: React.FC<LiveBotTalkPanelProps> = ({
     </div>
   );
 };
+

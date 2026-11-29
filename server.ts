@@ -1,8 +1,10 @@
 import 'dotenv/config';
 import express from 'express';
 import fs from 'fs';
+import http from 'http';
 import path from 'path';
 import { fileURLToPath } from 'url';
+import { setupGeminiLiveWs } from './api/gemini-live.ts';
 import { processTradingTalk, type TradingTalkRequestBody } from './api/trading-talk.ts';
 import { processTradeAnalyze, type TradeAnalyzeRequestBody } from './api/trade-analyze.ts';
 
@@ -55,7 +57,10 @@ async function startServer(): Promise<void> {
     }
   }
 
-  app.listen(PORT, '0.0.0.0', () => {
+  const httpServer = http.createServer(app);
+  setupGeminiLiveWs(httpServer);
+
+  httpServer.listen(PORT, '0.0.0.0', () => {
     console.log(`TRADE LENS server running on http://0.0.0.0:${PORT}`);
   });
 }

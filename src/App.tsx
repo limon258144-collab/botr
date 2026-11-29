@@ -59,6 +59,19 @@ import {
 } from './utils/passkeyStorage';
 import { BN_VOICE_MESSAGES, speakBengali, stopSpeaking } from './utils/speech';
 import { playSoundFx } from './utils/soundFx';
+import { useGeminiLive } from './hooks/useGeminiLive';
+
+const MANUAL_LOCK_STORAGE_KEY = 'tradelens_manual_lock_v1';
+const DIRECT_ACCESS_KEY = 'DIRECT-ACCESS';
+
+function createDirectAccessSession(): ActiveSession {
+  const now = Date.now();
+  return {
+    passKey: DIRECT_ACCESS_KEY,
+    unlockedAt: now,
+    expiresAt: now + 24 * 60 * 60 * 1000
+  };
+}
 
 type ActiveTab = 'terminal' | 'admin' | 'export';
 
@@ -93,12 +106,21 @@ export default function App() {
   const [passKeys, setPassKeys] = useState<PassKeyRecord[]>(() => loadPassKeys());
   const [session, setSession] = useState<ActiveSession | null>(() => {
     const saved = loadActiveSession();
-    if (!saved) return null;
-    if (Date.now() >= saved.expiresAt) {
-      saveActiveSession(null);
-      return null;
+    if (saved) {
+      if (Date.now() >= saved.expiresAt) {
+        saveActiveSession(null);
+        return null;
+      }
+      return saved;
     }
-    return saved;
+    try {
+      if (localStorage.getItem(MANUAL_LOCK_STORAGE_KEY) === '1') {
+        return null;
+      }
+    } catch {
+      // Ignore storage read errors
+    }
+    return createDirectAccessSession();
   });
   const [adminSettings, setAdminSettings] = useState<AdminSettings>(() => loadAdminSettings());
   const [trades, setTrades] = useState<TradeExecutionRecord[]>(() => loadTradeHistory());
@@ -242,9 +264,9 @@ export default function App() {
     };
   }, [cloudSyncActive, cloudUser?.uid, validPassKeySignature]);
 
-  // Periodic 15s cloud revocation/expiry/device-claim check for active session
+  // Periodic 15s cloud revocation/expiry/device-claim check for active passkey session
   useEffect(() => {
-    if (!session) return;
+    if (!session || session.passKey === DIRECT_ACCESS_KEY) return;
     const checkCloud = async () => {
       const [cloudRec, claimInfo] = await Promise.all([
         verifyPassKeyInFirestore(session.passKey),
@@ -301,6 +323,9 @@ export default function App() {
 
       setSession((currentSession) => {
         if (!currentSession) return null;
+        if (currentSession.passKey === DIRECT_ACCESS_KEY) {
+          return currentSession;
+        }
         const matchedRecord = passKeys.find(
           (k) =>
             k.key === currentSession.passKey ||
@@ -411,6 +436,11 @@ export default function App() {
         }
 
         markPasskeyUsedLocally(unlockedKey, deviceId);
+        try {
+          localStorage.removeItem(MANUAL_LOCK_STORAGE_KEY);
+        } catch {
+          // Ignore storage error
+        }
         const nextSession: ActiveSession = {
           passKey: unlockedKey,
           unlockedAt: Date.now(),
@@ -430,6 +460,11 @@ export default function App() {
   );
 
   const handleLockSession = useCallback(() => {
+    try {
+      localStorage.setItem(MANUAL_LOCK_STORAGE_KEY, '1');
+    } catch {
+      // Ignore storage error
+    }
     saveActiveSession(null);
     setSession(null);
     setIsScanning(false);
@@ -572,6 +607,51 @@ export default function App() {
     [lang, soundEnabled, adminSettings.voiceEnabled]
   );
 
+  const liveUserMsgIdRef = useRef<string | null>(null);
+  const liveBotMsgIdRef = useRef<string | null>(null);
+
+  const appendLiveTranscript = useCallback(
+    (sender: 'user' | 'bot', chunk: string) => {
+      const piece = chunk;
+      if (!piece.trim()) return;
+      const targetRef = sender === 'user' ? liveUserMsgIdRef : liveBotMsgIdRef;
+      const otherRef = sender === 'user' ? liveBotMsgIdRef : liveUserMsgIdRef;
+      otherRef.current = null;
+
+      if (!targetRef.current) {
+        const newId = `live-${sender}-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+        targetRef.current = newId;
+        setChatMessages((prev) => [
+          ...prev.slice(-24),
+          {
+            id: newId,
+            sender,
+            text: piece.trimStart(),
+            timestamp: Date.now()
+          }
+        ]);
+      } else {
+        const currentId = targetRef.current;
+        setChatMessages((prev) =>
+          prev.map((m) => (m.id === currentId ? { ...m, text: m.text + piece } : m))
+        );
+      }
+    },
+    []
+  );
+
+  const geminiLive = useGeminiLive({
+    apiKey: confirmedApiKey,
+    lang,
+    lastTrade: lastTradeContext,
+    onUserTranscript: (chunk) => appendLiveTranscript('user', chunk),
+    onBotTranscript: (chunk) => appendLiveTranscript('bot', chunk),
+    onTurnComplete: () => {
+      liveUserMsgIdRef.current = null;
+      liveBotMsgIdRef.current = null;
+    }
+  });
+
   const handleClearApiKey = useCallback(() => {
     try {
       localStorage.removeItem(GEMINI_API_STORAGE_KEY);
@@ -584,8 +664,9 @@ export default function App() {
     setTalkActive(false);
     setTalkMuted(true);
     setTalkSecondsLeft(0);
+    geminiLive.stopLive();
     stopSpeaking();
-  }, []);
+  }, [geminiLive]);
 
   const handleSelectTradeCount = useCallback(
     async (count: TradeCount) => {
@@ -761,6 +842,9 @@ export default function App() {
           talkMutedRef.current = true;
           setTalkActive(false);
           setTalkMuted(true);
+          liveUserMsgIdRef.current = null;
+          liveBotMsgIdRef.current = null;
+          geminiLive.stopLive();
           stopSpeaking();
           return 0;
         }
@@ -768,29 +852,38 @@ export default function App() {
       });
     }, 1000);
     return () => window.clearInterval(timer);
-  }, [talkActive, talkMuted]);
+  }, [talkActive, talkMuted, geminiLive.stopLive]);
 
   const handleStartTalkSession = useCallback(() => {
     if (!confirmedApiKey) return;
     talkMutedRef.current = false;
+    liveUserMsgIdRef.current = null;
+    liveBotMsgIdRef.current = null;
     setTalkError(null);
     setTalkMuted(false);
     setTalkSecondsLeft(10);
     setTalkActive(true);
-  }, [confirmedApiKey]);
+    geminiLive.startLive();
+  }, [confirmedApiKey, geminiLive.startLive]);
 
   const handleMuteTalkSession = useCallback(() => {
     talkMutedRef.current = true;
+    liveUserMsgIdRef.current = null;
+    liveBotMsgIdRef.current = null;
     setTalkActive(false);
     setTalkMuted(true);
     setTalkSecondsLeft(0);
+    geminiLive.stopLive();
     stopSpeaking();
-  }, []);
+  }, [geminiLive.stopLive]);
 
   const handleAskBotQuestion = useCallback(
     async (questionText: string) => {
       const clean = questionText.trim();
       if (!clean || talkMutedRef.current) return;
+
+      liveUserMsgIdRef.current = null;
+      liveBotMsgIdRef.current = null;
 
       const userMsg: BotChatMessage = {
         id: `usr-${Date.now()}`,
@@ -804,8 +897,13 @@ export default function App() {
 
       setChatMessages((prev) => [...prev.slice(-24), userMsg]);
       setTalkError(null);
-      setIsBotThinking(true);
       playSoundFx('orb', soundEnabled);
+
+      if (geminiLive.sendLiveText(clean)) {
+        return;
+      }
+
+      setIsBotThinking(true);
 
       try {
         const res = await fetch('/api/trading-talk', {
@@ -846,7 +944,7 @@ export default function App() {
         setIsBotThinking(false);
       }
     },
-    [lastTradeContext, confirmedApiKey, lang, soundEnabled, adminSettings.voiceEnabled]
+    [lastTradeContext, confirmedApiKey, lang, soundEnabled, adminSettings.voiceEnabled, geminiLive.sendLiveText]
   );
 
   const handleSpeakBotReply = useCallback((text: string) => {
@@ -1094,6 +1192,11 @@ export default function App() {
               talkError={talkError}
               onStartTalkSession={handleStartTalkSession}
               onMuteTalkSession={handleMuteTalkSession}
+              liveStatus={geminiLive.liveStatus}
+              liveMicActive={geminiLive.micActive}
+              isLiveSpeaking={geminiLive.isSpeaking}
+              liveError={geminiLive.liveError}
+              onToggleLiveMic={geminiLive.toggleMic}
               confirmedApiKey={confirmedApiKey}
               isConfirmingApiKey={isConfirmingApiKey}
               apiKeyError={apiKeyError}
@@ -1191,6 +1294,11 @@ export default function App() {
         talkError={talkError}
         onStartTalkSession={handleStartTalkSession}
         onMuteTalkSession={handleMuteTalkSession}
+        liveStatus={geminiLive.liveStatus}
+        liveMicActive={geminiLive.micActive}
+        isLiveSpeaking={geminiLive.isSpeaking}
+        liveError={geminiLive.liveError}
+        onToggleLiveMic={geminiLive.toggleMic}
         confirmedApiKey={confirmedApiKey}
         isConfirmingApiKey={isConfirmingApiKey}
         apiKeyError={apiKeyError}

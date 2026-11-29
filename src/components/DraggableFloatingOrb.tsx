@@ -16,6 +16,7 @@ import {
   X,
   Zap
 } from 'lucide-react';
+import type { GeminiLiveStatus } from '../hooks/useGeminiLive';
 import {
   ActiveSession,
   BotChatMessage,
@@ -59,6 +60,11 @@ interface DraggableFloatingOrbProps {
   talkError: string | null;
   onStartTalkSession: () => void;
   onMuteTalkSession: () => void;
+  liveStatus?: GeminiLiveStatus;
+  liveMicActive?: boolean;
+  isLiveSpeaking?: boolean;
+  liveError?: string | null;
+  onToggleLiveMic?: () => void;
   confirmedApiKey: string;
   isConfirmingApiKey: boolean;
   apiKeyError: string | null;
@@ -95,6 +101,11 @@ export const DraggableFloatingOrb: React.FC<DraggableFloatingOrbProps> = ({
   talkError,
   onStartTalkSession,
   onMuteTalkSession,
+  liveStatus,
+  liveMicActive,
+  isLiveSpeaking,
+  liveError,
+  onToggleLiveMic,
   confirmedApiKey,
   isConfirmingApiKey,
   apiKeyError,
@@ -735,6 +746,11 @@ export const DraggableFloatingOrb: React.FC<DraggableFloatingOrbProps> = ({
                     talkError={talkError}
                     onStartTalkSession={onStartTalkSession}
                     onMuteTalkSession={onMuteTalkSession}
+                    liveStatus={liveStatus}
+                    liveMicActive={liveMicActive}
+                    isLiveSpeaking={isLiveSpeaking}
+                    liveError={liveError}
+                    onToggleLiveMic={onToggleLiveMic}
                     compact
                   />
                 </div>
