@@ -10,6 +10,7 @@ import {
   MessageSquare,
   Pencil,
   RotateCcw,
+  Settings,
   ShieldAlert,
   Sparkles,
   Volume2,
@@ -114,6 +115,7 @@ export const BotControlPanel: React.FC<BotControlPanelProps> = ({
   const t = TRANSLATIONS[lang];
   const [keyInput, setKeyInput] = useState('');
   const [showTalkPanel, setShowTalkPanel] = useState(false);
+  const [showApiSettings, setShowApiSettings] = useState(false);
   const [geminiKeyDraft, setGeminiKeyDraft] = useState(confirmedApiKey);
   const [editingApiKey, setEditingApiKey] = useState(!confirmedApiKey);
 
@@ -129,6 +131,7 @@ export const BotControlPanel: React.FC<BotControlPanelProps> = ({
     const ok = await onConfirmApiKey(geminiKeyDraft);
     if (ok) {
       setEditingApiKey(false);
+      setShowApiSettings(false);
     }
   };
 
@@ -292,6 +295,25 @@ export const BotControlPanel: React.FC<BotControlPanelProps> = ({
 
           <button
             type="button"
+            onClick={() => setShowApiSettings((prev) => !prev)}
+            title={lang === 'bn' ? 'API সেটিংস' : 'API Settings'}
+            className={`btn-3d-key relative inline-flex items-center gap-1.5 whitespace-nowrap rounded-lg border px-2.5 py-1.5 text-xs font-semibold ${
+              showApiSettings
+                ? 'border-[#22d3ee] bg-[#0e2d48] text-[#67e8f9]'
+                : 'border-white/15 bg-[#111a30] text-slate-200 hover:border-[#22d3ee]/50'
+            }`}
+          >
+            <Settings className="h-3.5 w-3.5" />
+            <span>{lang === 'bn' ? 'API' : 'API'}</span>
+            <span
+              className={`h-1.5 w-1.5 rounded-full ${
+                confirmedApiKey ? 'bg-[#10b981]' : 'bg-[#f59e0b]'
+              }`}
+            />
+          </button>
+
+          <button
+            type="button"
             onClick={onLockSession}
             className="btn-3d-key inline-flex items-center gap-1.5 whitespace-nowrap rounded-lg border border-white/10 bg-[#111a30] px-3 py-1.5 text-xs font-medium text-slate-300 hover:border-[#ef4444]/50 hover:text-[#ef4444]"
           >
@@ -301,19 +323,21 @@ export const BotControlPanel: React.FC<BotControlPanelProps> = ({
         </div>
       </div>
 
-      {/* Compact Clickable Gemini API Key Link Box */}
-      <a
-        href="https://aistudio.google.com/api-keys"
-        target="_blank"
-        rel="noopener noreferrer"
-        className="mt-4 flex items-center justify-between gap-2 rounded-lg border border-[#22d3ee]/30 bg-[#081529] px-3 py-1.5 text-xs font-mono-tabular text-[#67e8f9] transition hover:border-[#22d3ee]/70 hover:bg-[#0d2240]"
-      >
-        <span className="truncate">https://aistudio.google.com/api-keys</span>
-        <ExternalLink className="h-3.5 w-3.5 shrink-0 text-[#22d3ee]" />
-      </a>
+      {showApiSettings && (
+        <>
+          {/* Compact Clickable Gemini API Key Link Box */}
+          <a
+            href="https://aistudio.google.com/api-keys"
+            target="_blank"
+            rel="noopener noreferrer"
+            className="mt-3 flex items-center justify-between gap-2 rounded-lg border border-[#22d3ee]/30 bg-[#081529] px-3 py-1.5 text-xs font-mono-tabular text-[#67e8f9] transition hover:border-[#22d3ee]/70 hover:bg-[#0d2240]"
+          >
+            <span className="truncate">https://aistudio.google.com/api-keys</span>
+            <ExternalLink className="h-3.5 w-3.5 shrink-0 text-[#22d3ee]" />
+          </a>
 
-      {/* Gemini API Key Box (Auto transitions to Done on Confirm) */}
-      <div className="mt-2 rounded-xl border border-[#22d3ee]/25 bg-[#081225] p-3">
+          {/* Gemini API Key Box (Auto transitions to Done on Confirm) */}
+          <div className="mt-2 rounded-xl border border-[#22d3ee]/25 bg-[#081225] p-3">
         {confirmedApiKey && !editingApiKey ? (
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2 text-xs">
@@ -401,7 +425,9 @@ export const BotControlPanel: React.FC<BotControlPanelProps> = ({
             )}
           </form>
         )}
-      </div>
+          </div>
+        </>
+      )}
 
       {scanError && (
         <div className="mt-3 flex items-center gap-2 rounded-xl border border-[#ef4444]/40 bg-[#ef4444]/10 px-3.5 py-2.5 text-xs font-medium text-red-200">
