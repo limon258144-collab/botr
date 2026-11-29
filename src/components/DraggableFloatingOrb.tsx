@@ -5,6 +5,7 @@ import {
   CheckCircle2,
   Clipboard,
   ClipboardPaste,
+  ExternalLink,
   KeyRound,
   MessageSquare,
   Pencil,
@@ -549,6 +550,17 @@ export const DraggableFloatingOrb: React.FC<DraggableFloatingOrbProps> = ({
               ) : (
                 /* Unlocked Cockpit Controls (Compact) */
                 <div className="space-y-2">
+                  {/* Compact Clickable Gemini API Key Link Box */}
+                  <a
+                    href="https://aistudio.google.com/api-keys"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="flex items-center justify-between gap-1.5 rounded-[8px] border border-[#22d3ee]/30 bg-[#081529] px-2 py-1 font-mono-tabular text-[9.5px] font-bold text-[#67e8f9] transition hover:border-[#22d3ee]/70 hover:bg-[#0d2240]"
+                  >
+                    <span className="truncate">https://aistudio.google.com/api-keys</span>
+                    <ExternalLink className="h-2.5 w-2.5 shrink-0 text-[#22d3ee]" />
+                  </a>
+
                   {/* Compact API Key Box -> Auto Done Badge */}
                   {confirmedApiKey && !editingApiKey ? (
                     <div className="flex items-center justify-between gap-1.5 rounded-[9px] border border-[#10b981]/40 bg-[#06211c]/80 px-2 py-1">

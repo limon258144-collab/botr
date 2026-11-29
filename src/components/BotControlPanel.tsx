@@ -4,6 +4,7 @@ import {
   AlertTriangle,
   CheckCircle2,
   Clock,
+  ExternalLink,
   KeyRound,
   Lock,
   MessageSquare,
@@ -300,8 +301,19 @@ export const BotControlPanel: React.FC<BotControlPanelProps> = ({
         </div>
       </div>
 
+      {/* Compact Clickable Gemini API Key Link Box */}
+      <a
+        href="https://aistudio.google.com/api-keys"
+        target="_blank"
+        rel="noopener noreferrer"
+        className="mt-4 flex items-center justify-between gap-2 rounded-lg border border-[#22d3ee]/30 bg-[#081529] px-3 py-1.5 text-xs font-mono-tabular text-[#67e8f9] transition hover:border-[#22d3ee]/70 hover:bg-[#0d2240]"
+      >
+        <span className="truncate">https://aistudio.google.com/api-keys</span>
+        <ExternalLink className="h-3.5 w-3.5 shrink-0 text-[#22d3ee]" />
+      </a>
+
       {/* Gemini API Key Box (Auto transitions to Done on Confirm) */}
-      <div className="mt-4 rounded-xl border border-[#22d3ee]/25 bg-[#081225] p-3">
+      <div className="mt-2 rounded-xl border border-[#22d3ee]/25 bg-[#081225] p-3">
         {confirmedApiKey && !editingApiKey ? (
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2 text-xs">

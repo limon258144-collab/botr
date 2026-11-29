@@ -1120,9 +1120,16 @@
             (state.apiKeyError ? '<div style="font-size:9px;font-weight:700;color:#ef4444;margin-top:4px">' + state.apiKeyError + '</div>' : '') +
           '</div>';
 
+      var apiLinkBoxHtml =
+        '<a href="https://aistudio.google.com/api-keys" target="_blank" rel="noopener noreferrer" style="display:flex;align-items:center;justify-content:space-between;gap:6px;border-radius:8px;border:1px solid rgba(56,189,248,0.35);background:linear-gradient(180deg,#0b1b36,#071124);padding:4.5px 8px;text-decoration:none;color:#67e8f9;font-family:monospace;font-size:9px;font-weight:700">' +
+          '<span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">https://aistudio.google.com/api-keys</span>' +
+          '<span style="flex-shrink:0;font-size:10px;color:#22d3ee">↗</span>' +
+        '</a>';
+
       bodyHtml =
         '<div class="tl-body">' +
           gateCardHtml +
+          apiLinkBoxHtml +
           apiBoxHtml +
           (state.scanError ? '<div style="border-radius:8px;border:1px solid rgba(239,68,68,0.45);background:rgba(239,68,68,0.14);padding:5px 7px;font-size:9.5px;font-weight:700;color:#fecaca;text-align:center">' + state.scanError + '</div>' : '') +
           '<div style="display:grid;grid-template-columns:1fr 1fr;gap:4px;background:#081124;border:1px solid rgba(56,189,248,0.22);border-radius:9px;padding:3px;box-shadow:inset 0 2px 6px rgba(0,0,0,0.75)">' +
