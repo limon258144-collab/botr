@@ -739,6 +739,11 @@
   }
 
   function startTalkSession() {
+    if (!state.unlocked || !state.apiKeyDone) {
+      state.talkMode = false;
+      renderPanel();
+      return;
+    }
     state.talkMuted = false;
     state.talkActive = true;
     state.talkSeconds = 10;
@@ -988,8 +993,8 @@
           '</div>' +
         '</div>' +
         '<div style="display:flex;align-items:center;gap:3px;flex-shrink:0">' +
-          (state.unlocked
-            ? '<button id="tl-settings-btn" class="tl-pill-btn" title="API Settings" style="position:relative;display:inline-flex;align-items:center;justify-content:center;width:21px;height:19px;padding:0;' + (state.settingsMode ? 'border-color:#22d3ee;background:linear-gradient(180deg,#123957,#092036);color:#67e8f9' : '') + '">' + gearSvg + '<span style="position:absolute;top:1.5px;right:1.5px;width:4.5px;height:4.5px;border-radius:9999px;background:' + (state.apiKeyDone ? '#10b981' : '#f59e0b') + '"></span></button>'
+          (state.unlocked && state.apiKeyDone
+            ? '<button id="tl-settings-btn" class="tl-pill-btn" title="API Settings" style="position:relative;display:inline-flex;align-items:center;justify-content:center;width:21px;height:19px;padding:0;' + (state.settingsMode ? 'border-color:#22d3ee;background:linear-gradient(180deg,#123957,#092036);color:#67e8f9' : '') + '">' + gearSvg + '<span style="position:absolute;top:1.5px;right:1.5px;width:4.5px;height:4.5px;border-radius:9999px;background:#10b981"></span></button>'
             : '') +
           '<button id="tl-snd" class="tl-pill-btn">' + (state.soundEnabled ? 'STD' : 'MUTE') + '</button>' +
           '<span class="' + (state.unlocked ? 'tl-status-active' : 'tl-status-locked') + '">' + (state.unlocked ? 'ACTIVE' : 'LOCKED') + '</span>' +
@@ -1036,6 +1041,53 @@
             '<div class="tl-grid6">' + tfHtml + '</div>' +
           '</div>' +
           '<button id="tl-unlock" class="tl-cta" ' + (state.verifying ? 'disabled' : '') + '>' + (state.verifying ? 'VERIFYING...' : '⚡ VERIFY &amp; START BOT') + '</button>' +
+        '</div>';
+    } else if (!state.apiKeyDone || state.settingsMode) {
+      var apiLinkBoxHtml =
+        '<a href="https://aistudio.google.com/api-keys" target="_blank" rel="noopener noreferrer" style="display:flex;align-items:center;justify-content:space-between;gap:5px;border-radius:7px;border:1px solid rgba(56,189,248,0.35);background:linear-gradient(180deg,#0b1b36,#071124);padding:4px 7px;text-decoration:none;color:#67e8f9;font-family:monospace;font-size:8.5px;font-weight:700">' +
+          '<span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">https://aistudio.google.com/api-keys</span>' +
+          '<span style="flex-shrink:0;font-size:9.5px;color:#22d3ee">↗</span>' +
+        '</a>';
+
+      var settingsApiHtml = (state.apiKeyDone && !state.apiKeyEditing)
+        ? '<div style="border-radius:8px;border:1px solid rgba(16,185,129,0.42);background:rgba(6,33,28,0.85);padding:7px;display:flex;flex-direction:column;gap:6px">' +
+            '<div style="display:flex;align-items:center;justify-content:space-between;gap:5px">' +
+              '<span style="font-size:10px;font-weight:800;color:#34d399">✓ API Key সেভড</span>' +
+              '<span style="font-family:monospace;font-size:9px;color:#cbd5e1">•••' + state.apiKey.slice(-4) + '</span>' +
+            '</div>' +
+            '<div style="font-size:8.5px;color:#94a3b8">একবার সেভ করলে আর দেওয়া লাগবে না।</div>' +
+            '<div style="display:flex;align-items:center;gap:5px">' +
+              '<button id="tl-api-edit" class="tl-paste-btn" style="flex:1;padding:4px 6px">✎ পরিবর্তন</button>' +
+              '<button id="tl-api-clear" style="flex:1;border:1px solid rgba(239,68,68,0.45);background:rgba(239,68,68,0.16);color:#fca5a5;border-radius:6px;padding:4px 6px;font-size:9px;font-weight:800;cursor:pointer">🗑 ডিলিট</button>' +
+            '</div>' +
+          '</div>'
+        : '<div style="border-radius:8px;border:1px solid rgba(34,211,238,0.32);background:#071124;padding:6px 7px">' +
+            '<div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:4px">' +
+              '<span style="font-family:monospace;font-size:8px;font-weight:800;color:#67e8f9;letter-spacing:.05em">GEMINI API KEY দিন</span>' +
+              (state.apiKeyDone
+                ? '<div style="display:flex;align-items:center;gap:6px">' +
+                    '<button id="tl-api-clear" style="background:none;border:none;color:#f87171;font-size:8.5px;font-weight:700;cursor:pointer;padding:0">ডিলিট</button>' +
+                    '<button id="tl-api-cancel" style="background:none;border:none;color:#94a3b8;font-size:9.5px;font-weight:700;cursor:pointer;padding:0">✕</button>' +
+                  '</div>'
+                : '') +
+            '</div>' +
+            '<div style="display:flex;align-items:center;gap:4px">' +
+              '<input id="tl-api-in" class="tl-key-in" style="height:26px;text-align:left;font-size:9.5px;padding:0 6px" type="password" value="' + (state.apiKeyInput || '').replace(/"/g, '&quot;') + '" placeholder="AIzaSy..."/>' +
+              '<button id="tl-api-confirm" class="tl-paste-btn" style="height:26px;padding:0 8px;background:linear-gradient(180deg,#4be8ff,#0ea5e9);color:#04101f;border-color:#67e8f9;font-weight:900" ' + (state.apiKeyVerifying ? 'disabled' : '') + '>' + (state.apiKeyVerifying ? '...' : 'Confirm') + '</button>' +
+            '</div>' +
+            (state.apiKeyError ? '<div style="font-size:8.5px;font-weight:700;color:#ef4444;margin-top:4px">' + state.apiKeyError + '</div>' : '') +
+          '</div>';
+
+      bodyHtml =
+        '<div class="tl-body">' +
+          (!state.apiKeyDone ? gateCardHtml : '') +
+          '<div style="display:flex;align-items:center;justify-content:space-between">' +
+            '<span style="font-family:monospace;font-size:9px;font-weight:800;color:#22d3ee">' + (state.apiKeyDone ? '⚙ API সেটিংস' : '🔒 API KEY আবশ্যক') + '</span>' +
+            (state.apiKeyDone ? '<button id="tl-settings-back" class="tl-pill-btn">← প্যানেল</button>' : '') +
+          '</div>' +
+          (!state.apiKeyDone ? '<div style="font-size:8.5px;color:#cbd5e1;line-height:1.35">কাজ শুরু করতে প্রথমে Gemini API Key দিন।</div>' : '') +
+          apiLinkBoxHtml +
+          settingsApiHtml +
         '</div>';
     } else if (state.talkMode) {
       var isLiveTalk = state.talkActive && !state.talkMuted && state.talkSeconds > 0;
@@ -1096,51 +1148,6 @@
             '<input id="tl-chat-in" class="tl-key-in" style="height:30px;text-align:left;font-family:inherit;font-size:10px" type="text" ' + (isLiveTalk && !state.talkThinking ? '' : 'disabled') + ' value="' + (state.chatInput || '').replace(/"/g, '&quot;') + '" placeholder="' + (!isLiveTalk ? 'মিউট — অন করুন' : state.micListening ? 'শুনছি (' + state.talkSeconds + 's)...' : 'ট্রেডিং প্রশ্ন...') + '"/>' +
             '<button id="tl-chat-send" class="tl-sq-btn" ' + (isLiveTalk && !state.talkThinking ? '' : 'disabled') + ' style="width:30px;height:30px;background:linear-gradient(180deg,#38bdf8,#0284c7);color:#04101f;border-color:#67e8f9">➤</button>' +
           '</div>' +
-        '</div>';
-    } else if (state.settingsMode) {
-      var apiLinkBoxHtml =
-        '<a href="https://aistudio.google.com/api-keys" target="_blank" rel="noopener noreferrer" style="display:flex;align-items:center;justify-content:space-between;gap:5px;border-radius:7px;border:1px solid rgba(56,189,248,0.35);background:linear-gradient(180deg,#0b1b36,#071124);padding:4px 7px;text-decoration:none;color:#67e8f9;font-family:monospace;font-size:8.5px;font-weight:700">' +
-          '<span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">https://aistudio.google.com/api-keys</span>' +
-          '<span style="flex-shrink:0;font-size:9.5px;color:#22d3ee">↗</span>' +
-        '</a>';
-
-      var settingsApiHtml = (state.apiKeyDone && !state.apiKeyEditing)
-        ? '<div style="border-radius:8px;border:1px solid rgba(16,185,129,0.42);background:rgba(6,33,28,0.85);padding:7px;display:flex;flex-direction:column;gap:6px">' +
-            '<div style="display:flex;align-items:center;justify-content:space-between;gap:5px">' +
-              '<span style="font-size:10px;font-weight:800;color:#34d399">✓ API Key সেভড</span>' +
-              '<span style="font-family:monospace;font-size:9px;color:#cbd5e1">•••' + state.apiKey.slice(-4) + '</span>' +
-            '</div>' +
-            '<div style="font-size:8.5px;color:#94a3b8">একবার সেভ করলে আর দেওয়া লাগবে না।</div>' +
-            '<div style="display:flex;align-items:center;gap:5px">' +
-              '<button id="tl-api-edit" class="tl-paste-btn" style="flex:1;padding:4px 6px">✎ পরিবর্তন</button>' +
-              '<button id="tl-api-clear" style="flex:1;border:1px solid rgba(239,68,68,0.45);background:rgba(239,68,68,0.16);color:#fca5a5;border-radius:6px;padding:4px 6px;font-size:9px;font-weight:800;cursor:pointer">🗑 ডিলিট</button>' +
-            '</div>' +
-          '</div>'
-        : '<div style="border-radius:8px;border:1px solid rgba(34,211,238,0.32);background:#071124;padding:6px 7px">' +
-            '<div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:4px">' +
-              '<span style="font-family:monospace;font-size:8px;font-weight:800;color:#67e8f9;letter-spacing:.05em">GEMINI API KEY দিন</span>' +
-              (state.apiKeyDone
-                ? '<div style="display:flex;align-items:center;gap:6px">' +
-                    '<button id="tl-api-clear" style="background:none;border:none;color:#f87171;font-size:8.5px;font-weight:700;cursor:pointer;padding:0">ডিলিট</button>' +
-                    '<button id="tl-api-cancel" style="background:none;border:none;color:#94a3b8;font-size:9.5px;font-weight:700;cursor:pointer;padding:0">✕</button>' +
-                  '</div>'
-                : '') +
-            '</div>' +
-            '<div style="display:flex;align-items:center;gap:4px">' +
-              '<input id="tl-api-in" class="tl-key-in" style="height:26px;text-align:left;font-size:9.5px;padding:0 6px" type="password" value="' + (state.apiKeyInput || '').replace(/"/g, '&quot;') + '" placeholder="AIzaSy..."/>' +
-              '<button id="tl-api-confirm" class="tl-paste-btn" style="height:26px;padding:0 8px;background:linear-gradient(180deg,#4be8ff,#0ea5e9);color:#04101f;border-color:#67e8f9;font-weight:900" ' + (state.apiKeyVerifying ? 'disabled' : '') + '>' + (state.apiKeyVerifying ? '...' : 'Confirm') + '</button>' +
-            '</div>' +
-            (state.apiKeyError ? '<div style="font-size:8.5px;font-weight:700;color:#ef4444;margin-top:4px">' + state.apiKeyError + '</div>' : '') +
-          '</div>';
-
-      bodyHtml =
-        '<div class="tl-body">' +
-          '<div style="display:flex;align-items:center;justify-content:space-between">' +
-            '<span style="font-family:monospace;font-size:9px;font-weight:800;color:#22d3ee">⚙ API সেটিংস</span>' +
-            '<button id="tl-settings-back" class="tl-pill-btn">← প্যানেল</button>' +
-          '</div>' +
-          apiLinkBoxHtml +
-          settingsApiHtml +
         '</div>';
     } else {
       var cntHtml = COUNTS.map(function (c) {
@@ -1282,6 +1289,72 @@
       return;
     }
 
+    if (!state.apiKeyDone || state.settingsMode) {
+      var settingsBackBtn = document.getElementById('tl-settings-back');
+      if (settingsBackBtn) {
+        settingsBackBtn.onclick = function () {
+          playFx(520, 420, 0.06);
+          state.settingsMode = false;
+          state.apiKeyError = '';
+          renderPanel();
+        };
+      }
+      var apiEditBtn = document.getElementById('tl-api-edit');
+      if (apiEditBtn) {
+        apiEditBtn.onclick = function () {
+          playFx(540, 820, 0.06);
+          state.apiKeyInput = '';
+          state.apiKeyEditing = true;
+          state.apiKeyError = '';
+          renderPanel();
+        };
+      }
+      var apiClearBtn = document.getElementById('tl-api-clear');
+      if (apiClearBtn) {
+        apiClearBtn.onclick = function () {
+          playFx(480, 360, 0.06);
+          try { localStorage.removeItem(API_KEY_STORAGE); } catch (e) {}
+          state.apiKey = '';
+          state.apiKeyInput = '';
+          state.apiKeyDone = false;
+          state.apiKeyEditing = true;
+          state.settingsMode = false;
+          state.talkMode = false;
+          state.apiKeyError = '';
+          renderPanel();
+        };
+      }
+      var apiCancelBtn = document.getElementById('tl-api-cancel');
+      if (apiCancelBtn) {
+        apiCancelBtn.onclick = function () {
+          state.apiKeyInput = state.apiKey;
+          state.apiKeyEditing = false;
+          state.apiKeyError = '';
+          renderPanel();
+        };
+      }
+      var apiIn = document.getElementById('tl-api-in');
+      if (apiIn) {
+        apiIn.oninput = function () {
+          state.apiKeyInput = this.value;
+          state.apiKeyError = '';
+        };
+        apiIn.onkeydown = function (e) {
+          if (e.key === 'Enter') {
+            e.preventDefault();
+            verifyAndSaveApiKey(apiIn.value);
+          }
+        };
+      }
+      var apiConfirmBtn = document.getElementById('tl-api-confirm');
+      if (apiConfirmBtn && apiIn) {
+        apiConfirmBtn.onclick = function () {
+          verifyAndSaveApiKey(apiIn.value);
+        };
+      }
+      return;
+    }
+
     if (state.talkMode) {
       var chatBox = document.getElementById('tl-chat-box');
       if (chatBox) chatBox.scrollTop = chatBox.scrollHeight;
@@ -1337,70 +1410,6 @@
       return;
     }
 
-    if (state.settingsMode) {
-      var settingsBackBtn = document.getElementById('tl-settings-back');
-      if (settingsBackBtn) {
-        settingsBackBtn.onclick = function () {
-          playFx(520, 420, 0.06);
-          state.settingsMode = false;
-          state.apiKeyError = '';
-          renderPanel();
-        };
-      }
-      var apiEditBtn = document.getElementById('tl-api-edit');
-      if (apiEditBtn) {
-        apiEditBtn.onclick = function () {
-          playFx(540, 820, 0.06);
-          state.apiKeyInput = '';
-          state.apiKeyEditing = true;
-          state.apiKeyError = '';
-          renderPanel();
-        };
-      }
-      var apiClearBtn = document.getElementById('tl-api-clear');
-      if (apiClearBtn) {
-        apiClearBtn.onclick = function () {
-          playFx(480, 360, 0.06);
-          try { localStorage.removeItem(API_KEY_STORAGE); } catch (e) {}
-          state.apiKey = '';
-          state.apiKeyInput = '';
-          state.apiKeyDone = false;
-          state.apiKeyEditing = true;
-          state.apiKeyError = '';
-          renderPanel();
-        };
-      }
-      var apiCancelBtn = document.getElementById('tl-api-cancel');
-      if (apiCancelBtn) {
-        apiCancelBtn.onclick = function () {
-          state.apiKeyInput = state.apiKey;
-          state.apiKeyEditing = false;
-          state.apiKeyError = '';
-          renderPanel();
-        };
-      }
-      var apiIn = document.getElementById('tl-api-in');
-      if (apiIn) {
-        apiIn.oninput = function () {
-          state.apiKeyInput = this.value;
-          state.apiKeyError = '';
-        };
-        apiIn.onkeydown = function (e) {
-          if (e.key === 'Enter') {
-            e.preventDefault();
-            verifyAndSaveApiKey(apiIn.value);
-          }
-        };
-      }
-      var apiConfirmBtn = document.getElementById('tl-api-confirm');
-      if (apiConfirmBtn && apiIn) {
-        apiConfirmBtn.onclick = function () {
-          verifyAndSaveApiKey(apiIn.value);
-        };
-      }
-      return;
-    }
-
     var openSettingsErrBtn = document.getElementById('tl-open-settings-err');
     if (openSettingsErrBtn) {
       openSettingsErrBtn.onclick = function () {
@@ -1434,6 +1443,12 @@
   }
 
   function runScan(tf, count) {
+    if (!state.unlocked || !state.apiKeyDone) {
+      state.expanded = true;
+      state.settingsMode = false;
+      renderPanel();
+      return;
+    }
     state.expanded = false;
     state.scanning = true;
     state.scanError = '';

@@ -580,11 +580,16 @@ export default function App() {
     }
     setConfirmedApiKey('');
     setApiKeyError(null);
+    talkMutedRef.current = true;
+    setTalkActive(false);
+    setTalkMuted(true);
+    setTalkSecondsLeft(0);
+    stopSpeaking();
   }, []);
 
   const handleSelectTradeCount = useCallback(
     async (count: TradeCount) => {
-      if (!session || !selectedTimeframe || isScanning || cooldownSeconds > 0) return;
+      if (!session || !confirmedApiKey || !selectedTimeframe || isScanning || cooldownSeconds > 0) return;
 
       playSoundFx('launch', soundEnabled);
       setSelectedTradeCount(count);
@@ -766,12 +771,13 @@ export default function App() {
   }, [talkActive, talkMuted]);
 
   const handleStartTalkSession = useCallback(() => {
+    if (!confirmedApiKey) return;
     talkMutedRef.current = false;
     setTalkError(null);
     setTalkMuted(false);
     setTalkSecondsLeft(10);
     setTalkActive(true);
-  }, []);
+  }, [confirmedApiKey]);
 
   const handleMuteTalkSession = useCallback(() => {
     talkMutedRef.current = true;

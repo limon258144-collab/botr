@@ -251,34 +251,36 @@ export const BotControlPanel: React.FC<BotControlPanelProps> = ({
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          <button
-            type="button"
-            onClick={() => {
-              if (!showTalkPanel) {
-                setShowTalkPanel(true);
-                onStartTalkSession();
-              } else {
-                setShowTalkPanel(false);
-                onMuteTalkSession();
-              }
-            }}
-            className={`btn-3d-key inline-flex items-center gap-1.5 whitespace-nowrap rounded-lg border px-3 py-1.5 text-xs font-bold ${
-              showTalkPanel
-                ? 'border-[#a855f7] bg-[#a855f7] text-white'
-                : 'border-[#a855f7]/50 bg-[#a855f7]/15 text-[#e9d5ff] hover:bg-[#a855f7]/25'
-            }`}
-          >
-            <MessageSquare className="h-3.5 w-3.5" />
-            <span>
-              {talkActive && !talkMuted && talkSecondsLeft > 0
-                ? lang === 'bn'
-                  ? `লাইভ কথা (${talkSecondsLeft}s)`
-                  : `Live Talk (${talkSecondsLeft}s)`
-                : lang === 'bn'
-                ? 'কথা বলুন'
-                : 'Talk Live'}
-            </span>
-          </button>
+          {confirmedApiKey && (
+            <button
+              type="button"
+              onClick={() => {
+                if (!showTalkPanel) {
+                  setShowTalkPanel(true);
+                  onStartTalkSession();
+                } else {
+                  setShowTalkPanel(false);
+                  onMuteTalkSession();
+                }
+              }}
+              className={`btn-3d-key inline-flex items-center gap-1.5 whitespace-nowrap rounded-lg border px-3 py-1.5 text-xs font-bold ${
+                showTalkPanel
+                  ? 'border-[#a855f7] bg-[#a855f7] text-white'
+                  : 'border-[#a855f7]/50 bg-[#a855f7]/15 text-[#e9d5ff] hover:bg-[#a855f7]/25'
+              }`}
+            >
+              <MessageSquare className="h-3.5 w-3.5" />
+              <span>
+                {talkActive && !talkMuted && talkSecondsLeft > 0
+                  ? lang === 'bn'
+                    ? `লাইভ কথা (${talkSecondsLeft}s)`
+                    : `Live Talk (${talkSecondsLeft}s)`
+                  : lang === 'bn'
+                  ? 'কথা বলুন'
+                  : 'Talk Live'}
+              </span>
+            </button>
+          )}
 
           <button
             type="button"
@@ -293,24 +295,22 @@ export const BotControlPanel: React.FC<BotControlPanelProps> = ({
             <span>{voiceEnabled ? t.voiceOn : t.voiceOff}</span>
           </button>
 
-          <button
-            type="button"
-            onClick={() => setShowApiSettings((prev) => !prev)}
-            title={lang === 'bn' ? 'API সেটিংস' : 'API Settings'}
-            className={`btn-3d-key relative inline-flex items-center gap-1.5 whitespace-nowrap rounded-lg border px-2.5 py-1.5 text-xs font-semibold ${
-              showApiSettings
-                ? 'border-[#22d3ee] bg-[#0e2d48] text-[#67e8f9]'
-                : 'border-white/15 bg-[#111a30] text-slate-200 hover:border-[#22d3ee]/50'
-            }`}
-          >
-            <Settings className="h-3.5 w-3.5" />
-            <span>{lang === 'bn' ? 'API' : 'API'}</span>
-            <span
-              className={`h-1.5 w-1.5 rounded-full ${
-                confirmedApiKey ? 'bg-[#10b981]' : 'bg-[#f59e0b]'
+          {confirmedApiKey && (
+            <button
+              type="button"
+              onClick={() => setShowApiSettings((prev) => !prev)}
+              title={lang === 'bn' ? 'API সেটিংস' : 'API Settings'}
+              className={`btn-3d-key relative inline-flex items-center gap-1.5 whitespace-nowrap rounded-lg border px-2.5 py-1.5 text-xs font-semibold ${
+                showApiSettings
+                  ? 'border-[#22d3ee] bg-[#0e2d48] text-[#67e8f9]'
+                  : 'border-white/15 bg-[#111a30] text-slate-200 hover:border-[#22d3ee]/50'
               }`}
-            />
-          </button>
+            >
+              <Settings className="h-3.5 w-3.5" />
+              <span>API</span>
+              <span className="h-1.5 w-1.5 rounded-full bg-[#10b981]" />
+            </button>
+          )}
 
           <button
             type="button"
@@ -323,7 +323,7 @@ export const BotControlPanel: React.FC<BotControlPanelProps> = ({
         </div>
       </div>
 
-      {showApiSettings && (
+      {(!confirmedApiKey || showApiSettings) && (
         <>
           {/* Compact Clickable Gemini API Key Link Box */}
           <a
@@ -367,6 +367,8 @@ export const BotControlPanel: React.FC<BotControlPanelProps> = ({
                   onClearApiKey();
                   setGeminiKeyDraft('');
                   setEditingApiKey(true);
+                  setShowApiSettings(false);
+                  setShowTalkPanel(false);
                 }}
                 className="rounded-lg border border-[#ef4444]/30 bg-[#ef4444]/10 px-2.5 py-1 text-xs font-semibold text-red-300 hover:bg-[#ef4444]/20"
               >
@@ -436,8 +438,19 @@ export const BotControlPanel: React.FC<BotControlPanelProps> = ({
         </div>
       )}
 
-      {/* Latest Trade 3-Word Rationale & Live Talk Drawer */}
-      {(lastTrade || showTalkPanel) && (
+      {!confirmedApiKey ? (
+        <div className="mt-4 flex items-center gap-2.5 rounded-xl border border-[#f59e0b]/35 bg-[#f59e0b]/10 px-4 py-3 text-xs text-amber-100">
+          <Lock className="h-4 w-4 shrink-0 text-[#fbbf24]" />
+          <span>
+            {lang === 'bn'
+              ? 'কাজ শুরু করতে উপরে আপনার Gemini API Key দিয়ে Confirm করুন — এরপর বটের সব ট্রেডিং অপশন চালু হবে।'
+              : 'Enter and confirm your Gemini API Key above to unlock all bot trading controls.'}
+          </span>
+        </div>
+      ) : (
+        <>
+          {/* Latest Trade 3-Word Rationale & Live Talk Drawer */}
+          {(lastTrade || showTalkPanel) && (
         <div className="mt-4 space-y-3">
           {lastTrade && (
             <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#22d3ee]/30 bg-[#081327] px-4 py-2.5 text-xs">
@@ -641,6 +654,8 @@ export const BotControlPanel: React.FC<BotControlPanelProps> = ({
           </AnimatePresence>
         </div>
       </div>
+        </>
+      )}
     </motion.div>
   );
 };

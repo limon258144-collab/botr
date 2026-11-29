@@ -324,7 +324,7 @@ export const DraggableFloatingOrb: React.FC<DraggableFloatingOrbProps> = ({
               </div>
 
               <div className="flex shrink-0 items-center gap-1">
-                {session && (
+                {session && confirmedApiKey && (
                   <button
                     type="button"
                     onClick={() => {
@@ -345,11 +345,7 @@ export const DraggableFloatingOrb: React.FC<DraggableFloatingOrbProps> = ({
                     }`}
                   >
                     <Settings className="h-3 w-3" />
-                    <span
-                      className={`absolute top-0.5 right-0.5 h-1 w-1 rounded-full ${
-                        confirmedApiKey ? 'bg-[#10b981]' : 'bg-[#f59e0b]'
-                      }`}
-                    />
+                    <span className="absolute top-0.5 right-0.5 h-1 w-1 rounded-full bg-[#10b981]" />
                   </button>
                 )}
 
@@ -543,61 +539,41 @@ export const DraggableFloatingOrb: React.FC<DraggableFloatingOrbProps> = ({
                     <span>{isVerifying ? 'VERIFYING...' : 'VERIFY & START BOT'}</span>
                   </button>
                 </form>
-              ) : talkMode ? (
-                <div className="space-y-2">
-                  <div className="flex items-center justify-between">
-                    <span className="font-mono-tabular text-[9.5px] font-extrabold text-[#22d3ee]">
-                      {lang === 'bn' ? 'কথা বলুন · GEMINI লাইভ' : 'TALK LIVE · GEMINI VOICE'}
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        playSoundFx('select', soundEnabled);
-                        onMuteTalkSession();
-                        setTalkMode(false);
-                      }}
-                      className="inline-flex items-center gap-1 rounded-md border border-white/15 bg-[#0f1d38] px-2 py-0.5 text-[9.5px] font-bold text-slate-200 hover:border-[#22d3ee]/50"
-                    >
-                      <ArrowLeft className="h-2.5 w-2.5" />
-                      <span>{lang === 'bn' ? 'প্যানেল' : 'Controls'}</span>
-                    </button>
-                  </div>
-                  <LiveBotTalkPanel
-                    lang={lang}
-                    lastTrade={lastTrade}
-                    messages={chatMessages}
-                    onAskQuestion={onAskQuestion}
-                    onSpeakReply={onSpeakReply}
-                    soundEnabled={soundEnabled}
-                    talkActive={talkActive}
-                    talkMuted={talkMuted}
-                    talkSecondsLeft={talkSecondsLeft}
-                    isThinking={isBotThinking}
-                    talkError={talkError}
-                    onStartTalkSession={onStartTalkSession}
-                    onMuteTalkSession={onMuteTalkSession}
-                    compact
-                  />
-                </div>
-              ) : settingsMode ? (
-                /* API Settings Drawer */
-                <div className="space-y-2">
+              ) : !confirmedApiKey || settingsMode ? (
+                /* Mandatory API Key Gate / API Settings Drawer */
+                <div className="space-y-1.5">
                   <div className="flex items-center justify-between">
                     <span className="font-mono-tabular text-[9px] font-extrabold text-[#22d3ee]">
-                      {lang === 'bn' ? '⚙ API সেটিংস' : '⚙ API SETTINGS'}
+                      {confirmedApiKey
+                        ? lang === 'bn'
+                          ? '⚙ API সেটিংস'
+                          : '⚙ API SETTINGS'
+                        : lang === 'bn'
+                        ? '🔒 API KEY আবশ্যক'
+                        : '🔒 API KEY REQUIRED'}
                     </span>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        playSoundFx('select', soundEnabled);
-                        setSettingsMode(false);
-                      }}
-                      className="inline-flex items-center gap-1 rounded-md border border-white/15 bg-[#0f1d38] px-2 py-0.5 text-[9px] font-bold text-slate-200 hover:border-[#22d3ee]/50"
-                    >
-                      <ArrowLeft className="h-2.5 w-2.5" />
-                      <span>{lang === 'bn' ? 'প্যানেল' : 'Back'}</span>
-                    </button>
+                    {confirmedApiKey && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          playSoundFx('select', soundEnabled);
+                          setSettingsMode(false);
+                        }}
+                        className="inline-flex items-center gap-1 rounded-md border border-white/15 bg-[#0f1d38] px-2 py-0.5 text-[9px] font-bold text-slate-200 hover:border-[#22d3ee]/50"
+                      >
+                        <ArrowLeft className="h-2.5 w-2.5" />
+                        <span>{lang === 'bn' ? 'প্যানেল' : 'Back'}</span>
+                      </button>
+                    )}
                   </div>
+
+                  {!confirmedApiKey && (
+                    <p className="text-[8.5px] leading-snug text-slate-300">
+                      {lang === 'bn'
+                        ? 'কাজ শুরু করতে প্রথমে Gemini API Key দিন।'
+                        : 'Enter your Gemini API Key to unlock bot controls.'}
+                    </p>
+                  )}
 
                   {/* Clickable Gemini API Key Link Box */}
                   <a
@@ -648,6 +624,8 @@ export const DraggableFloatingOrb: React.FC<DraggableFloatingOrbProps> = ({
                             onClearApiKey();
                             setApiKeyDraft('');
                             setEditingApiKey(true);
+                            setSettingsMode(false);
+                            setTalkMode(false);
                           }}
                           className="inline-flex flex-1 items-center justify-center gap-1 rounded-md border border-[#ef4444]/40 bg-[#ef4444]/15 py-1 text-[9px] font-bold text-red-300 hover:bg-[#ef4444]/25"
                         >
@@ -682,6 +660,8 @@ export const DraggableFloatingOrb: React.FC<DraggableFloatingOrbProps> = ({
                                 onClearApiKey();
                                 setApiKeyDraft('');
                                 setEditingApiKey(true);
+                                setSettingsMode(false);
+                                setTalkMode(false);
                               }}
                               className="text-[8.5px] font-bold text-red-400 hover:text-red-300"
                             >
@@ -721,6 +701,42 @@ export const DraggableFloatingOrb: React.FC<DraggableFloatingOrbProps> = ({
                       )}
                     </form>
                   )}
+                </div>
+              ) : talkMode ? (
+                <div className="space-y-2">
+                  <div className="flex items-center justify-between">
+                    <span className="font-mono-tabular text-[9.5px] font-extrabold text-[#22d3ee]">
+                      {lang === 'bn' ? 'কথা বলুন · GEMINI লাইভ' : 'TALK LIVE · GEMINI VOICE'}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        playSoundFx('select', soundEnabled);
+                        onMuteTalkSession();
+                        setTalkMode(false);
+                      }}
+                      className="inline-flex items-center gap-1 rounded-md border border-white/15 bg-[#0f1d38] px-2 py-0.5 text-[9.5px] font-bold text-slate-200 hover:border-[#22d3ee]/50"
+                    >
+                      <ArrowLeft className="h-2.5 w-2.5" />
+                      <span>{lang === 'bn' ? 'প্যানেল' : 'Controls'}</span>
+                    </button>
+                  </div>
+                  <LiveBotTalkPanel
+                    lang={lang}
+                    lastTrade={lastTrade}
+                    messages={chatMessages}
+                    onAskQuestion={onAskQuestion}
+                    onSpeakReply={onSpeakReply}
+                    soundEnabled={soundEnabled}
+                    talkActive={talkActive}
+                    talkMuted={talkMuted}
+                    talkSecondsLeft={talkSecondsLeft}
+                    isThinking={isBotThinking}
+                    talkError={talkError}
+                    onStartTalkSession={onStartTalkSession}
+                    onMuteTalkSession={onMuteTalkSession}
+                    compact
+                  />
                 </div>
               ) : (
                 /* Unlocked Cockpit Controls (Super Compact) */
