@@ -59,7 +59,6 @@ import {
 } from './utils/passkeyStorage';
 import { BN_VOICE_MESSAGES, speakBengali, stopSpeaking } from './utils/speech';
 import { playSoundFx } from './utils/soundFx';
-import { analyzeCandlesForSignal } from './utils/tradeAnalysis';
 
 type ActiveTab = 'terminal' | 'admin' | 'export';
 
@@ -156,6 +155,18 @@ export default function App() {
     count: number;
     idx: number;
   } | null>(null);
+
+  const GEMINI_API_STORAGE_KEY = 'tradelens_gemini_api_key_v1';
+  const [confirmedApiKey, setConfirmedApiKey] = useState<string>(() => {
+    try {
+      return localStorage.getItem(GEMINI_API_STORAGE_KEY) || '';
+    } catch {
+      return '';
+    }
+  });
+  const [isConfirmingApiKey, setIsConfirmingApiKey] = useState(false);
+  const [apiKeyError, setApiKeyError] = useState<string | null>(null);
+  const [scanError, setScanError] = useState<string | null>(null);
 
   const t = TRANSLATIONS[lang];
 
@@ -503,13 +514,82 @@ export default function App() {
     [session, isScanning, cooldownSeconds, soundEnabled]
   );
 
+  const handleConfirmApiKey = useCallback(
+    async (rawKey: string): Promise<boolean> => {
+      const trimmed = rawKey.trim();
+      if (!trimmed) {
+        setApiKeyError(
+          lang === 'bn'
+            ? 'অনুগ্রহ করে আপনার Gemini API Key দিন।'
+            : 'Please enter your Gemini API Key.'
+        );
+        return false;
+      }
+
+      setIsConfirmingApiKey(true);
+      setApiKeyError(null);
+      setScanError(null);
+
+      try {
+        const res = await fetch('/api/trade-analyze', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ mode: 'verify', apiKey: trimmed })
+        });
+        const data = (await res.json().catch(() => ({}))) as {
+          ok?: boolean;
+          error?: string;
+        };
+        if (!res.ok || !data.ok) {
+          throw new Error(
+            data.error ||
+              (lang === 'bn'
+                ? 'API Key যাচাই করা যায়নি।'
+                : 'Could not verify Gemini API Key.')
+          );
+        }
+        try {
+          localStorage.setItem(GEMINI_API_STORAGE_KEY, trimmed);
+        } catch {
+          // Ignore storage errors in private mode
+        }
+        setConfirmedApiKey(trimmed);
+        playSoundFx('signalUp', soundEnabled);
+        speakBengali(
+          'API Key সফলভাবে কনফার্ম ও ডান হয়েছে।',
+          adminSettings.voiceEnabled
+        );
+        return true;
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        setApiKeyError(msg);
+        playSoundFx('signalDown', soundEnabled);
+        return false;
+      } finally {
+        setIsConfirmingApiKey(false);
+      }
+    },
+    [lang, soundEnabled, adminSettings.voiceEnabled]
+  );
+
+  const handleClearApiKey = useCallback(() => {
+    try {
+      localStorage.removeItem(GEMINI_API_STORAGE_KEY);
+    } catch {
+      // Ignore storage error
+    }
+    setConfirmedApiKey('');
+    setApiKeyError(null);
+  }, []);
+
   const handleSelectTradeCount = useCallback(
-    (count: TradeCount) => {
+    async (count: TradeCount) => {
       if (!session || !selectedTimeframe || isScanning || cooldownSeconds > 0) return;
 
       playSoundFx('launch', soundEnabled);
       setSelectedTradeCount(count);
       setIsScanning(true);
+      setScanError(null);
       setActiveSignal(null);
 
       speakBengali(
@@ -521,20 +601,69 @@ export default function App() {
       const autoSnapshot = autoTrade;
       const soundSnapshot = soundEnabled;
       const assetSnapshot = selectedAsset;
+      const startedAt = Date.now();
+      const candlesSnapshot = latestCandlesRef.current.slice(-18);
+      const priceSnapshot = latestPriceRef.current;
 
-      window.setTimeout(() => {
+      try {
+        const res = await fetch('/api/trade-analyze', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            mode: 'analyze',
+            apiKey: confirmedApiKey || undefined,
+            lang,
+            asset: assetSnapshot,
+            timeframe: tfSnapshot,
+            tradeCount: count,
+            entryPrice: priceSnapshot,
+            candles: candlesSnapshot
+          })
+        });
+        const data = (await res.json().catch(() => ({}))) as {
+          signal?: {
+            direction: SignalDirection;
+            confidence: number;
+            reason3Words: string;
+            reason3WordsEn: string;
+            rsi: number;
+            emaTrend: 'BULLISH' | 'BEARISH';
+          };
+          error?: string;
+        };
+
+        const elapsed = Date.now() - startedAt;
+        if (elapsed < 950) {
+          await new Promise((resolve) => window.setTimeout(resolve, 950 - elapsed));
+        }
+
+        if (!res.ok || !data.signal) {
+          throw new Error(
+            data.error ||
+              (lang === 'bn'
+                ? 'অ্যানালাইসিস ব্যর্থ হয়েছে। আপনার Gemini API Key পরীক্ষা করুন।'
+                : 'AI analysis failed. Please check your Gemini API Key.')
+          );
+        }
+
+        const aiSignal = data.signal;
+        const direction: SignalDirection = aiSignal.direction === 'DOWN' ? 'DOWN' : 'UP';
+        const signal: TradeAnalysisContext = {
+          direction,
+          timeframe: tfSnapshot,
+          tradeCount: count,
+          confidence: aiSignal.confidence,
+          timestamp: Date.now(),
+          autoExecuted: autoSnapshot,
+          asset: assetSnapshot,
+          entryPrice: priceSnapshot,
+          reason3Words: aiSignal.reason3Words,
+          reason3WordsEn: aiSignal.reason3WordsEn,
+          rsi: aiSignal.rsi,
+          emaTrend: aiSignal.emaTrend
+        };
+
         setIsScanning(false);
-
-        const signal = analyzeCandlesForSignal(
-          latestCandlesRef.current,
-          tfSnapshot,
-          count,
-          assetSnapshot,
-          autoSnapshot,
-          latestPriceRef.current
-        );
-        const direction = signal.direction;
-
         setActiveSignal(signal);
         setLastTradeContext(signal);
         setCooldownSeconds(5);
@@ -591,7 +720,17 @@ export default function App() {
             }, (i - 1) * 260);
           }
         }
-      }, 2150);
+      } catch (err) {
+        const elapsed = Date.now() - startedAt;
+        if (elapsed < 600) {
+          await new Promise((resolve) => window.setTimeout(resolve, 600 - elapsed));
+        }
+        const msg = err instanceof Error ? err.message : String(err);
+        setIsScanning(false);
+        setScanError(msg);
+        playSoundFx('signalDown', soundSnapshot);
+        speakBengali(msg, adminSettings.voiceEnabled);
+      }
     },
     [
       session,
@@ -602,6 +741,7 @@ export default function App() {
       soundEnabled,
       selectedAsset,
       lang,
+      confirmedApiKey,
       adminSettings.voiceEnabled,
       recordTradeExecution
     ]
@@ -667,6 +807,7 @@ export default function App() {
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
             message: clean,
+            apiKey: confirmedApiKey || undefined,
             lang,
             lastTrade: lastTradeContext,
             history: recentHistory
@@ -699,7 +840,7 @@ export default function App() {
         setIsBotThinking(false);
       }
     },
-    [lastTradeContext, lang, soundEnabled, adminSettings.voiceEnabled]
+    [lastTradeContext, confirmedApiKey, lang, soundEnabled, adminSettings.voiceEnabled]
   );
 
   const handleSpeakBotReply = useCallback((text: string) => {
@@ -947,6 +1088,12 @@ export default function App() {
               talkError={talkError}
               onStartTalkSession={handleStartTalkSession}
               onMuteTalkSession={handleMuteTalkSession}
+              confirmedApiKey={confirmedApiKey}
+              isConfirmingApiKey={isConfirmingApiKey}
+              apiKeyError={apiKeyError}
+              scanError={scanError}
+              onConfirmApiKey={handleConfirmApiKey}
+              onClearApiKey={handleClearApiKey}
             />
 
             <TradingChartTerminal
@@ -1038,6 +1185,12 @@ export default function App() {
         talkError={talkError}
         onStartTalkSession={handleStartTalkSession}
         onMuteTalkSession={handleMuteTalkSession}
+        confirmedApiKey={confirmedApiKey}
+        isConfirmingApiKey={isConfirmingApiKey}
+        apiKeyError={apiKeyError}
+        scanError={scanError}
+        onConfirmApiKey={handleConfirmApiKey}
+        onClearApiKey={handleClearApiKey}
       />
     </div>
   );

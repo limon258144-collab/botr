@@ -21,6 +21,7 @@ export interface TradingTalkTradeContext {
 
 export interface TradingTalkRequestBody {
   message?: string;
+  apiKey?: string;
   lang?: 'bn' | 'en';
   lastTrade?: TradingTalkTradeContext | null;
   history?: TradingTalkHistoryItem[];
@@ -86,13 +87,14 @@ export async function processTradingTalk(
     return { status: 400, body: { error: 'Message is required.' } };
   }
 
-  const apiKey = process.env.GEMINI_API_KEY;
+  const userKey = typeof payload?.apiKey === 'string' ? payload.apiKey.trim() : '';
+  const apiKey = userKey || process.env.GEMINI_API_KEY;
   if (!apiKey || apiKey === 'MY_GEMINI_API_KEY') {
     return {
-      status: 500,
+      status: 400,
       body: {
         error:
-          'GEMINI_API_KEY is not configured on the server. Set GEMINI_API_KEY in Settings > Secrets (or Vercel Environment Variables).'
+          'বটের প্যানেলে Gemini API Key দিয়ে Confirm করুন অথবা সার্ভার এনভায়রনমেন্টে GEMINI_API_KEY সেট করুন।'
       }
     };
   }

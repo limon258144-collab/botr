@@ -4,6 +4,7 @@ import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { processTradingTalk, type TradingTalkRequestBody } from './api/trading-talk.ts';
+import { processTradeAnalyze, type TradeAnalyzeRequestBody } from './api/trade-analyze.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -28,6 +29,12 @@ async function startServer(): Promise<void> {
   app.post('/api/trading-talk', async (req, res) => {
     const body = (req.body && typeof req.body === 'object' ? req.body : {}) as TradingTalkRequestBody;
     const result = await processTradingTalk(body);
+    res.status(result.status).json(result.body);
+  });
+
+  app.post('/api/trade-analyze', async (req, res) => {
+    const body = (req.body && typeof req.body === 'object' ? req.body : {}) as TradeAnalyzeRequestBody;
+    const result = await processTradeAnalyze(body);
     res.status(result.status).json(result.body);
   });
 

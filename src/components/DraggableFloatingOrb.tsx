@@ -2,9 +2,12 @@ import React, { useEffect, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import {
   ArrowLeft,
+  CheckCircle2,
   Clipboard,
   ClipboardPaste,
+  KeyRound,
   MessageSquare,
+  Pencil,
   Volume2,
   VolumeX,
   X,
@@ -53,6 +56,12 @@ interface DraggableFloatingOrbProps {
   talkError: string | null;
   onStartTalkSession: () => void;
   onMuteTalkSession: () => void;
+  confirmedApiKey: string;
+  isConfirmingApiKey: boolean;
+  apiKeyError: string | null;
+  scanError: string | null;
+  onConfirmApiKey: (rawKey: string) => Promise<boolean>;
+  onClearApiKey: () => void;
 }
 
 export const DraggableFloatingOrb: React.FC<DraggableFloatingOrbProps> = ({
@@ -82,7 +91,13 @@ export const DraggableFloatingOrb: React.FC<DraggableFloatingOrbProps> = ({
   isBotThinking,
   talkError,
   onStartTalkSession,
-  onMuteTalkSession
+  onMuteTalkSession,
+  confirmedApiKey,
+  isConfirmingApiKey,
+  apiKeyError,
+  scanError,
+  onConfirmApiKey,
+  onClearApiKey
 }) => {
   const t = TRANSLATIONS[lang];
   const [expanded, setExpanded] = useState(false);
@@ -90,6 +105,15 @@ export const DraggableFloatingOrb: React.FC<DraggableFloatingOrbProps> = ({
   const [orbKeyInput, setOrbKeyInput] = useState('');
   const [preTimeframe, setPreTimeframe] = useState<Timeframe>('5s');
   const [pasteFeedback, setPasteFeedback] = useState<'pasted' | 'copied' | null>(null);
+  const [apiKeyDraft, setApiKeyDraft] = useState(confirmedApiKey);
+  const [editingApiKey, setEditingApiKey] = useState(!confirmedApiKey);
+
+  useEffect(() => {
+    setApiKeyDraft(confirmedApiKey);
+    if (confirmedApiKey) {
+      setEditingApiKey(false);
+    }
+  }, [confirmedApiKey]);
 
   const [pos, setPos] = useState<{ x: number; y: number }>(() => {
     if (typeof window === 'undefined') return { x: 24, y: 520 };
@@ -525,6 +549,102 @@ export const DraggableFloatingOrb: React.FC<DraggableFloatingOrbProps> = ({
               ) : (
                 /* Unlocked Cockpit Controls (Compact) */
                 <div className="space-y-2">
+                  {/* Compact API Key Box -> Auto Done Badge */}
+                  {confirmedApiKey && !editingApiKey ? (
+                    <div className="flex items-center justify-between gap-1.5 rounded-[9px] border border-[#10b981]/40 bg-[#06211c]/80 px-2 py-1">
+                      <div className="flex min-w-0 items-center gap-1.5">
+                        <CheckCircle2 className="h-3 w-3 shrink-0 text-[#34d399]" />
+                        <span className="truncate text-[10px] font-extrabold text-[#34d399]">
+                          {lang === 'bn' ? 'API Key: ডান ✓' : 'API Key: Done ✓'}
+                        </span>
+                        <span className="font-mono-tabular text-[9px] text-slate-400">
+                          ••{confirmedApiKey.slice(-4)}
+                        </span>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          playSoundFx('select', soundEnabled);
+                          setApiKeyDraft('');
+                          setEditingApiKey(true);
+                        }}
+                        title={lang === 'bn' ? 'API Key পরিবর্তন' : 'Edit API Key'}
+                        className="flex h-5 w-5 shrink-0 items-center justify-center rounded border border-white/15 bg-[#0c1629] text-slate-300 hover:border-[#22d3ee]/60 hover:text-[#22d3ee]"
+                      >
+                        <Pencil className="h-2.5 w-2.5" />
+                      </button>
+                    </div>
+                  ) : (
+                    <form
+                      onSubmit={async (e) => {
+                        e.preventDefault();
+                        playSoundFx('select', soundEnabled);
+                        const ok = await onConfirmApiKey(apiKeyDraft);
+                        if (ok) {
+                          setEditingApiKey(false);
+                        }
+                      }}
+                      className="space-y-1 rounded-[9px] border border-[#22d3ee]/30 bg-[#071124] p-1.5"
+                    >
+                      <div className="flex items-center justify-between">
+                        <span className="inline-flex items-center gap-1 font-mono-tabular text-[8.5px] font-bold tracking-[0.06em] text-[#67e8f9]">
+                          <KeyRound className="h-2.5 w-2.5" />
+                          <span>{lang === 'bn' ? 'API KEY দিন' : 'GEMINI API KEY'}</span>
+                        </span>
+                        {confirmedApiKey && (
+                          <div className="flex items-center gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                onClearApiKey();
+                                setApiKeyDraft('');
+                                setEditingApiKey(true);
+                              }}
+                              className="text-[9px] font-bold text-red-400 hover:text-red-300"
+                            >
+                              {lang === 'bn' ? 'মুছুন' : 'Clear'}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setApiKeyDraft(confirmedApiKey);
+                                setEditingApiKey(false);
+                              }}
+                              className="text-[9px] font-bold text-slate-400 hover:text-white"
+                            >
+                              ✕
+                            </button>
+                          </div>
+                        )}
+                      </div>
+                      <div className="flex items-center gap-1">
+                        <input
+                          type="password"
+                          value={apiKeyDraft}
+                          onChange={(e) => setApiKeyDraft(e.target.value)}
+                          placeholder="AIzaSy..."
+                          className="h-7 min-w-0 flex-1 rounded-md border border-white/15 bg-[#040812] px-2 font-mono-tabular text-[10px] text-white placeholder:text-slate-500 focus-visible:outline-2 focus-visible:outline-[#22d3ee]"
+                        />
+                        <button
+                          type="submit"
+                          disabled={isConfirmingApiKey || !apiKeyDraft.trim()}
+                          className="h-7 shrink-0 rounded-md border border-[#67e8f9]/60 bg-gradient-to-b from-[#4be8ff] to-[#0ea5e9] px-2 text-[9.5px] font-black text-[#04101f] shadow-[0_2px_0_#0369a1] disabled:opacity-50"
+                        >
+                          {isConfirmingApiKey ? '...' : 'Confirm'}
+                        </button>
+                      </div>
+                      {apiKeyError && (
+                        <p className="text-[9px] font-semibold text-[#ef4444]">{apiKeyError}</p>
+                      )}
+                    </form>
+                  )}
+
+                  {scanError && (
+                    <div className="rounded-md border border-[#ef4444]/40 bg-[#ef4444]/15 px-2 py-1 text-[9.5px] font-semibold text-red-200">
+                      {scanError}
+                    </div>
+                  )}
+
                   {/* Auto Trade Toggle */}
                   <div className="grid grid-cols-2 gap-1 rounded-[9px] border border-white/10 bg-[#060b16] p-[3px] shadow-inner">
                     <button

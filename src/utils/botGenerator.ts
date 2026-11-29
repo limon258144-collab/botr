@@ -44,6 +44,7 @@ export function generateStandaloneBotCode(
   var SESSION_KEY = 'tradelens_injected_session_v1';
   var DEVICE_ID_KEY = 'tradelens_device_id_v1';
   var USED_KEYS_KEY = 'tradelens_used_keys_v1';
+  var API_KEY_STORAGE = 'tradelens_gemini_api_key_v1';
   var TIMEFRAMES = ['5s', '10s', '15s', '20s', '30s', '1m'];
   var COUNTS = [1, 2, 3, 4, 5];
 
@@ -79,6 +80,13 @@ export function generateStandaloneBotCode(
     scanning: false,
     keyInput: '',
     errorMsg: '',
+    apiKey: '',
+    apiKeyInput: '',
+    apiKeyDone: false,
+    apiKeyEditing: false,
+    apiKeyVerifying: false,
+    apiKeyError: '',
+    scanError: '',
     lastTrade: null,
     chatInput: '',
     micListening: false,
@@ -553,42 +561,86 @@ export function generateStandaloneBotCode(
     }
   }
 
-  function analyzeQuotexMarket(tf, count) {
-    var bias = sampleQuotexCanvasBias();
-    var noise = (Math.random() - 0.5) * 0.36;
-    var score = bias * 1.4 + noise;
-    var dir = score >= 0 ? 'UP' : 'DOWN';
-    var isUp = dir === 'UP';
-    var rsi = isUp
-      ? Math.max(24, Math.min(64, Math.round(44 - score * 14 + Math.random() * 12)))
-      : Math.max(38, Math.min(79, Math.round(56 - score * 14 + Math.random() * 12)));
-    var reasons = isUp ? UP_REASONS_BN : DOWN_REASONS_BN;
-    var idx = Math.floor(Math.abs(score * 10 + rsi) % reasons.length);
-    if (isUp && rsi <= 36) idx = 2;
-    if (!isUp && rsi >= 66) idx = 2;
-    var reason3Words = reasons[idx];
-    var confidence = Math.min(96, Math.max(83, Math.round(85 + Math.abs(score) * 14)));
-    return {
-      direction: dir,
-      timeframe: tf,
-      tradeCount: count,
-      asset: detectQuotexAssetName(),
-      reason3Words: reason3Words,
-      rsi: rsi,
-      emaTrend: isUp ? 'BULLISH' : 'BEARISH',
-      confidence: confidence,
-      timestamp: Date.now()
-    };
+  function detectQuotexPriceText() {
+    try {
+      var sels = document.querySelectorAll('[class*="price"], [class*="quote"], [class*="rate"]');
+      for (var i = 0; i < sels.length; i++) {
+        var txt = (sels[i].innerText || '').trim();
+        var m = /^\\d+\\.\\d{2,6}$/.exec(txt);
+        if (m) return m[0];
+      }
+    } catch (e) {}
+    return '';
+  }
+
+  function restoreApiKey() {
+    try {
+      var saved = (localStorage.getItem(API_KEY_STORAGE) || '').trim();
+      if (saved) {
+        state.apiKey = saved;
+        state.apiKeyInput = saved;
+        state.apiKeyDone = true;
+        state.apiKeyEditing = false;
+      }
+    } catch (e) {}
   }
 
   restoreSession();
+  restoreApiKey();
   state.expanded = !state.unlocked;
 
   var TALK_API_URL = '${appOrigin}/api/trading-talk';
+  var ANALYZE_API_URL = '${appOrigin}/api/trade-analyze';
   var LOGO_URL = '${appOrigin}/assets/aistudio/image_6afebafa.png';
   var FALLBACK_SVG = '<svg width="26" height="26" viewBox="0 0 32 32" fill="none"><line x1="9" y1="6" x2="9" y2="26" stroke="#22d3ee" stroke-width="2"/><rect x="6.5" y="10" width="5" height="10" rx="1" fill="#22d3ee"/><line x1="16" y1="4" x2="16" y2="28" stroke="#a855f7" stroke-width="2"/><rect x="13.5" y="9" width="5" height="13" rx="1" fill="#a855f7"/><line x1="23" y1="8" x2="23" y2="24" stroke="#10b981" stroke-width="2"/><rect x="20.5" y="12" width="5" height="7" rx="1" fill="#10b981"/></svg>';
   var ORB_IMG_HTML = '<img src="' + LOGO_URL + '" alt="TRADE LENS" draggable="false" style="position:relative;z-index:2;width:54px;height:54px;border-radius:9999px;object-fit:cover;pointer-events:none"/>';
   var HEADER_LOGO_HTML = '<img src="' + LOGO_URL + '" alt="TL" draggable="false" style="position:relative;z-index:2;width:34px;height:34px;border-radius:8px;object-fit:cover;pointer-events:none"/>';
+
+  function verifyAndSaveApiKey(rawKey) {
+    var trimmed = (rawKey || '').trim();
+    state.apiKeyInput = trimmed;
+    if (!trimmed) {
+      state.apiKeyError = 'Gemini API Key দিন।';
+      renderPanel();
+      return;
+    }
+    if (state.apiKeyVerifying) return;
+    state.apiKeyVerifying = true;
+    state.apiKeyError = '';
+    state.scanError = '';
+    renderPanel();
+
+    fetch(ANALYZE_API_URL, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ mode: 'verify', apiKey: trimmed })
+    })
+      .then(function (res) {
+        return res.json().catch(function () { return {}; }).then(function (data) {
+          if (!res.ok || !data.ok) {
+            throw new Error(data.error || 'API Key সঠিক নয়।');
+          }
+          try {
+            localStorage.setItem(API_KEY_STORAGE, trimmed);
+          } catch (e) {}
+          state.apiKey = trimmed;
+          state.apiKeyInput = trimmed;
+          state.apiKeyDone = true;
+          state.apiKeyEditing = false;
+          state.apiKeyVerifying = false;
+          state.apiKeyError = '';
+          playFx(587, 1046, 0.14);
+          speakBn('API Key সফলভাবে কনফার্ম ও ডান হয়েছে।');
+          renderPanel();
+        });
+      })
+      .catch(function (err) {
+        state.apiKeyVerifying = false;
+        state.apiKeyError = (err && err.message) ? err.message : 'API Key যাচাই করা যায়নি।';
+        playFx(240, 160, 0.12);
+        renderPanel();
+      });
+  }
 
   var activeRec = null;
   function stopTalkMic() {
@@ -621,6 +673,7 @@ export function generateStandaloneBotCode(
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         message: clean,
+        apiKey: state.apiKey || undefined,
         lang: 'bn',
         lastTrade: state.lastTrade,
         history: historyPayload
@@ -1054,9 +1107,36 @@ export function generateStandaloneBotCode(
         return '<button class="tl-keycap tl-cnt ' + (state.tradeCount === c ? 'cnt-active' : '') + '" data-cnt="' + c + '">' + c + '</button>';
       }).join('');
 
+      var apiBoxHtml = (state.apiKeyDone && !state.apiKeyEditing)
+        ? '<div style="display:flex;align-items:center;justify-content:space-between;gap:5px;border-radius:9px;border:1px solid rgba(16,185,129,0.42);background:rgba(6,33,28,0.85);padding:4px 8px">' +
+            '<div style="display:flex;align-items:center;gap:5px;min-width:0">' +
+              '<span style="font-size:10px;font-weight:800;color:#34d399;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">✓ API Key: ডান</span>' +
+              '<span style="font-family:monospace;font-size:9px;color:#94a3b8">••' + state.apiKey.slice(-4) + '</span>' +
+            '</div>' +
+            '<button id="tl-api-edit" class="tl-pill-btn" title="Edit API Key" style="padding:2px 6px;font-size:9px">✎</button>' +
+          '</div>'
+        : '<div style="border-radius:9px;border:1px solid rgba(34,211,238,0.32);background:#071124;padding:6px 7px">' +
+            '<div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:4px">' +
+              '<span style="font-family:monospace;font-size:8.5px;font-weight:800;color:#67e8f9;letter-spacing:.05em">GEMINI API KEY দিন</span>' +
+              (state.apiKeyDone
+                ? '<div style="display:flex;align-items:center;gap:6px">' +
+                    '<button id="tl-api-clear" style="background:none;border:none;color:#f87171;font-size:9px;font-weight:700;cursor:pointer;padding:0">মুছুন</button>' +
+                    '<button id="tl-api-cancel" style="background:none;border:none;color:#94a3b8;font-size:10px;font-weight:700;cursor:pointer;padding:0">✕</button>' +
+                  '</div>'
+                : '') +
+            '</div>' +
+            '<div style="display:flex;align-items:center;gap:4px">' +
+              '<input id="tl-api-in" class="tl-key-in" style="height:28px;text-align:left;font-size:10px;padding:0 7px" type="password" value="' + (state.apiKeyInput || '').replace(/"/g, '&quot;') + '" placeholder="AIzaSy..."/>' +
+              '<button id="tl-api-confirm" class="tl-paste-btn" style="height:28px;padding:0 9px;background:linear-gradient(180deg,#4be8ff,#0ea5e9);color:#04101f;border-color:#67e8f9;font-weight:900" ' + (state.apiKeyVerifying ? 'disabled' : '') + '>' + (state.apiKeyVerifying ? '...' : 'Confirm') + '</button>' +
+            '</div>' +
+            (state.apiKeyError ? '<div style="font-size:9px;font-weight:700;color:#ef4444;margin-top:4px">' + state.apiKeyError + '</div>' : '') +
+          '</div>';
+
       bodyHtml =
         '<div class="tl-body">' +
           gateCardHtml +
+          apiBoxHtml +
+          (state.scanError ? '<div style="border-radius:8px;border:1px solid rgba(239,68,68,0.45);background:rgba(239,68,68,0.14);padding:5px 7px;font-size:9.5px;font-weight:700;color:#fecaca;text-align:center">' + state.scanError + '</div>' : '') +
           '<div style="display:grid;grid-template-columns:1fr 1fr;gap:4px;background:#081124;border:1px solid rgba(56,189,248,0.22);border-radius:9px;padding:3px;box-shadow:inset 0 2px 6px rgba(0,0,0,0.75)">' +
             '<button id="tl-auto-on" style="border:none;border-radius:6px;padding:4.5px;font-size:10px;font-weight:800;cursor:pointer;' + (state.autoTrade ? 'background:linear-gradient(180deg,#34d399,#10b981);color:#04101f;box-shadow:0 2px 0 #047857' : 'background:transparent;color:#94a3b8') + '">অটো: ON</button>' +
             '<button id="tl-auto-off" style="border:none;border-radius:6px;padding:4.5px;font-size:10px;font-weight:800;cursor:pointer;' + (!state.autoTrade ? 'background:linear-gradient(180deg,#c084fc,#9333ea);color:#fff;box-shadow:0 2px 0 #581c87' : 'background:transparent;color:#94a3b8') + '">অটো: OFF</button>' +
@@ -1223,6 +1303,58 @@ export function generateStandaloneBotCode(
       return;
     }
 
+    var apiEditBtn = document.getElementById('tl-api-edit');
+    if (apiEditBtn) {
+      apiEditBtn.onclick = function () {
+        playFx(540, 820, 0.06);
+        state.apiKeyInput = '';
+        state.apiKeyEditing = true;
+        state.apiKeyError = '';
+        renderPanel();
+      };
+    }
+    var apiClearBtn = document.getElementById('tl-api-clear');
+    if (apiClearBtn) {
+      apiClearBtn.onclick = function () {
+        playFx(480, 360, 0.06);
+        try { localStorage.removeItem(API_KEY_STORAGE); } catch (e) {}
+        state.apiKey = '';
+        state.apiKeyInput = '';
+        state.apiKeyDone = false;
+        state.apiKeyEditing = true;
+        state.apiKeyError = '';
+        renderPanel();
+      };
+    }
+    var apiCancelBtn = document.getElementById('tl-api-cancel');
+    if (apiCancelBtn) {
+      apiCancelBtn.onclick = function () {
+        state.apiKeyInput = state.apiKey;
+        state.apiKeyEditing = false;
+        state.apiKeyError = '';
+        renderPanel();
+      };
+    }
+    var apiIn = document.getElementById('tl-api-in');
+    if (apiIn) {
+      apiIn.oninput = function () {
+        state.apiKeyInput = this.value;
+        state.apiKeyError = '';
+      };
+      apiIn.onkeydown = function (e) {
+        if (e.key === 'Enter') {
+          e.preventDefault();
+          verifyAndSaveApiKey(apiIn.value);
+        }
+      };
+    }
+    var apiConfirmBtn = document.getElementById('tl-api-confirm');
+    if (apiConfirmBtn && apiIn) {
+      apiConfirmBtn.onclick = function () {
+        verifyAndSaveApiKey(apiIn.value);
+      };
+    }
+
     document.getElementById('tl-auto-on').onclick = function () { playFx(480, 760, 0.07); state.autoTrade = true; renderPanel(); };
     document.getElementById('tl-auto-off').onclick = function () { playFx(480, 760, 0.07); state.autoTrade = false; renderPanel(); };
     document.getElementById('tl-talk-open').onclick = function () { state.talkMode = true; startTalkSession(); };
@@ -1248,72 +1380,126 @@ export function generateStandaloneBotCode(
   function runScan(tf, count) {
     state.expanded = false;
     state.scanning = true;
+    state.scanError = '';
     renderPanel();
     laser.classList.remove('run');
     void laser.offsetWidth;
     laser.classList.add('run');
     speakBn('ট্রেড লেন্স লেজার স্ক্যান শুরু হচ্ছে। টাইমফ্রেম ' + tf + ', ট্রেড সংখ্যা ' + count + '।');
 
-    setTimeout(function () {
-      state.scanning = false;
-      laser.classList.remove('run');
-      var analysis = analyzeQuotexMarket(tf, count);
-      var dir = analysis.direction;
-      var isUp = dir === 'UP';
-      state.lastTrade = analysis;
-      state.chatMessages.push({
-        sender: 'bot',
-        text: 'আমরা এই ' + (isUp ? 'UP (BUY)' : 'DOWN (SELL)') + ' ট্রেডটা "' + analysis.reason3Words + '"-এর জন্য নিছি (' + analysis.asset + ', ' + tf + ', কনফিডেন্স ' + analysis.confidence + '%)।'
+    var startedAt = Date.now();
+    var assetName = detectQuotexAssetName();
+    var canvasBias = sampleQuotexCanvasBias();
+    var priceText = detectQuotexPriceText();
+
+    fetch(ANALYZE_API_URL, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        mode: 'analyze',
+        apiKey: state.apiKey || undefined,
+        lang: 'bn',
+        asset: assetName,
+        timeframe: tf,
+        tradeCount: count,
+        canvasBias: canvasBias,
+        priceText: priceText
+      })
+    })
+      .then(function (res) {
+        return res.json().catch(function () { return {}; }).then(function (data) {
+          if (!res.ok || !data.signal) {
+            throw new Error(data.error || 'অ্যানালাইসিস ব্যর্থ হয়েছে। Gemini API Key পরীক্ষা করুন।');
+          }
+          return data.signal;
+        });
+      })
+      .then(function (sig) {
+        var waitMs = Math.max(0, 950 - (Date.now() - startedAt));
+        setTimeout(function () {
+          state.scanning = false;
+          laser.classList.remove('run');
+          var dir = sig.direction === 'DOWN' ? 'DOWN' : 'UP';
+          var isUp = dir === 'UP';
+          var analysis = {
+            direction: dir,
+            timeframe: tf,
+            tradeCount: count,
+            asset: assetName,
+            reason3Words: sig.reason3Words || (isUp ? 'বুলিশ ইএমএ ক্রস' : 'বেয়ারিশ ইএমএ ক্রস'),
+            reason3WordsEn: sig.reason3WordsEn || (isUp ? 'Bullish EMA Cross' : 'Bearish EMA Cross'),
+            rsi: sig.rsi || (isUp ? 42 : 62),
+            emaTrend: sig.emaTrend || (isUp ? 'BULLISH' : 'BEARISH'),
+            confidence: sig.confidence || 88,
+            timestamp: Date.now()
+          };
+          state.lastTrade = analysis;
+          state.chatMessages.push({
+            sender: 'bot',
+            text: 'আমরা এই ' + (isUp ? 'UP (BUY)' : 'DOWN (SELL)') + ' ট্রেডটা "' + analysis.reason3Words + '"-এর জন্য নিছি (' + analysis.asset + ', ' + tf + ', কনফিডেন্স ' + analysis.confidence + '%)।'
+          });
+          if (state.chatMessages.length > 26) state.chatMessages = state.chatMessages.slice(-26);
+
+          if (state.autoTrade) {
+            for (var t = 0; t < count; t++) {
+              (function (idx) {
+                setTimeout(function () {
+                  playFx(980, 1480, 0.06);
+                  var targetBtn = findSafeTradeButton(dir);
+                  if (targetBtn) triggerSafeClick(targetBtn);
+                }, idx * 260);
+              })(t);
+            }
+          }
+
+          playFx(isUp ? 660 : 440, isUp ? 1180 : 280, 0.16);
+          speakBn((isUp ? 'সিগন্যাল পাওয়া গেছে: আপ বা বাই। ' : 'সিগন্যাল পাওয়া গেছে: ডাউন বা সেল। ') + 'আমরা এই ট্রেডটা ' + analysis.reason3Words + ' এর জন্য নিছি।');
+
+          if (popupTimer) clearTimeout(popupTimer);
+          popup.style.display = 'none';
+          void popup.offsetWidth;
+          popup.style.display = 'block';
+          popup.style.borderColor = isUp ? '#10b981' : '#ef4444';
+          popup.innerHTML =
+            '<div style="font-size:12px;color:#94a3b8;margin-bottom:4px">' + tf + ' · ' + count + ' Trades</div>' +
+            '<div style="font-size:26px;font-weight:800;color:' + (isUp ? '#10b981' : '#ef4444') + '">' +
+              (isUp ? 'UP (BUY / CALL)' : 'DOWN (SELL / PUT)') +
+            '</div>' +
+            '<div style="margin:8px 0;padding:8px 12px;border-radius:11px;background:#081529;border:1px solid rgba(34,211,238,0.4)">' +
+              '<div style="font-size:10px;color:#94a3b8">আমরা এই ট্রেডটা এইজন্য নিছি:</div>' +
+              '<div style="font-size:15px;font-weight:800;color:#22d3ee;margin-top:2px">' + analysis.reason3Words + '</div>' +
+            '</div>' +
+            '<div style="font-size:12px;color:#cbd5e1;margin:6px 0 10px">' +
+              (state.autoTrade ? 'অটো ট্রেড চালু আছে — এন্ট্রি হচ্ছে' : 'ম্যানুয়ালি এন্ট্রি নিন') +
+            '</div>' +
+            '<button id="tl-pop-close" class="tl-cta" style="padding:8px 18px;width:auto">ঠিক আছে</button>' +
+            '<div style="margin-top:12px;height:3px;width:100%;background:rgba(255,255,255,0.1);border-radius:9999px;overflow:hidden">' +
+              '<div style="height:100%;background:' + (isUp ? '#10b981' : '#ef4444') + ';animation:tlBarShrink 3s linear forwards"></div>' +
+            '</div>';
+          document.getElementById('tl-pop-close').onclick = function () {
+            if (popupTimer) clearTimeout(popupTimer);
+            popup.style.display = 'none';
+          };
+          popupTimer = setTimeout(function () {
+            popup.style.display = 'none';
+          }, 3000);
+
+          state.cooldown = 5;
+          renderPanel();
+        }, waitMs);
+      })
+      .catch(function (err) {
+        var waitErrMs = Math.max(0, 600 - (Date.now() - startedAt));
+        setTimeout(function () {
+          state.scanning = false;
+          laser.classList.remove('run');
+          state.scanError = (err && err.message) ? err.message : 'অ্যানালাইসিস ব্যর্থ হয়েছে।';
+          state.expanded = true;
+          playFx(240, 160, 0.12);
+          speakBn(state.scanError);
+          renderPanel();
+        }, waitErrMs);
       });
-      if (state.chatMessages.length > 26) state.chatMessages = state.chatMessages.slice(-26);
-
-      if (state.autoTrade) {
-        for (var t = 0; t < count; t++) {
-          (function (idx) {
-            setTimeout(function () {
-              playFx(980, 1480, 0.06);
-              var targetBtn = findSafeTradeButton(dir);
-              if (targetBtn) triggerSafeClick(targetBtn);
-            }, idx * 260);
-          })(t);
-        }
-      }
-
-      playFx(isUp ? 660 : 440, isUp ? 1180 : 280, 0.16);
-      speakBn((isUp ? 'সিগন্যাল পাওয়া গেছে: আপ বা বাই। ' : 'সিগন্যাল পাওয়া গেছে: ডাউন বা সেল। ') + 'আমরা এই ট্রেডটা ' + analysis.reason3Words + ' এর জন্য নিছি।');
-
-      if (popupTimer) clearTimeout(popupTimer);
-      popup.style.display = 'none';
-      void popup.offsetWidth;
-      popup.style.display = 'block';
-      popup.style.borderColor = isUp ? '#10b981' : '#ef4444';
-      popup.innerHTML =
-        '<div style="font-size:12px;color:#94a3b8;margin-bottom:4px">' + tf + ' · ' + count + ' Trades</div>' +
-        '<div style="font-size:26px;font-weight:800;color:' + (isUp ? '#10b981' : '#ef4444') + '">' +
-          (isUp ? 'UP (BUY / CALL)' : 'DOWN (SELL / PUT)') +
-        '</div>' +
-        '<div style="margin:8px 0;padding:8px 12px;border-radius:11px;background:#081529;border:1px solid rgba(34,211,238,0.4)">' +
-          '<div style="font-size:10px;color:#94a3b8">আমরা এই ট্রেডটা এইজন্য নিছি:</div>' +
-          '<div style="font-size:15px;font-weight:800;color:#22d3ee;margin-top:2px">' + analysis.reason3Words + '</div>' +
-        '</div>' +
-        '<div style="font-size:12px;color:#cbd5e1;margin:6px 0 10px">' +
-          (state.autoTrade ? 'অটো ট্রেড চালু আছে — এন্ট্রি হচ্ছে' : 'ম্যানুয়ালি এন্ট্রি নিন') +
-        '</div>' +
-        '<button id="tl-pop-close" class="tl-cta" style="padding:8px 18px;width:auto">ঠিক আছে</button>' +
-        '<div style="margin-top:12px;height:3px;width:100%;background:rgba(255,255,255,0.1);border-radius:9999px;overflow:hidden">' +
-          '<div style="height:100%;background:' + (isUp ? '#10b981' : '#ef4444') + ';animation:tlBarShrink 3s linear forwards"></div>' +
-        '</div>';
-      document.getElementById('tl-pop-close').onclick = function () {
-        if (popupTimer) clearTimeout(popupTimer);
-        popup.style.display = 'none';
-      };
-      popupTimer = setTimeout(function () {
-        popup.style.display = 'none';
-      }, 3000);
-
-      state.cooldown = 5;
-      renderPanel();
-    }, 2050);
   }
 
   var tickCount = 0;
