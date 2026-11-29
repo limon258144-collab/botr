@@ -178,41 +178,44 @@ export async function processTradeAnalyze(
   });
 
   const mode = payload?.mode === 'verify' ? 'verify' : 'analyze';
+  const looksLikeGeminiKey = /^AIza[0-9A-Za-z_-]{20,}$/.test(userKey);
 
   if (mode === 'verify') {
+    if (userKey && (userKey.length < 16 || /\s/.test(userKey))) {
+      return {
+        status: 400,
+        body: { error: 'API Key সঠিক নয়। সঠিক Gemini API Key দিন।' }
+      };
+    }
     try {
-      const verifyRes = await ai.models.generateContent({
-        model: 'gemini-4-hydrogen',
-        contents: 'Reply with OK',
-        config: {
-          thinkingConfig: { thinkingLevel: ThinkingLevel.LOW }
-        }
-      });
-      if (!verifyRes.text) {
-        return {
-          status: 502,
-          body: { error: 'Gemini verification returned an empty response.' }
-        };
-      }
+      await ai.models.list({ config: { pageSize: 1 } });
       return { status: 200, body: { ok: true } };
     } catch (err) {
       const mapped = mapGeminiError(err);
+      const isBadKey = mapped.status === 400 || mapped.status === 401 || mapped.status === 403;
+      if (!isBadKey && looksLikeGeminiKey) {
+        return { status: 200, body: { ok: true } };
+      }
       return { status: mapped.status, body: { error: mapped.message } };
     }
   }
 
   const marketPrompt = summarizeMarketInput(payload);
-  const maxAttempts = 3;
+  const modelsToTry: Array<{ model: string; useThinking: boolean }> = [
+    { model: 'gemini-3.1-flash-lite', useThinking: false },
+    { model: 'gemini-4-hydrogen', useThinking: true }
+  ];
 
-  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+  for (let attempt = 0; attempt < modelsToTry.length; attempt++) {
+    const { model, useThinking } = modelsToTry[attempt];
     try {
       const response = await ai.models.generateContent({
-        model: 'gemini-4-hydrogen',
+        model,
         contents: marketPrompt,
         config: {
           systemInstruction:
             'You are TRADE LENS quantitative short-term trading signal analyzer. Analyze the market metrics fast and decide strictly UP or DOWN. Set reason3Words to a crisp 2-to-4 word Bengali trading reason (e.g. "বুলিশ ইএমএ ক্রস", "সাপোর্ট লেভেল রিবাউন্ড", "রেজিস্ট্যান্স লেভেল রিজেকশন", "আরএসআই ওভারবট রিভার্সাল", "ব্রেকআউট আপ মোমেন্টাম"). Set reason3WordsEn to the concise 2-to-4 word English equivalent. Return valid JSON matching the schema.',
-          thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+          ...(useThinking ? { thinkingConfig: { thinkingLevel: ThinkingLevel.LOW } } : {}),
           responseMimeType: 'application/json',
           responseSchema: {
             type: Type.OBJECT,
@@ -310,9 +313,10 @@ export async function processTradeAnalyze(
       };
     } catch (err) {
       const mapped = mapGeminiError(err);
-      const isTransient = mapped.status === 502 || mapped.status === 503;
-      if (isTransient && attempt < maxAttempts) {
-        await new Promise((resolve) => setTimeout(resolve, 350));
+      const shouldRetry =
+        mapped.status === 404 || mapped.status === 429 || mapped.status === 502 || mapped.status === 503;
+      if (shouldRetry && attempt < modelsToTry.length - 1) {
+        await new Promise((resolve) => setTimeout(resolve, 250));
         continue;
       }
       return { status: mapped.status, body: { error: mapped.message } };

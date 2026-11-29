@@ -31,9 +31,11 @@ interface TradingChartTerminalProps {
   onCandlesChange?: (candles: CandlePoint[]) => void;
 }
 
-const ASSETS = [
+export const ASSETS = [
   { symbol: 'EUR/USD (OTC)', base: 1.0842, payout: 92 },
   { symbol: 'GBP/JPY (OTC)', base: 191.45, payout: 90 },
+  { symbol: 'USD/JPY (OTC)', base: 154.62, payout: 89 },
+  { symbol: 'AUD/USD (OTC)', base: 0.6548, payout: 87 },
   { symbol: 'BTC/USD', base: 94280.0, payout: 88 },
   { symbol: 'XAU/USD', base: 2642.5, payout: 91 }
 ];

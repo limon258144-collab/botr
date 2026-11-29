@@ -4,16 +4,26 @@ import { GoogleGenAI, LiveServerMessage, Modality } from '@google/genai';
 import { WebSocket, WebSocketServer } from 'ws';
 import {
   buildTradingSystemInstruction,
+  TRADING_TOOL_DECLARATIONS,
+  type TradingCurrentStateContext,
   type TradingTalkTradeContext
 } from './trading-talk.ts';
 
-interface LiveStartPayload {
+interface ToolResponseItem {
+  id?: string;
+  name: string;
+  response: Record<string, unknown>;
+}
+
+interface LiveClientPayload {
   type?: string;
   apiKey?: string;
   lang?: 'bn' | 'en';
   lastTrade?: TradingTalkTradeContext | null;
+  currentState?: TradingCurrentStateContext | null;
   audio?: string;
   text?: string;
+  responses?: ToolResponseItem[];
 }
 
 type LiveSessionHandle = Awaited<ReturnType<GoogleGenAI['live']['connect']>>;
@@ -65,9 +75,9 @@ export function setupGeminiLiveWs(httpServer: HttpServer): void {
     clientWs.on('message', async (rawData) => {
       if (isClosed) return;
 
-      let msg: LiveStartPayload = {};
+      let msg: LiveClientPayload = {};
       try {
-        msg = JSON.parse(rawData.toString()) as LiveStartPayload;
+        msg = JSON.parse(rawData.toString()) as LiveClientPayload;
       } catch {
         sendJson({ type: 'error', error: 'Invalid WebSocket message format.' });
         return;
@@ -114,13 +124,35 @@ export function setupGeminiLiveWs(httpServer: HttpServer): void {
               },
               inputAudioTranscription: {},
               outputAudioTranscription: {},
-              systemInstruction: buildTradingSystemInstruction(lang, msg.lastTrade)
+              tools: [{ functionDeclarations: TRADING_TOOL_DECLARATIONS }],
+              systemInstruction: buildTradingSystemInstruction(
+                lang,
+                msg.lastTrade,
+                msg.currentState
+              )
             },
             callbacks: {
               onopen: () => {
                 sendJson({ type: 'ready' });
               },
               onmessage: (message: LiveServerMessage) => {
+                const toolCalls = message.toolCall?.functionCalls;
+                if (toolCalls && toolCalls.length > 0) {
+                  sendJson({
+                    type: 'toolCall',
+                    calls: toolCalls
+                      .filter((c) => c && typeof c.name === 'string')
+                      .map((c) => ({
+                        id: c.id,
+                        name: c.name as string,
+                        args: (c.args && typeof c.args === 'object' ? c.args : {}) as Record<
+                          string,
+                          unknown
+                        >
+                      }))
+                  });
+                }
+
                 const content = message.serverContent;
                 if (content?.inputTranscription?.text) {
                   sendJson({
@@ -181,6 +213,21 @@ export function setupGeminiLiveWs(httpServer: HttpServer): void {
             type: 'error',
             error: errMsg || 'Gemini Live চালু করা যায়নি।'
           });
+        }
+        return;
+      }
+
+      if (msg.type === 'toolResponse' && Array.isArray(msg.responses) && liveSession) {
+        try {
+          liveSession.sendToolResponse({
+            functionResponses: msg.responses.map((r) => ({
+              id: r.id,
+              name: r.name,
+              response: r.response || {}
+            }))
+          });
+        } catch {
+          // Ignore transient sendToolResponse errors
         }
         return;
       }

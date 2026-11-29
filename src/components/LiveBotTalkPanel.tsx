@@ -200,8 +200,8 @@ export const LiveBotTalkPanel: React.FC<LiveBotTalkPanelProps> = ({
 
   const quickQuestions =
     lang === 'bn'
-      ? ['কেন এই ট্রেড নিলে?', 'মার্কেট ট্রেন্ড কী?', 'রিস্ক ম্যানেজমেন্ট বলো']
-      : ['Why this trade?', 'Market trend?', 'Risk management tip'];
+      ? ['মার্কেট স্ক্যান করো', 'মার্কেট চেঞ্জ করো', 'কেন এই ট্রেড নিলে?']
+      : ['Scan market', 'Next market', 'Why this trade?'];
 
   const progressPct = Math.max(0, Math.min(100, (talkSecondsLeft / 10) * 100));
   const combinedError = liveError || talkError;
@@ -269,8 +269,8 @@ export const LiveBotTalkPanel: React.FC<LiveBotTalkPanelProps> = ({
                 <ShieldCheck className="h-2.5 w-2.5 shrink-0 text-[#34d399]" />
                 <span className="truncate">
                   {lang === 'bn'
-                    ? 'শুধু ট্রেডিং নিয়ে সরাসরি ভয়েস কথা'
-                    : 'Real-time Gemini voice · trading only'}
+                    ? 'ট্রেডিং ও এ-টু-জেড ভয়েস কন্ট্রোল'
+                    : 'Gemini voice · A-to-Z trading control'}
                 </span>
               </p>
             </div>

@@ -5,9 +5,11 @@ import {
   CheckCircle2,
   Clock,
   ExternalLink,
+  Eye,
+  EyeOff,
   KeyRound,
   Lock,
-  MessageSquare,
+  Mic,
   Pencil,
   RotateCcw,
   Settings,
@@ -76,6 +78,7 @@ interface BotControlPanelProps {
   scanError: string | null;
   onConfirmApiKey: (rawKey: string) => Promise<boolean>;
   onClearApiKey: () => void;
+  onClearApiKeyError?: () => void;
 }
 
 export const BotControlPanel: React.FC<BotControlPanelProps> = ({
@@ -121,7 +124,8 @@ export const BotControlPanel: React.FC<BotControlPanelProps> = ({
   apiKeyError,
   scanError,
   onConfirmApiKey,
-  onClearApiKey
+  onClearApiKey,
+  onClearApiKeyError
 }) => {
   const t = TRANSLATIONS[lang];
   const [keyInput, setKeyInput] = useState('');
@@ -129,6 +133,7 @@ export const BotControlPanel: React.FC<BotControlPanelProps> = ({
   const [showApiSettings, setShowApiSettings] = useState(false);
   const [geminiKeyDraft, setGeminiKeyDraft] = useState(confirmedApiKey);
   const [editingApiKey, setEditingApiKey] = useState(!confirmedApiKey);
+  const [showApiText, setShowApiText] = useState(false);
 
   useEffect(() => {
     setGeminiKeyDraft(confirmedApiKey);
@@ -280,7 +285,7 @@ export const BotControlPanel: React.FC<BotControlPanelProps> = ({
                   : 'border-[#a855f7]/50 bg-[#a855f7]/15 text-[#e9d5ff] hover:bg-[#a855f7]/25'
               }`}
             >
-              <MessageSquare className="h-3.5 w-3.5" />
+              <Mic className="h-3.5 w-3.5" />
               <span>
                 {talkActive && !talkMuted && talkSecondsLeft > 0
                   ? lang === 'bn'
@@ -412,13 +417,26 @@ export const BotControlPanel: React.FC<BotControlPanelProps> = ({
               )}
             </div>
             <div className="flex flex-col gap-2 sm:flex-row">
-              <input
-                type="password"
-                value={geminiKeyDraft}
-                onChange={(e) => setGeminiKeyDraft(e.target.value)}
-                placeholder="AIzaSy..."
-                className="min-w-0 flex-1 rounded-lg border border-white/15 bg-[#050914] px-3 py-2 font-mono-tabular text-xs text-white placeholder:text-slate-500 focus-visible:outline-2 focus-visible:outline-[#22d3ee]"
-              />
+              <div className="relative flex flex-1 items-center">
+                <input
+                  type={showApiText ? 'text' : 'password'}
+                  value={geminiKeyDraft}
+                  onChange={(e) => {
+                    setGeminiKeyDraft(e.target.value);
+                    onClearApiKeyError?.();
+                  }}
+                  placeholder="AIzaSy..."
+                  className="min-w-0 w-full rounded-lg border border-white/15 bg-[#050914] py-2 pl-3 pr-9 font-mono-tabular text-xs text-white placeholder:text-slate-500 focus-visible:outline-2 focus-visible:outline-[#22d3ee]"
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowApiText((prev) => !prev)}
+                  title={showApiText ? 'Hide key' : 'Show key'}
+                  className="absolute right-2.5 text-slate-400 hover:text-[#22d3ee]"
+                >
+                  {showApiText ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
+                </button>
+              </div>
               <button
                 type="submit"
                 disabled={isConfirmingApiKey || !geminiKeyDraft.trim()}
@@ -660,7 +678,7 @@ export const BotControlPanel: React.FC<BotControlPanelProps> = ({
                 <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-black/40">
                   <motion.div
                     initial={{ width: '100%' }}
-                    animate={{ width: `${(cooldownSeconds / 5) * 100}%` }}
+                    animate={{ width: `${Math.min(100, (cooldownSeconds / 2) * 100)}%` }}
                     transition={{ duration: 0.35, ease: 'easeOut' }}
                     className="h-full bg-gradient-to-r from-[#a855f7] to-[#00e5ff]"
                   />

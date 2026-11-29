@@ -3,12 +3,35 @@ import { Language, TradeAnalysisContext } from '../types/trading';
 
 export type GeminiLiveStatus = 'idle' | 'connecting' | 'live' | 'fallback' | 'error';
 
+export interface LiveToolCall {
+  id?: string;
+  name: string;
+  args: Record<string, unknown>;
+}
+
+export interface LiveToolResponseItem {
+  id?: string;
+  name: string;
+  response: Record<string, unknown>;
+}
+
+export interface LiveCurrentStateContext {
+  asset?: string;
+  price?: number;
+  timeframe?: string;
+  tradeCount?: number;
+  autoTrade?: boolean;
+  tradeAmount?: number;
+}
+
 interface UseGeminiLiveOptions {
   apiKey: string;
   lang: Language;
   lastTrade: TradeAnalysisContext | null;
+  currentState?: LiveCurrentStateContext | null;
   onUserTranscript: (chunk: string) => void;
   onBotTranscript: (chunk: string) => void;
+  onToolCall?: (calls: LiveToolCall[]) => Promise<LiveToolResponseItem[]>;
   onTurnComplete?: () => void;
 }
 
@@ -66,8 +89,10 @@ export function useGeminiLive({
   apiKey,
   lang,
   lastTrade,
+  currentState,
   onUserTranscript,
   onBotTranscript,
+  onToolCall,
   onTurnComplete
 }: UseGeminiLiveOptions) {
   const [liveStatus, setLiveStatus] = useState<GeminiLiveStatus>('idle');
@@ -91,10 +116,14 @@ export function useGeminiLive({
   langRef.current = lang;
   const lastTradeRef = useRef(lastTrade);
   lastTradeRef.current = lastTrade;
+  const currentStateRef = useRef(currentState ?? null);
+  currentStateRef.current = currentState ?? null;
   const onUserTranscriptRef = useRef(onUserTranscript);
   onUserTranscriptRef.current = onUserTranscript;
   const onBotTranscriptRef = useRef(onBotTranscript);
   onBotTranscriptRef.current = onBotTranscript;
+  const onToolCallRef = useRef(onToolCall);
+  onToolCallRef.current = onToolCall;
   const onTurnCompleteRef = useRef(onTurnComplete);
   onTurnCompleteRef.current = onTurnComplete;
 
@@ -307,14 +336,21 @@ export function useGeminiLive({
           type: 'start',
           apiKey: apiKeyRef.current,
           lang: langRef.current,
-          lastTrade: lastTradeRef.current
+          lastTrade: lastTradeRef.current,
+          currentState: currentStateRef.current
         })
       );
     };
 
     ws.onmessage = (event) => {
       if (!activeRef.current) return;
-      let msg: { type?: string; data?: string; text?: string; error?: string } = {};
+      let msg: {
+        type?: string;
+        data?: string;
+        text?: string;
+        error?: string;
+        calls?: LiveToolCall[];
+      } = {};
       try {
         msg = JSON.parse(String(event.data || '{}')) as typeof msg;
       } catch {
@@ -326,6 +362,21 @@ export function useGeminiLive({
           readyRef.current = true;
           setLiveStatus('live');
           void startMicCapture();
+        }
+        return;
+      }
+
+      if (msg.type === 'toolCall' && Array.isArray(msg.calls) && msg.calls.length > 0) {
+        if (onToolCallRef.current) {
+          void onToolCallRef.current(msg.calls)
+            .then((responses) => {
+              if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN && activeRef.current) {
+                wsRef.current.send(JSON.stringify({ type: 'toolResponse', responses }));
+              }
+            })
+            .catch(() => {
+              // Ignore tool response send failure
+            });
         }
         return;
       }

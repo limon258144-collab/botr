@@ -6,8 +6,10 @@ import {
   Clipboard,
   ClipboardPaste,
   ExternalLink,
+  Eye,
+  EyeOff,
   KeyRound,
-  MessageSquare,
+  Mic,
   Pencil,
   Settings,
   Trash2,
@@ -71,6 +73,7 @@ interface DraggableFloatingOrbProps {
   scanError: string | null;
   onConfirmApiKey: (rawKey: string) => Promise<boolean>;
   onClearApiKey: () => void;
+  onClearApiKeyError?: () => void;
 }
 
 export const DraggableFloatingOrb: React.FC<DraggableFloatingOrbProps> = ({
@@ -111,7 +114,8 @@ export const DraggableFloatingOrb: React.FC<DraggableFloatingOrbProps> = ({
   apiKeyError,
   scanError,
   onConfirmApiKey,
-  onClearApiKey
+  onClearApiKey,
+  onClearApiKeyError
 }) => {
   const t = TRANSLATIONS[lang];
   const [expanded, setExpanded] = useState(false);
@@ -122,6 +126,7 @@ export const DraggableFloatingOrb: React.FC<DraggableFloatingOrbProps> = ({
   const [pasteFeedback, setPasteFeedback] = useState<'pasted' | 'copied' | null>(null);
   const [apiKeyDraft, setApiKeyDraft] = useState(confirmedApiKey);
   const [editingApiKey, setEditingApiKey] = useState(!confirmedApiKey);
+  const [showApiText, setShowApiText] = useState(false);
 
   useEffect(() => {
     setApiKeyDraft(confirmedApiKey);
@@ -335,6 +340,34 @@ export const DraggableFloatingOrb: React.FC<DraggableFloatingOrbProps> = ({
               </div>
 
               <div className="flex shrink-0 items-center gap-1">
+                {session && confirmedApiKey && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      playSoundFx('orb', soundEnabled);
+                      setSettingsMode(false);
+                      if (talkMode && talkActive && !talkMuted) {
+                        onMuteTalkSession();
+                        setTalkMode(false);
+                      } else {
+                        setTalkMode(true);
+                        onStartTalkSession();
+                      }
+                    }}
+                    title={lang === 'bn' ? 'কথা বলুন (ভয়েস কন্ট্রোল)' : 'Talk Live (Voice Control)'}
+                    aria-label={lang === 'bn' ? 'কথা বলুন' : 'Talk Live'}
+                    className={`relative flex h-5 w-5 items-center justify-center rounded-md border shadow-[0_2px_0_#040812,inset_0_1px_0_rgba(255,255,255,0.16)] active:translate-y-0.5 ${
+                      talkMode && talkActive && !talkMuted
+                        ? 'animate-pulse border-[#22d3ee] bg-[#0e2d48] text-[#67e8f9] shadow-[0_0_10px_rgba(34,211,238,0.5)]'
+                        : talkMode
+                        ? 'border-[#a855f7] bg-[#2a154d] text-[#e9d5ff]'
+                        : 'border-[#a855f7]/55 bg-gradient-to-b from-[#2c1952] to-[#130c29] text-[#e9d5ff] hover:border-[#22d3ee]'
+                    }`}
+                  >
+                    <Mic className="h-3 w-3" />
+                  </button>
+                )}
+
                 {session && confirmedApiKey && (
                   <button
                     type="button"
@@ -663,42 +696,81 @@ export const DraggableFloatingOrb: React.FC<DraggableFloatingOrbProps> = ({
                           <KeyRound className="h-2.5 w-2.5" />
                           <span>{lang === 'bn' ? 'API KEY দিন' : 'GEMINI API KEY'}</span>
                         </span>
-                        {confirmedApiKey && (
-                          <div className="flex items-center gap-1.5">
-                            <button
-                              type="button"
-                              onClick={() => {
-                                onClearApiKey();
-                                setApiKeyDraft('');
-                                setEditingApiKey(true);
-                                setSettingsMode(false);
-                                setTalkMode(false);
-                              }}
-                              className="text-[8.5px] font-bold text-red-400 hover:text-red-300"
-                            >
-                              {lang === 'bn' ? 'ডিলিট' : 'Delete'}
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setApiKeyDraft(confirmedApiKey);
-                                setEditingApiKey(false);
-                              }}
-                              className="text-[9px] font-bold text-slate-400 hover:text-white"
-                            >
-                              ✕
-                            </button>
-                          </div>
-                        )}
+                        <div className="flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              try {
+                                playSoundFx('select', soundEnabled);
+                                const txt = await navigator.clipboard.readText();
+                                if (txt) {
+                                  setApiKeyDraft(txt.trim());
+                                  onClearApiKeyError?.();
+                                }
+                              } catch {
+                                // Ignore clipboard permission error
+                              }
+                            }}
+                            title="Paste API Key"
+                            className="inline-flex items-center gap-0.5 rounded border border-[#22d3ee]/40 bg-[#0d2a3d] px-1.5 py-0.5 text-[7.5px] font-bold text-[#67e8f9] hover:bg-[#123852]"
+                          >
+                            <ClipboardPaste className="h-2.5 w-2.5" />
+                            <span>Paste</span>
+                          </button>
+                          {confirmedApiKey && (
+                            <>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  onClearApiKey();
+                                  setApiKeyDraft('');
+                                  setEditingApiKey(true);
+                                  setSettingsMode(false);
+                                  setTalkMode(false);
+                                }}
+                                className="text-[8.5px] font-bold text-red-400 hover:text-red-300"
+                              >
+                                {lang === 'bn' ? 'ডিলিট' : 'Delete'}
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setApiKeyDraft(confirmedApiKey);
+                                  setEditingApiKey(false);
+                                }}
+                                className="text-[9px] font-bold text-slate-400 hover:text-white"
+                              >
+                                ✕
+                              </button>
+                            </>
+                          )}
+                        </div>
                       </div>
                       <div className="flex items-center gap-1">
-                        <input
-                          type="password"
-                          value={apiKeyDraft}
-                          onChange={(e) => setApiKeyDraft(e.target.value)}
-                          placeholder="AIzaSy..."
-                          className="h-6.5 min-w-0 flex-1 rounded-md border border-white/15 bg-[#040812] px-1.5 font-mono-tabular text-[9.5px] text-white placeholder:text-slate-500 focus-visible:outline-2 focus-visible:outline-[#22d3ee]"
-                        />
+                        <div className="relative flex min-w-0 flex-1 items-center">
+                          <input
+                            type={showApiText ? 'text' : 'password'}
+                            value={apiKeyDraft}
+                            onChange={(e) => {
+                              setApiKeyDraft(e.target.value);
+                              onClearApiKeyError?.();
+                            }}
+                            placeholder="AIzaSy..."
+                            className="h-6.5 w-full min-w-0 rounded-md border border-white/15 bg-[#040812] pl-1.5 pr-6 font-mono-tabular text-[9.5px] text-white placeholder:text-slate-500 focus-visible:outline-2 focus-visible:outline-[#22d3ee]"
+                          />
+                          <button
+                            type="button"
+                            onClick={() => setShowApiText((prev) => !prev)}
+                            title={showApiText ? 'Hide' : 'Show'}
+                            className="absolute right-1.5 text-slate-400 hover:text-[#22d3ee]"
+                          >
+                            {showApiText ? (
+                              <EyeOff className="h-2.5 w-2.5" />
+                            ) : (
+                              <Eye className="h-2.5 w-2.5" />
+                            )}
+                          </button>
+                        </div>
                         <button
                           type="submit"
                           disabled={isConfirmingApiKey || !apiKeyDraft.trim()}
@@ -908,7 +980,7 @@ export const DraggableFloatingOrb: React.FC<DraggableFloatingOrbProps> = ({
                       </div>
                       <div className="mt-1 h-1 w-full overflow-hidden rounded-full bg-black/45">
                         <div
-                          style={{ width: `${(cooldownSeconds / 5) * 100}%` }}
+                          style={{ width: `${Math.min(100, (cooldownSeconds / 2) * 100)}%` }}
                           className="h-full bg-gradient-to-r from-[#a855f7] to-[#22d3ee] transition-all duration-300"
                         />
                       </div>
@@ -946,7 +1018,7 @@ export const DraggableFloatingOrb: React.FC<DraggableFloatingOrbProps> = ({
                       }}
                       className="flex shrink-0 items-center justify-center gap-1 rounded-[9px] border border-[#c084fc]/60 bg-gradient-to-b from-[#a855f7] to-[#7e22ce] px-2 py-1.5 text-[9.5px] font-black text-white shadow-[0_2.5px_0_#581c87,0_4px_12px_rgba(168,85,247,0.35)] transition-transform hover:brightness-110 active:translate-y-0.5 whitespace-nowrap"
                     >
-                      <MessageSquare className="h-3 w-3" />
+                      <Mic className="h-3 w-3" />
                       <span>{lang === 'bn' ? 'কথা বলুন' : 'Talk Live'}</span>
                     </button>
                   </div>

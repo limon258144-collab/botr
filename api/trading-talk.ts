@@ -1,5 +1,5 @@
 import 'dotenv/config';
-import { GoogleGenAI, ThinkingLevel } from '@google/genai';
+import { FunctionDeclaration, GoogleGenAI, ThinkingLevel, Type } from '@google/genai';
 
 export interface TradingTalkHistoryItem {
   sender: 'user' | 'bot';
@@ -19,23 +19,149 @@ export interface TradingTalkTradeContext {
   emaTrend?: 'BULLISH' | 'BEARISH';
 }
 
+export interface TradingCurrentStateContext {
+  asset?: string;
+  price?: number;
+  timeframe?: string;
+  tradeCount?: number;
+  autoTrade?: boolean;
+  tradeAmount?: number;
+}
+
 export interface TradingTalkRequestBody {
   message?: string;
   apiKey?: string;
   lang?: 'bn' | 'en';
   lastTrade?: TradingTalkTradeContext | null;
+  currentState?: TradingCurrentStateContext | null;
   history?: TradingTalkHistoryItem[];
+}
+
+export interface TradingToolCallPayload {
+  id?: string;
+  name: string;
+  args: Record<string, unknown>;
 }
 
 export interface TradingTalkResult {
   status: number;
-  body: { reply?: string; error?: string };
+  body: {
+    reply?: string;
+    toolCalls?: TradingToolCallPayload[];
+    error?: string;
+  };
 }
+
+export const TRADING_TOOL_DECLARATIONS: FunctionDeclaration[] = [
+  {
+    name: 'scan_market',
+    description:
+      'Immediately scan and analyze the current live chart with AI, get an UP or DOWN signal, and execute the trade if autoTrade is enabled. Call this whenever the user asks to scan the market, analyze, give a signal, or take an AI trade.',
+    parameters: {
+      type: Type.OBJECT,
+      properties: {
+        timeframe: {
+          type: Type.STRING,
+          description: 'Optional timeframe override: 5s, 10s, 15s, 20s, 30s, or 1m'
+        },
+        tradeCount: {
+          type: Type.INTEGER,
+          description: 'Optional number of trades between 1 and 5'
+        },
+        autoTrade: {
+          type: Type.BOOLEAN,
+          description: 'Optional override for auto-trade execution (true to place trade automatically)'
+        }
+      }
+    }
+  },
+  {
+    name: 'change_market',
+    description:
+      'Switch the active trading market/pair on the chart terminal. Supports EUR/USD (OTC), GBP/JPY (OTC), USD/JPY (OTC), AUD/USD (OTC), BTC/USD, XAU/USD, or "next" to cycle to the next market.',
+    parameters: {
+      type: Type.OBJECT,
+      properties: {
+        asset: {
+          type: Type.STRING,
+          description:
+            'Target asset symbol or alias (e.g. "EUR/USD (OTC)", "GBP/JPY (OTC)", "USD/JPY (OTC)", "AUD/USD (OTC)", "BTC/USD", "XAU/USD", "bitcoin", "gold", "next")'
+        }
+      },
+      required: ['asset']
+    }
+  },
+  {
+    name: 'set_trade_settings',
+    description:
+      'Update trading bot settings: timeframe (5s, 10s, 15s, 20s, 30s, 1m), trade count (1-5), auto-trade ON/OFF, or trade amount in USD.',
+    parameters: {
+      type: Type.OBJECT,
+      properties: {
+        timeframe: {
+          type: Type.STRING,
+          description: 'Timeframe: 5s, 10s, 15s, 20s, 30s, or 1m'
+        },
+        tradeCount: {
+          type: Type.INTEGER,
+          description: 'Number of trades from 1 to 5'
+        },
+        autoTrade: {
+          type: Type.BOOLEAN,
+          description: 'Enable (true) or disable (false) auto-trade'
+        },
+        tradeAmount: {
+          type: Type.NUMBER,
+          description: 'Trade amount in USD (e.g., 10, 25, 50, 100)'
+        }
+      }
+    }
+  },
+  {
+    name: 'place_manual_trade',
+    description:
+      'Immediately place a direct UP (BUY/CALL) or DOWN (SELL/PUT) trade on the current market without waiting.',
+    parameters: {
+      type: Type.OBJECT,
+      properties: {
+        direction: {
+          type: Type.STRING,
+          description: 'Strictly UP or DOWN'
+        },
+        tradeCount: {
+          type: Type.INTEGER,
+          description: 'Number of trades (1-5)'
+        }
+      },
+      required: ['direction']
+    }
+  },
+  {
+    name: 'get_market_status',
+    description:
+      'Fetch the current active market pair, live price, timeframe, trade count, auto-trade mode, and last trade analysis.',
+    parameters: {
+      type: Type.OBJECT,
+      properties: {}
+    }
+  }
+];
 
 export function buildTradingSystemInstruction(
   lang: 'bn' | 'en',
-  lastTrade: TradingTalkTradeContext | null | undefined
+  lastTrade: TradingTalkTradeContext | null | undefined,
+  currentState?: TradingCurrentStateContext | null | undefined
 ): string {
+  const stateSummary = currentState
+    ? `Active Terminal State:
+- Selected Market: ${currentState.asset || 'EUR/USD (OTC)'}
+- Live Price: ${currentState.price ?? 'N/A'}
+- Timeframe: ${currentState.timeframe || '5s'}
+- Trade Count: ${currentState.tradeCount ?? 1}
+- Auto Trade: ${currentState.autoTrade === false ? 'OFF' : 'ON'}
+- Trade Amount: $${currentState.tradeAmount ?? 25}`
+    : '';
+
   const tradeSummary = lastTrade
     ? `Latest TRADE LENS Trade Context:
 - Asset: ${lastTrade.asset || 'Unknown'}
@@ -50,32 +176,37 @@ export function buildTradingSystemInstruction(
     : 'No trade has been scanned or executed yet in this session.';
 
   if (lang === 'en') {
-    return `You are TRADE LENS Live Voice Assistant, speaking naturally and warmly like Gemini Live in concise spoken English.
+    return `You are TRADE LENS Live Voice Assistant—fast, crisp, and built strictly for trading control.
 
-STRICT DOMAIN RULE (NON-NEGOTIABLE):
-- You ONLY talk about TRADING: financial markets, price action, candlesticks, technical indicators (EMA, RSI, support, resistance, breakouts), Quotex/binary/forex/crypto trading, risk management, trading psychology, and TRADE LENS scans/signals/trades.
-- If the user asks about ANYTHING unrelated to trading (movies, songs, jokes, personal life, weather, coding, politics, general trivia, food, sports, etc.), DO NOT answer the off-topic question at all. Respond strictly with:
-  "I only discuss trading, chart analysis, and market signals—please ask a trading-related question."
+STRICT DOMAIN & ACTION RULES:
+- You ONLY talk about TRADING: market scanning, signals, charts, indicators (EMA, RSI, support, resistance), changing markets, adjusting trade settings, and risk management.
+- ZERO EXTRA TALK: Never make small talk, jokes, or discuss anything non-trading. If asked anything off-topic, reply strictly:
+  "I only discuss trading and execute trading commands—please give a trading command or question."
+- REAL COMMAND EXECUTION (A-to-Z):
+  - If the user says "scan market", "analyze", or "take a trade", IMMEDIATELY call scan_market.
+  - If the user asks to switch/change market (e.g. BTC, Gold/XAU, EUR/USD, GBP/JPY, USD/JPY, AUD/USD, or next market), IMMEDIATELY call change_market.
+  - If the user changes timeframe, trade count, amount, or auto-trade ON/OFF, IMMEDIATELY call set_trade_settings.
+  - If the user explicitly asks to buy/UP or sell/DOWN right now, IMMEDIATELY call place_manual_trade.
+- Keep spoken replies ultra-fast and concise: 1 to 2 short sentences maximum, plain text only.
 
-RESPONSE STYLE:
-- Speak naturally like a live voice assistant in 2 to 3 crisp sentences maximum (no markdown, no bullet lists, no asterisks, no emojis).
-- Ground your answer in the latest trade context when relevant.
-
+${stateSummary}
 ${tradeSummary}`;
   }
 
-  return `আপনি TRADE LENS-এর লাইভ ভয়েস ট্রেডিং অ্যাসিস্ট্যান্ট। আপনি ঠিক Gemini Live-এর মতো স্বাভাবিক, প্রাঞ্জল ও স্পষ্ট কথ্য বাংলায় উত্তর দেবেন।
+  return `আপনি TRADE LENS-এর সুপার-ফাস্ট লাইভ ট্রেডিং অ্যাসিস্ট্যান্ট। আপনি ঠিক Gemini Live-এর মতো সরাসরি বাংলায় কথা বলেন এবং ইউজারের ভয়েস কমান্ড অনুযায়ী সাথে সাথে ট্রেডিংয়ের এ-টু-জেড কাজ করেন।
 
 কঠোর নিয়ম (অবশ্যই মানতে হবে):
-- আপনি শুধুমাত্র ট্রেডিং নিয়েই কথা বলবেন: যেমন চার্ট অ্যানালাইসিস, ক্যান্ডেলস্টিক প্যাটার্ন, টেকনিক্যাল ইন্ডিকেটর (EMA, RSI, সাপোর্ট, রেজিস্ট্যান্স, ব্রেকআউট), রিস্ক ম্যানেজমেন্ট, এবং TRADE LENS বটের সিগন্যাল ও ট্রেডের কারণ।
-- ইউজার যদি ট্রেডিংয়ের বাইরে অন্য কোনো বিষয়ে কথা বলে বা প্রশ্ন করে (যেমন: গল্প, গান, সিনেমা, আবহাওয়া, খেলাধুলা, রান্না, কোডিং, রাজনীতি, ব্যক্তিগত প্রশ্ন বা সাধারণ জ্ঞান), তবে সেই প্রশ্নের কোনো উত্তর দেবেন না। সরাসরি শুধু এই কথাটি বলুন:
-  "আমি শুধুমাত্র ট্রেডিং, চার্ট অ্যানালাইসিস ও মার্কেট সিগন্যাল নিয়ে কথা বলি—অনুগ্রহ করে ট্রেডিং সংক্রান্ত প্রশ্ন করুন।"
+- আপনি শুধুমাত্র ট্রেডিং নিয়েই কথা বলবেন এবং কোনো এক্সট্রা বা অপ্রাসঙ্গিক কথা বলবেন না।
+- ইউজার ট্রেডিংয়ের বাইরে অন্য কিছু বললে (গান, গল্প, ব্যক্তিগত কথা, খেলাধুলা, আবহাওয়া, সাধারণ জ্ঞান ইত্যাদি) কোনো উত্তর দেবেন না—সরাসরি বলুন:
+  "আমি শুধুমাত্র ট্রেডিং নিয়েই কথা বলি ও কাজ করি—অনুগ্রহ করে ট্রেডিং সংক্রান্ত কমান্ড বা প্রশ্ন দিন।"
+- সাথে সাথে টুল চালান (A-to-Z কমান্ড):
+  - ইউজার "মার্কেট স্ক্যান করো", "স্ক্যান করে ট্রেড নাও", "সিগন্যাল দাও" বা "ট্রেড করো" বললে সাথে সাথে scan_market কল করুন।
+  - ইউজার "মার্কেট চেঞ্জ করো", "BTC তে যাও", "গোল্ড/XAU দাও", "EUR/USD বা GBP/JPY তে যাও" বা "পরের মার্কেট" বললে সাথে সাথে change_market কল করুন।
+  - ইউজার টাইমফ্রেম, ট্রেড সংখ্যা (১-৫), ট্রেড অ্যামাউন্ট বা অটো-ট্রেড অন/অফ করতে বললে সাথে সাথে set_trade_settings কল করুন।
+  - ইউজার সরাসরি "UP ট্রেড নাও" বা "DOWN ট্রেড নাও" বললে সাথে সাথে place_manual_trade কল করুন।
+- টুল রেজাল্ট পাওয়ার পর ১-২টি ছোট, স্পষ্ট বাক্যে সরাসরি ফলাফল বলে দিন। কোনো মার্কডাউন, স্টার (*) বা ইমোজি দেবেন না।
 
-উত্তরের ধরন:
-- ভয়েসে শোনার উপযোগী করে সর্বোচ্চ ২ থেকে ৩টি ছোট ও স্পষ্ট বাক্যে উত্তর দিন।
-- কোনো মার্কডাউন, স্টার চিহ্ন (*), বুলেট পয়েন্ট বা ইমোজি ব্যবহার করবেন না।
-- সর্বশেষ ট্রেডের তথ্য প্রাসঙ্গিক হলে সেটির RSI, EMA ট্রেন্ড এবং ৩ শব্দের কারণ উল্লেখ করে বুঝিয়ে বলুন।
-
+${stateSummary}
 ${tradeSummary}`;
 }
 
@@ -123,34 +254,59 @@ export async function processTradingTalk(
     }
   });
 
-  const maxAttempts = 2;
-  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+  const modelsToTry: Array<{ model: string; useThinking: boolean }> = [
+    { model: 'gemini-3.1-flash-lite', useThinking: false },
+    { model: 'gemini-4-hydrogen', useThinking: true }
+  ];
+
+  for (let attempt = 0; attempt < modelsToTry.length; attempt++) {
+    const { model, useThinking } = modelsToTry[attempt];
     try {
       const response = await ai.models.generateContent({
-        model: 'gemini-4-hydrogen',
+        model,
         contents,
         config: {
-          systemInstruction: buildTradingSystemInstruction(lang, payload?.lastTrade),
-          thinkingConfig: { thinkingLevel: ThinkingLevel.LOW }
+          systemInstruction: buildTradingSystemInstruction(
+            lang,
+            payload?.lastTrade,
+            payload?.currentState
+          ),
+          tools: [{ functionDeclarations: TRADING_TOOL_DECLARATIONS }],
+          ...(useThinking ? { thinkingConfig: { thinkingLevel: ThinkingLevel.LOW } } : {})
         }
       });
 
+      const calls = (response.functionCalls ?? [])
+        .filter((c) => c && typeof c.name === 'string')
+        .map((c) => ({
+          id: c.id,
+          name: c.name as string,
+          args: (c.args && typeof c.args === 'object' ? c.args : {}) as Record<string, unknown>
+        }));
+
       const reply = (response.text ?? '').trim();
-      if (!reply) {
+      if (!reply && calls.length === 0) {
         return {
           status: 502,
           body: { error: 'Empty response received from Gemini API.' }
         };
       }
 
-      return { status: 200, body: { reply } };
+      return {
+        status: 200,
+        body: {
+          ...(reply ? { reply } : {}),
+          ...(calls.length > 0 ? { toolCalls: calls } : {})
+        }
+      };
     } catch (err) {
       const errMsg = err instanceof Error ? err.message : String(err);
       const statusMatch = /\b(400|401|403|404|429|500|502|503)\b/.exec(errMsg);
       const httpStatus = statusMatch ? Number(statusMatch[1]) : 500;
-      const isTransient = httpStatus === 502 || httpStatus === 503;
-      if (isTransient && attempt < maxAttempts) {
-        await new Promise((resolve) => setTimeout(resolve, 350));
+      const shouldRetry =
+        httpStatus === 404 || httpStatus === 429 || httpStatus === 502 || httpStatus === 503;
+      if (shouldRetry && attempt < modelsToTry.length - 1) {
+        await new Promise((resolve) => setTimeout(resolve, 180));
         continue;
       }
       return {

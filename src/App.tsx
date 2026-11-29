@@ -5,7 +5,7 @@ import { DraggableFloatingOrb } from './components/DraggableFloatingOrb';
 import { ExportBotView } from './components/ExportBotView';
 import { SignalPopupModal } from './components/SignalPopupModal';
 import { TradeLensLogo } from './components/TradeLensLogo';
-import { TradingChartTerminal } from './components/TradingChartTerminal';
+import { ASSETS, TradingChartTerminal } from './components/TradingChartTerminal';
 import {
   ActiveSession,
   ActiveSignal,
@@ -59,7 +59,11 @@ import {
 } from './utils/passkeyStorage';
 import { BN_VOICE_MESSAGES, speakBengali, stopSpeaking } from './utils/speech';
 import { playSoundFx } from './utils/soundFx';
-import { useGeminiLive } from './hooks/useGeminiLive';
+import {
+  LiveToolCall,
+  LiveToolResponseItem,
+  useGeminiLive
+} from './hooks/useGeminiLive';
 
 const MANUAL_LOCK_STORAGE_KEY = 'tradelens_manual_lock_v1';
 const DIRECT_ACCESS_KEY = 'DIRECT-ACCESS';
@@ -95,6 +99,30 @@ function findSafeTradeButton(direction: SignalDirection): HTMLElement | null {
     if (targetPattern.test(text)) return el;
   }
   return null;
+}
+
+const VALID_TIMEFRAMES: Timeframe[] = ['5s', '10s', '15s', '20s', '30s', '1m'];
+
+function resolveMarketSymbol(rawAsset: unknown, currentAsset: string): string {
+  const clean = typeof rawAsset === 'string' ? rawAsset.trim().toLowerCase() : '';
+  const symbols = ASSETS.map((a) => a.symbol);
+  if (!clean || /\b(next|change|switch)\b|পরের|চেঞ্জ|পরিবর্তন|অন্য/.test(clean)) {
+    const idx = symbols.indexOf(currentAsset);
+    return symbols[(idx + 1) % symbols.length];
+  }
+  if (/btc|bitcoin|বিটকয়েন|বিটকয়েন/.test(clean)) return 'BTC/USD';
+  if (/xau|gold|গোল্ড|সোনা/.test(clean)) return 'XAU/USD';
+  if (/gbp|জিবিপি|pound/.test(clean)) return 'GBP/JPY (OTC)';
+  if (/usd\/?jpy|usdjpy|usd|ডলার/.test(clean)) return 'USD/JPY (OTC)';
+  if (/aud|এইউডি/.test(clean)) return 'AUD/USD (OTC)';
+  if (/eur|euro|ইউরো/.test(clean)) return 'EUR/USD (OTC)';
+
+  const compact = clean.replace(/[^a-z0-9]/g, '');
+  const exact = symbols.find((s) => s.toLowerCase().replace(/[^a-z0-9]/g, '').includes(compact));
+  if (exact) return exact;
+
+  const idx = symbols.indexOf(currentAsset);
+  return symbols[(idx + 1) % symbols.length];
 }
 
 export default function App() {
@@ -561,6 +589,16 @@ export default function App() {
         return false;
       }
 
+      if (trimmed.length < 16 || /\s/.test(trimmed)) {
+        setApiKeyError(
+          lang === 'bn'
+            ? 'সঠিক Gemini API Key দিন (কোনো স্পেস ছাড়া)।'
+            : 'Enter a valid Gemini API Key without spaces.'
+        );
+        return false;
+      }
+
+      const looksLikeGeminiKey = /^AIza[0-9A-Za-z_-]{20,}$/.test(trimmed);
       setIsConfirmingApiKey(true);
       setApiKeyError(null);
       setScanError(null);
@@ -575,28 +613,47 @@ export default function App() {
           ok?: boolean;
           error?: string;
         };
-        if (!res.ok || !data.ok) {
+
+        const isExplicitBadKey =
+          res.status === 400 || res.status === 401 || res.status === 403;
+
+        if ((!res.ok || !data.ok) && (isExplicitBadKey || !looksLikeGeminiKey)) {
           throw new Error(
             data.error ||
               (lang === 'bn'
-                ? 'API Key যাচাই করা যায়নি।'
+                ? 'API Key সঠিক নয়। সঠিক Gemini API Key দিয়ে আবার Confirm করুন।'
                 : 'Could not verify Gemini API Key.')
           );
         }
+
         try {
           localStorage.setItem(GEMINI_API_STORAGE_KEY, trimmed);
         } catch {
           // Ignore storage errors in private mode
         }
         setConfirmedApiKey(trimmed);
+        setApiKeyError(null);
         playSoundFx('signalUp', soundEnabled);
         speakBengali(
-          'API Key সফলভাবে কনফার্ম ও ডান হয়েছে।',
+          'API Key সফলভাবে যুক্ত হয়েছে।',
           adminSettings.voiceEnabled
         );
         return true;
       } catch (err) {
         const msg = err instanceof Error ? err.message : String(err);
+        const isNetworkError =
+          err instanceof TypeError || /failed to fetch|network/i.test(msg);
+        if (isNetworkError && looksLikeGeminiKey) {
+          try {
+            localStorage.setItem(GEMINI_API_STORAGE_KEY, trimmed);
+          } catch {
+            // Ignore storage errors
+          }
+          setConfirmedApiKey(trimmed);
+          setApiKeyError(null);
+          playSoundFx('signalUp', soundEnabled);
+          return true;
+        }
         setApiKeyError(msg);
         playSoundFx('signalDown', soundEnabled);
         return false;
@@ -609,6 +666,7 @@ export default function App() {
 
   const liveUserMsgIdRef = useRef<string | null>(null);
   const liveBotMsgIdRef = useRef<string | null>(null);
+  const executeToolCallsRef = useRef<((calls: LiveToolCall[]) => Promise<LiveToolResponseItem[]>) | null>(null);
 
   const appendLiveTranscript = useCallback(
     (sender: 'user' | 'bot', chunk: string) => {
@@ -640,12 +698,27 @@ export default function App() {
     []
   );
 
+  const liveCurrentState = useMemo(
+    () => ({
+      asset: selectedAsset,
+      price: latestPriceRef.current,
+      timeframe: selectedTimeframe || '5s',
+      tradeCount: selectedTradeCount || 1,
+      autoTrade,
+      tradeAmount
+    }),
+    [selectedAsset, selectedTimeframe, selectedTradeCount, autoTrade, tradeAmount]
+  );
+
   const geminiLive = useGeminiLive({
     apiKey: confirmedApiKey,
     lang,
     lastTrade: lastTradeContext,
+    currentState: liveCurrentState,
     onUserTranscript: (chunk) => appendLiveTranscript('user', chunk),
     onBotTranscript: (chunk) => appendLiveTranscript('bot', chunk),
+    onToolCall: (calls) =>
+      executeToolCallsRef.current ? executeToolCallsRef.current(calls) : Promise.resolve([]),
     onTurnComplete: () => {
       liveUserMsgIdRef.current = null;
       liveBotMsgIdRef.current = null;
@@ -668,28 +741,85 @@ export default function App() {
     stopSpeaking();
   }, [geminiLive]);
 
-  const handleSelectTradeCount = useCallback(
-    async (count: TradeCount) => {
-      if (!session || !confirmedApiKey || !selectedTimeframe || isScanning || cooldownSeconds > 0) return;
+  const latestAppStateRef = useRef({
+    session,
+    confirmedApiKey,
+    selectedAsset,
+    selectedTimeframe,
+    selectedTradeCount,
+    autoTrade,
+    tradeAmount,
+    soundEnabled,
+    lang,
+    voiceEnabled: adminSettings.voiceEnabled,
+    lastTradeContext,
+    isScanning
+  });
+  latestAppStateRef.current = {
+    session,
+    confirmedApiKey,
+    selectedAsset,
+    selectedTimeframe,
+    selectedTradeCount,
+    autoTrade,
+    tradeAmount,
+    soundEnabled,
+    lang,
+    voiceEnabled: adminSettings.voiceEnabled,
+    lastTradeContext,
+    isScanning
+  };
 
-      playSoundFx('launch', soundEnabled);
+  const executeScanForSignal = useCallback(
+    async (
+      tfOverride?: Timeframe,
+      countOverride?: TradeCount,
+      autoOverride?: boolean,
+      silentVoice = false
+    ): Promise<{
+      ok: boolean;
+      direction?: SignalDirection;
+      asset?: string;
+      timeframe?: Timeframe;
+      tradeCount?: TradeCount;
+      confidence?: number;
+      reason3Words?: string;
+      reason3WordsEn?: string;
+      rsi?: number;
+      emaTrend?: 'BULLISH' | 'BEARISH';
+      executed?: boolean;
+      error?: string;
+    }> => {
+      const snap = latestAppStateRef.current;
+      if (!snap.session || !snap.confirmedApiKey) {
+        return { ok: false, error: 'Session locked or API key missing.' };
+      }
+      if (snap.isScanning) {
+        return { ok: false, error: 'Scan already in progress.' };
+      }
+
+      const tfSnapshot: Timeframe = tfOverride || snap.selectedTimeframe || '5s';
+      const count: TradeCount = countOverride || snap.selectedTradeCount || 1;
+      const autoSnapshot: boolean =
+        typeof autoOverride === 'boolean' ? autoOverride : snap.autoTrade;
+      const soundSnapshot = snap.soundEnabled;
+      const assetSnapshot = snap.selectedAsset;
+      const langSnapshot = snap.lang;
+      const voiceSnapshot = !silentVoice && snap.voiceEnabled;
+      const candlesSnapshot = latestCandlesRef.current.slice(-16);
+      const priceSnapshot = latestPriceRef.current;
+
+      playSoundFx('launch', soundSnapshot);
+      setSelectedTimeframe(tfSnapshot);
       setSelectedTradeCount(count);
+      setCooldownSeconds(0);
       setIsScanning(true);
       setScanError(null);
       setActiveSignal(null);
 
-      speakBengali(
-        BN_VOICE_MESSAGES.scanStart(selectedTimeframe, count),
-        adminSettings.voiceEnabled
-      );
-
-      const tfSnapshot = selectedTimeframe;
-      const autoSnapshot = autoTrade;
-      const soundSnapshot = soundEnabled;
-      const assetSnapshot = selectedAsset;
-      const startedAt = Date.now();
-      const candlesSnapshot = latestCandlesRef.current.slice(-18);
-      const priceSnapshot = latestPriceRef.current;
+      if (voiceSnapshot) {
+        speakBengali(BN_VOICE_MESSAGES.scanStart(tfSnapshot, count), true);
+      }
 
       try {
         const res = await fetch('/api/trade-analyze', {
@@ -697,8 +827,8 @@ export default function App() {
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
             mode: 'analyze',
-            apiKey: confirmedApiKey || undefined,
-            lang,
+            apiKey: snap.confirmedApiKey || undefined,
+            lang: langSnapshot,
             asset: assetSnapshot,
             timeframe: tfSnapshot,
             tradeCount: count,
@@ -718,15 +848,10 @@ export default function App() {
           error?: string;
         };
 
-        const elapsed = Date.now() - startedAt;
-        if (elapsed < 950) {
-          await new Promise((resolve) => window.setTimeout(resolve, 950 - elapsed));
-        }
-
         if (!res.ok || !data.signal) {
           throw new Error(
             data.error ||
-              (lang === 'bn'
+              (langSnapshot === 'bn'
                 ? 'অ্যানালাইসিস ব্যর্থ হয়েছে। আপনার Gemini API Key পরীক্ষা করুন।'
                 : 'AI analysis failed. Please check your Gemini API Key.')
           );
@@ -752,10 +877,10 @@ export default function App() {
         setIsScanning(false);
         setActiveSignal(signal);
         setLastTradeContext(signal);
-        setCooldownSeconds(5);
+        setCooldownSeconds(2);
 
         const autoNote =
-          lang === 'bn'
+          langSnapshot === 'bn'
             ? `আমরা এই ${direction === 'UP' ? 'UP (BUY)' : 'DOWN (SELL)'} ট্রেডটা "${signal.reason3Words}"-এর জন্য নিছি (${signal.asset}, ${signal.timeframe}, কনফিডেন্স ${signal.confidence}%)।`
             : `We took this ${direction} trade for "${signal.reason3WordsEn}" (${signal.asset}, ${signal.timeframe}, ${signal.confidence}% confidence).`;
 
@@ -770,17 +895,19 @@ export default function App() {
         ]);
 
         playSoundFx(direction === 'UP' ? 'signalUp' : 'signalDown', soundSnapshot);
-        speakBengali(
-          direction === 'UP'
-            ? BN_VOICE_MESSAGES.signalUp(count, autoSnapshot, signal.reason3Words)
-            : BN_VOICE_MESSAGES.signalDown(count, autoSnapshot, signal.reason3Words),
-          adminSettings.voiceEnabled
-        );
+        if (voiceSnapshot) {
+          speakBengali(
+            direction === 'UP'
+              ? BN_VOICE_MESSAGES.signalUp(count, autoSnapshot, signal.reason3Words)
+              : BN_VOICE_MESSAGES.signalDown(count, autoSnapshot, signal.reason3Words),
+            true
+          );
+        }
 
         if (autoSnapshot) {
           const safeBtn = findSafeTradeButton(direction);
           setLastAutoClickedAction(direction);
-          window.setTimeout(() => setLastAutoClickedAction(null), 1600);
+          window.setTimeout(() => setLastAutoClickedAction(null), 1400);
 
           for (let i = 1; i <= count; i++) {
             window.setTimeout(() => {
@@ -803,35 +930,212 @@ export default function App() {
                   count
                 );
               }
-            }, (i - 1) * 260);
+            }, (i - 1) * 180);
           }
         }
+
+        return {
+          ok: true,
+          direction,
+          asset: signal.asset,
+          timeframe: tfSnapshot,
+          tradeCount: count,
+          confidence: signal.confidence,
+          reason3Words: signal.reason3Words,
+          reason3WordsEn: signal.reason3WordsEn,
+          rsi: signal.rsi,
+          emaTrend: signal.emaTrend,
+          executed: autoSnapshot
+        };
       } catch (err) {
-        const elapsed = Date.now() - startedAt;
-        if (elapsed < 600) {
-          await new Promise((resolve) => window.setTimeout(resolve, 600 - elapsed));
-        }
         const msg = err instanceof Error ? err.message : String(err);
         setIsScanning(false);
         setScanError(msg);
         playSoundFx('signalDown', soundSnapshot);
-        speakBengali(msg, adminSettings.voiceEnabled);
+        if (voiceSnapshot) {
+          speakBengali(msg, true);
+        }
+        return { ok: false, error: msg };
       }
     },
-    [
-      session,
-      selectedTimeframe,
-      isScanning,
-      cooldownSeconds,
-      autoTrade,
-      soundEnabled,
-      selectedAsset,
-      lang,
-      confirmedApiKey,
-      adminSettings.voiceEnabled,
-      recordTradeExecution
-    ]
+    [recordTradeExecution]
   );
+
+  const handleSelectTradeCount = useCallback(
+    async (count: TradeCount) => {
+      if (!session || !confirmedApiKey || !selectedTimeframe || isScanning || cooldownSeconds > 0) return;
+      await executeScanForSignal(selectedTimeframe, count, autoTrade, false);
+    },
+    [session, confirmedApiKey, selectedTimeframe, isScanning, cooldownSeconds, autoTrade, executeScanForSignal]
+  );
+
+  const executeLiveToolCalls = useCallback(
+    async (calls: LiveToolCall[]): Promise<LiveToolResponseItem[]> => {
+      const responses: LiveToolResponseItem[] = [];
+
+      for (const call of calls) {
+        const args = call.args || {};
+        const snap = latestAppStateRef.current;
+
+        if (call.name === 'scan_market') {
+          const rawTf = typeof args.timeframe === 'string' ? args.timeframe.trim() : '';
+          const validTf = VALID_TIMEFRAMES.includes(rawTf as Timeframe)
+            ? (rawTf as Timeframe)
+            : undefined;
+          const rawCnt = Number(args.tradeCount);
+          const validCnt =
+            Number.isFinite(rawCnt) && rawCnt >= 1 && rawCnt <= 5
+              ? (Math.round(rawCnt) as TradeCount)
+              : undefined;
+          const autoOverride = typeof args.autoTrade === 'boolean' ? args.autoTrade : true;
+          if (typeof args.autoTrade === 'boolean') {
+            setAutoTrade(args.autoTrade);
+          }
+          const result = await executeScanForSignal(validTf, validCnt, autoOverride, true);
+          responses.push({
+            id: call.id,
+            name: call.name,
+            response: result as Record<string, unknown>
+          });
+          continue;
+        }
+
+        if (call.name === 'change_market') {
+          const targetAsset = resolveMarketSymbol(args.asset, snap.selectedAsset);
+          setSelectedAsset(targetAsset);
+          playSoundFx('select', snap.soundEnabled);
+          responses.push({
+            id: call.id,
+            name: call.name,
+            response: {
+              ok: true,
+              previousAsset: snap.selectedAsset,
+              selectedAsset: targetAsset,
+              availableMarkets: ASSETS.map((a) => a.symbol)
+            }
+          });
+          continue;
+        }
+
+        if (call.name === 'set_trade_settings') {
+          let nextTf = snap.selectedTimeframe || '5s';
+          let nextCnt = snap.selectedTradeCount || 1;
+          let nextAuto = snap.autoTrade;
+          let nextAmount = snap.tradeAmount;
+
+          if (typeof args.timeframe === 'string') {
+            const tfCand = args.timeframe.trim() as Timeframe;
+            if (VALID_TIMEFRAMES.includes(tfCand)) {
+              nextTf = tfCand;
+              setSelectedTimeframe(tfCand);
+            }
+          }
+          if (args.tradeCount !== undefined) {
+            const cnt = Math.round(Number(args.tradeCount));
+            if (cnt >= 1 && cnt <= 5) {
+              nextCnt = cnt as TradeCount;
+              setSelectedTradeCount(nextCnt);
+            }
+          }
+          if (typeof args.autoTrade === 'boolean') {
+            nextAuto = args.autoTrade;
+            setAutoTrade(nextAuto);
+          }
+          if (args.tradeAmount !== undefined) {
+            const amt = Math.round(Number(args.tradeAmount));
+            if (Number.isFinite(amt) && amt >= 1 && amt <= 5000) {
+              nextAmount = amt;
+              setTradeAmount(amt);
+            }
+          }
+
+          playSoundFx('toggle', snap.soundEnabled);
+          responses.push({
+            id: call.id,
+            name: call.name,
+            response: {
+              ok: true,
+              timeframe: nextTf,
+              tradeCount: nextCnt,
+              autoTrade: nextAuto,
+              tradeAmount: nextAmount
+            }
+          });
+          continue;
+        }
+
+        if (call.name === 'place_manual_trade') {
+          const dir: SignalDirection =
+            String(args.direction || 'UP').toUpperCase() === 'DOWN' ? 'DOWN' : 'UP';
+          const cntRaw = Math.round(Number(args.tradeCount || snap.selectedTradeCount || 1));
+          const count: TradeCount = (Math.max(1, Math.min(5, cntRaw)) as TradeCount) || 1;
+          const tf = snap.selectedTimeframe || '5s';
+          const safeBtn = findSafeTradeButton(dir);
+
+          setLastAutoClickedAction(dir);
+          window.setTimeout(() => setLastAutoClickedAction(null), 1400);
+          playSoundFx(dir === 'UP' ? 'signalUp' : 'signalDown', snap.soundEnabled);
+
+          for (let i = 1; i <= count; i++) {
+            window.setTimeout(() => {
+              playSoundFx('tradePlace', snap.soundEnabled);
+              if (safeBtn) {
+                autoClickContextRef.current = { timeframe: tf, count, idx: i };
+                safeBtn.click();
+                autoClickContextRef.current = null;
+              } else {
+                recordTradeExecution(dir, latestPriceRef.current, 'AUTO', tf, i, count);
+              }
+            }, (i - 1) * 180);
+          }
+
+          responses.push({
+            id: call.id,
+            name: call.name,
+            response: {
+              ok: true,
+              direction: dir,
+              asset: snap.selectedAsset,
+              timeframe: tf,
+              tradeCount: count,
+              entryPrice: latestPriceRef.current
+            }
+          });
+          continue;
+        }
+
+        if (call.name === 'get_market_status') {
+          responses.push({
+            id: call.id,
+            name: call.name,
+            response: {
+              ok: true,
+              asset: snap.selectedAsset,
+              livePrice: latestPriceRef.current,
+              timeframe: snap.selectedTimeframe || '5s',
+              tradeCount: snap.selectedTradeCount || 1,
+              autoTrade: snap.autoTrade,
+              tradeAmount: snap.tradeAmount,
+              lastTrade: snap.lastTradeContext,
+              availableMarkets: ASSETS.map((a) => a.symbol)
+            }
+          });
+          continue;
+        }
+
+        responses.push({
+          id: call.id,
+          name: call.name,
+          response: { ok: false, error: `Unknown tool: ${call.name}` }
+        });
+      }
+
+      return responses;
+    },
+    [executeScanForSignal, recordTradeExecution]
+  );
+
+  executeToolCallsRef.current = executeLiveToolCalls;
 
   // 10-Second Auto-Mute Countdown for Gemini Live Trading Talk
   useEffect(() => {
@@ -914,28 +1218,74 @@ export default function App() {
             apiKey: confirmedApiKey || undefined,
             lang,
             lastTrade: lastTradeContext,
+            currentState: {
+              asset: selectedAsset,
+              price: latestPriceRef.current,
+              timeframe: selectedTimeframe || '5s',
+              tradeCount: selectedTradeCount || 1,
+              autoTrade,
+              tradeAmount
+            },
             history: recentHistory
           })
         });
         const data = (await res.json().catch(() => ({}))) as {
           reply?: string;
+          toolCalls?: LiveToolCall[];
           error?: string;
         };
-        if (!res.ok || !data.reply) {
+        if (!res.ok || (!data.reply && (!data.toolCalls || data.toolCalls.length === 0))) {
           throw new Error(data.error || `Request failed (${res.status})`);
         }
-        const replyText = data.reply.trim();
-        setChatMessages((prev) => [
-          ...prev.slice(-24),
-          {
-            id: `bot-${Date.now() + 1}`,
-            sender: 'bot',
-            text: replyText,
-            timestamp: Date.now() + 1
+
+        let summaryReply = (data.reply || '').trim();
+        if (data.toolCalls && data.toolCalls.length > 0) {
+          const results = await executeLiveToolCalls(data.toolCalls);
+          if (!summaryReply) {
+            const parts = results.map((r) => {
+              const resp = r.response;
+              if (r.name === 'scan_market') {
+                if (!resp.ok) return String(resp.error || 'স্ক্যান ব্যর্থ');
+                return lang === 'bn'
+                  ? `${resp.asset} (${resp.timeframe}) স্ক্যান সম্পন্ন: ${resp.direction} (${resp.reason3Words}, ${resp.confidence}%)।`
+                  : `Scanned ${resp.asset} (${resp.timeframe}): ${resp.direction} (${resp.reason3WordsEn}, ${resp.confidence}%).`;
+              }
+              if (r.name === 'change_market') {
+                return lang === 'bn'
+                  ? `মার্কেট পরিবর্তন হয়ে ${resp.selectedAsset} সেট হয়েছে।`
+                  : `Switched market to ${resp.selectedAsset}.`;
+              }
+              if (r.name === 'set_trade_settings') {
+                return lang === 'bn'
+                  ? `সেটিংস আপডেট: ${resp.timeframe}, ${resp.tradeCount}x ট্রেড, অটো ${resp.autoTrade ? 'ON' : 'OFF'}, $${resp.tradeAmount}।`
+                  : `Updated settings: ${resp.timeframe}, ${resp.tradeCount}x, Auto ${resp.autoTrade ? 'ON' : 'OFF'}, $${resp.tradeAmount}.`;
+              }
+              if (r.name === 'place_manual_trade') {
+                return lang === 'bn'
+                  ? `${resp.asset}-এ ${resp.tradeCount}x ${resp.direction} ট্রেড নেওয়া হয়েছে।`
+                  : `Placed ${resp.tradeCount}x ${resp.direction} trade on ${resp.asset}.`;
+              }
+              return lang === 'bn'
+                ? `${resp.asset} · দাম ${resp.livePrice} · ${resp.timeframe} · ${resp.tradeCount}x।`
+                : `${resp.asset} · Price ${resp.livePrice} · ${resp.timeframe} · ${resp.tradeCount}x.`;
+            });
+            summaryReply = parts.join(' ');
           }
-        ]);
-        if (!talkMutedRef.current && adminSettings.voiceEnabled) {
-          speakBengali(replyText, true);
+        }
+
+        if (summaryReply) {
+          setChatMessages((prev) => [
+            ...prev.slice(-24),
+            {
+              id: `bot-${Date.now() + 1}`,
+              sender: 'bot',
+              text: summaryReply,
+              timestamp: Date.now() + 1
+            }
+          ]);
+          if (!talkMutedRef.current && adminSettings.voiceEnabled) {
+            speakBengali(summaryReply, true);
+          }
         }
       } catch (err) {
         const msg = err instanceof Error ? err.message : String(err);
@@ -944,7 +1294,20 @@ export default function App() {
         setIsBotThinking(false);
       }
     },
-    [lastTradeContext, confirmedApiKey, lang, soundEnabled, adminSettings.voiceEnabled, geminiLive.sendLiveText]
+    [
+      lastTradeContext,
+      confirmedApiKey,
+      lang,
+      soundEnabled,
+      adminSettings.voiceEnabled,
+      geminiLive.sendLiveText,
+      selectedAsset,
+      selectedTimeframe,
+      selectedTradeCount,
+      autoTrade,
+      tradeAmount,
+      executeLiveToolCalls
+    ]
   );
 
   const handleSpeakBotReply = useCallback((text: string) => {
@@ -1203,6 +1566,7 @@ export default function App() {
               scanError={scanError}
               onConfirmApiKey={handleConfirmApiKey}
               onClearApiKey={handleClearApiKey}
+              onClearApiKeyError={() => setApiKeyError(null)}
             />
 
             <TradingChartTerminal
@@ -1305,6 +1669,7 @@ export default function App() {
         scanError={scanError}
         onConfirmApiKey={handleConfirmApiKey}
         onClearApiKey={handleClearApiKey}
+        onClearApiKeyError={() => setApiKeyError(null)}
       />
     </div>
   );
