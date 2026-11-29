@@ -219,10 +219,10 @@ export const DraggableFloatingOrb: React.FC<DraggableFloatingOrbProps> = ({
 
   const viewportW = typeof window !== 'undefined' ? window.innerWidth : 1280;
   const viewportH = typeof window !== 'undefined' ? window.innerHeight : 720;
-  const drawerWidth = Math.min(368, viewportW - 24);
+  const drawerWidth = Math.min(268, viewportW - 16);
   const drawerLeft = Math.max(
-    12,
-    Math.min(viewportW - drawerWidth - 12, pos.x - drawerWidth + 64)
+    8,
+    Math.min(viewportW - drawerWidth - 8, pos.x - drawerWidth + 64)
   );
   const openAbove = pos.y > viewportH / 2;
   const controlsDisabled = isScanning || cooldownSeconds > 0;
@@ -252,14 +252,14 @@ export const DraggableFloatingOrb: React.FC<DraggableFloatingOrbProps> = ({
             transition={{ type: 'spring', stiffness: 340, damping: 24 }}
             style={{
               left: `${drawerLeft}px`,
-              top: openAbove ? 'auto' : `${Math.min(viewportH - 480, pos.y + 74)}px`,
-              bottom: openAbove ? `${Math.max(12, viewportH - pos.y + 12)}px` : 'auto',
+              top: openAbove ? 'auto' : `${Math.min(viewportH - 360, pos.y + 72)}px`,
+              bottom: openAbove ? `${Math.max(10, viewportH - pos.y + 10)}px` : 'auto',
               width: `${drawerWidth}px`,
               transformOrigin: openAbove ? 'bottom right' : 'top right',
               backgroundImage:
                 'radial-gradient(circle at 18% 8%, rgba(34,211,238,0.16), transparent 46%), radial-gradient(circle at 86% 92%, rgba(168,85,247,0.16), transparent 46%), linear-gradient(160deg, rgba(28,49,88,0.98) 0%, rgba(13,24,48,0.98) 48%, rgba(7,13,28,0.99) 100%)'
             }}
-            className="pointer-events-auto fixed max-h-[calc(100vh-96px)] overflow-y-auto overflow-x-hidden rounded-[22px] border border-[#67a4ff]/40 border-b-[4px] border-b-[#030712] shadow-[0_32px_72px_rgba(0,0,0,0.92),0_0_40px_rgba(34,211,238,0.14),inset_0_1.5px_0_rgba(255,255,255,0.28)] backdrop-blur-xl"
+            className="pointer-events-auto fixed max-h-[calc(100vh-84px)] overflow-y-auto overflow-x-hidden rounded-2xl border border-[#67a4ff]/40 border-b-[3px] border-b-[#030712] shadow-[0_22px_52px_rgba(0,0,0,0.9),0_0_28px_rgba(34,211,238,0.14),inset_0_1px_0_rgba(255,255,255,0.28)] backdrop-blur-xl"
           >
             {/* 3D Prism Top Rim Accent */}
             <div
@@ -268,58 +268,55 @@ export const DraggableFloatingOrb: React.FC<DraggableFloatingOrbProps> = ({
             />
 
             {/* Top Header Bar */}
-            <div className="flex items-center justify-between gap-2 border-b border-white/10 bg-gradient-to-b from-white/[0.04] to-transparent px-4 py-3.5">
-              <div className="flex min-w-0 items-center gap-2.5">
+            <div className="flex items-center justify-between gap-1.5 border-b border-white/10 bg-gradient-to-b from-white/[0.04] to-transparent px-2.5 py-2">
+              <div className="flex min-w-0 items-center gap-1.5">
                 <div
                   style={{
                     backgroundImage:
                       'radial-gradient(circle at 28% 22%, rgba(34,211,238,0.34), rgba(16,32,68,0.95) 58%, #070e1f 100%)'
                   }}
-                  className="relative flex h-10 w-10 shrink-0 items-center justify-center overflow-hidden rounded-xl border border-[#38bdf8]/55 shadow-[0_6px_16px_rgba(0,0,0,0.65),0_0_18px_rgba(34,211,238,0.25),inset_0_1px_1px_rgba(255,255,255,0.35)]"
+                  className="relative flex h-7 w-7 shrink-0 items-center justify-center overflow-hidden rounded-lg border border-[#38bdf8]/55 shadow-[0_4px_10px_rgba(0,0,0,0.65),0_0_12px_rgba(34,211,238,0.22),inset_0_1px_1px_rgba(255,255,255,0.35)]"
                 >
                   <div
                     aria-hidden="true"
                     className="pointer-events-none absolute inset-0 bg-gradient-to-br from-white/25 via-transparent to-transparent"
                   />
-                  <TradeLensLogo size={34} />
+                  <TradeLensLogo size={22} />
                 </div>
                 <div className="min-w-0">
-                  <div className="flex items-center gap-1.5">
-                    <span className="truncate text-sm font-extrabold tracking-tight text-white drop-shadow-[0_1px_2px_rgba(0,0,0,0.8)]">
+                  <div className="flex items-center gap-1">
+                    <span className="truncate text-[11.5px] font-extrabold tracking-tight text-white drop-shadow-[0_1px_2px_rgba(0,0,0,0.8)]">
                       TRADE <span className="text-[#22d3ee]">LENS</span>
                     </span>
-                    <span className="shrink-0 rounded-md border-b border-[#991b1b] bg-gradient-to-b from-[#ff5757] to-[#dc2626] px-1.5 py-0.5 text-[9px] font-black tracking-wider text-white shadow-[0_2px_8px_rgba(239,68,68,0.5),inset_0_1px_0_rgba(255,255,255,0.3)]">
+                    <span className="shrink-0 rounded-[5px] border-b border-[#991b1b] bg-gradient-to-b from-[#ff5757] to-[#dc2626] px-1 py-[1px] text-[7.5px] font-black tracking-wider text-white shadow-[0_2px_6px_rgba(239,68,68,0.4),inset_0_1px_0_rgba(255,255,255,0.3)]">
                       BOT
                     </span>
                   </div>
-                  <p className="truncate font-mono-tabular text-[9px] font-semibold tracking-[0.14em] text-[#8ab4e8]">
-                    TRADELENS 3D ENGINE
-                  </p>
                 </div>
               </div>
 
-              <div className="flex shrink-0 items-center gap-1.5">
+              <div className="flex shrink-0 items-center gap-1">
                 <button
                   type="button"
                   onClick={onToggleSound}
                   title={soundEnabled ? 'Mute Click Sounds' : 'Enable Click Sounds'}
-                  className="rounded-lg border border-white/15 bg-gradient-to-b from-[#162646] to-[#0a1326] px-2 py-1 font-mono-tabular text-[10px] font-bold text-slate-200 shadow-[0_2px_0_#040812,inset_0_1px_0_rgba(255,255,255,0.16)] hover:border-[#22d3ee]/50 hover:text-white active:translate-y-0.5"
+                  className="rounded-md border border-white/15 bg-gradient-to-b from-[#162646] to-[#0a1326] px-1.5 py-0.5 font-mono-tabular text-[8.5px] font-bold text-slate-200 shadow-[0_2px_0_#040812,inset_0_1px_0_rgba(255,255,255,0.16)] hover:border-[#22d3ee]/50 hover:text-white active:translate-y-0.5"
                 >
                   {soundEnabled ? (
-                    <span className="inline-flex items-center gap-1">
-                      <Volume2 className="h-3 w-3 text-[#22d3ee]" />
+                    <span className="inline-flex items-center gap-0.5">
+                      <Volume2 className="h-2.5 w-2.5 text-[#22d3ee]" />
                       STD
                     </span>
                   ) : (
-                    <span className="inline-flex items-center gap-1">
-                      <VolumeX className="h-3 w-3 text-slate-500" />
+                    <span className="inline-flex items-center gap-0.5">
+                      <VolumeX className="h-2.5 w-2.5 text-slate-500" />
                       MUTE
                     </span>
                   )}
                 </button>
 
                 <span
-                  className={`rounded-full border px-2.5 py-1 font-mono-tabular text-[10px] font-extrabold tracking-wider shadow-[inset_0_1px_0_rgba(255,255,255,0.18)] ${
+                  className={`rounded-full border px-2 py-0.5 font-mono-tabular text-[8.5px] font-extrabold tracking-wider shadow-[inset_0_1px_0_rgba(255,255,255,0.18)] ${
                     session
                       ? 'border-[#10b981]/55 bg-gradient-to-b from-[#10b981]/25 to-[#065f46]/30 text-[#34d399]'
                       : 'border-[#f59e0b]/55 bg-gradient-to-b from-[#f59e0b]/25 to-[#92400e]/30 text-[#fbbf24]'
@@ -336,81 +333,73 @@ export const DraggableFloatingOrb: React.FC<DraggableFloatingOrbProps> = ({
                   }}
                   title={t.orbMinimizeTip}
                   aria-label={t.orbMinimizeTip}
-                  className="flex h-7 w-7 items-center justify-center rounded-full border border-white/15 bg-gradient-to-b from-[#162646] to-[#0a1326] text-sm font-bold text-slate-200 shadow-[0_2px_0_#040812,inset_0_1px_0_rgba(255,255,255,0.18)] hover:border-white/30 hover:text-white active:translate-y-0.5"
+                  className="flex h-5.5 w-5.5 items-center justify-center rounded-full border border-white/15 bg-gradient-to-b from-[#162646] to-[#0a1326] text-xs font-bold text-slate-200 shadow-[0_2px_0_#040812,inset_0_1px_0_rgba(255,255,255,0.18)] hover:border-white/30 hover:text-white active:translate-y-0.5"
                 >
                   —
                 </button>
               </div>
             </div>
 
-            <div className="space-y-3.5 p-4">
-              {/* Sculpted 3D Recessed Holographic Status Bay */}
+            <div className="space-y-2 p-2.5">
+              {/* Compact Holographic Status Strip */}
               <div
                 style={{
                   backgroundColor: '#091326',
                   backgroundImage:
                     'radial-gradient(circle at 85% 15%, rgba(34,211,238,0.16), transparent 55%), radial-gradient(circle at 12% 88%, rgba(168,85,247,0.16), transparent 52%), linear-gradient(rgba(148,163,184,0.05) 1px, transparent 1px), linear-gradient(90deg, rgba(148,163,184,0.05) 1px, transparent 1px)',
-                  backgroundSize: '100% 100%, 100% 100%, 14px 14px, 14px 14px'
+                  backgroundSize: '100% 100%, 100% 100%, 12px 12px, 12px 12px'
                 }}
-                className="flex items-center justify-between rounded-2xl border border-[#38bdf8]/25 px-3.5 py-3 shadow-[inset_0_3px_12px_rgba(0,0,0,0.82),inset_0_-1px_0_rgba(103,232,249,0.2),0_1px_0_rgba(255,255,255,0.08)]"
+                className="flex items-center justify-between rounded-[10px] border border-[#38bdf8]/25 px-2.5 py-1.5 shadow-[inset_0_2px_8px_rgba(0,0,0,0.82),inset_0_-1px_0_rgba(103,232,249,0.2),0_1px_0_rgba(255,255,255,0.08)]"
               >
-                <div>
-                  <p className="font-mono-tabular text-[9px] font-bold tracking-[0.12em] text-[#8ab4e8]">
-                    BOT ENGINE
-                  </p>
-                  <p className="mt-0.5 text-sm font-extrabold text-[#22d3ee] drop-shadow-[0_0_8px_rgba(34,211,238,0.35)]">
-                    TRADE LENS
-                  </p>
-                </div>
-                <div className="text-right">
-                  <p className="flex items-center justify-end gap-1.5 font-mono-tabular text-[9px] font-bold tracking-[0.12em] text-[#8ab4e8]">
-                    <span
-                      className={`inline-block h-1.5 w-1.5 rounded-full ${
-                        session ? 'bg-[#10b981]' : 'bg-[#60a5fa]'
-                      }`}
-                    />
-                    {session ? 'SESSION LIVE' : 'LICENSE GATE'}
-                  </p>
-                  <p
-                    className={`mt-0.5 font-mono-tabular text-xs font-extrabold ${
-                      session ? 'text-[#34d399]' : 'text-white'
+                <div className="flex items-center gap-1.5">
+                  <span
+                    className={`inline-block h-1.5 w-1.5 rounded-full ${
+                      session ? 'bg-[#10b981]' : 'bg-[#60a5fa]'
                     }`}
-                  >
-                    {session
-                      ? formatRemainingTime(Math.max(0, session.expiresAt - nowMs))
-                      : '1-Device Lock'}
-                  </p>
+                  />
+                  <span className="text-[11px] font-extrabold text-[#22d3ee] drop-shadow-[0_0_6px_rgba(34,211,238,0.3)]">
+                    {session ? 'SESSION LIVE' : 'LICENSE GATE'}
+                  </span>
                 </div>
+                <p
+                  className={`font-mono-tabular text-[11px] font-extrabold ${
+                    session ? 'text-[#34d399]' : 'text-white'
+                  }`}
+                >
+                  {session
+                    ? formatRemainingTime(Math.max(0, session.expiresAt - nowMs))
+                    : '1-Device Lock'}
+                </p>
               </div>
 
               {!session ? (
-                /* Locked View Matching Screenshot */
+                /* Locked View Compact */
                 <form
                   onSubmit={(e) => {
                     e.preventDefault();
                     playSoundFx('select', soundEnabled);
                     onUnlock(orbKeyInput.trim());
                   }}
-                  className="space-y-3.5"
+                  className="space-y-2"
                 >
                   <div>
                     <div className="flex items-center justify-between">
-                      <label className="font-mono-tabular text-[10px] font-bold tracking-[0.1em] text-[#8ea4c8]">
+                      <label className="font-mono-tabular text-[9px] font-bold tracking-[0.08em] text-[#8ea4c8]">
                         LICENCE KEY
                       </label>
                       <button
                         type="button"
                         onClick={handlePasteFromClipboard}
-                        className="inline-flex items-center gap-1.5 rounded-lg border border-[#22d3ee]/40 bg-[#0d2a3d] px-2.5 py-1 text-[11px] font-bold text-[#67e8f9] shadow-[inset_0_1px_0_rgba(255,255,255,0.12)] hover:bg-[#123852]"
+                        className="inline-flex items-center gap-1 rounded-md border border-[#22d3ee]/40 bg-[#0d2a3d] px-2 py-0.5 text-[9.5px] font-bold text-[#67e8f9] shadow-[inset_0_1px_0_rgba(255,255,255,0.12)] hover:bg-[#123852]"
                       >
-                        <ClipboardPaste className="h-3.5 w-3.5" />
+                        <ClipboardPaste className="h-3 w-3" />
                         <span>
-                          {pasteFeedback === 'pasted' ? 'Pasted!' : 'Paste Licence'}
+                          {pasteFeedback === 'pasted' ? 'Pasted!' : 'Paste Key'}
                         </span>
                       </button>
                     </div>
 
-                    <div className="mt-2 flex items-center gap-2">
+                    <div className="mt-1.5 flex items-center gap-1.5">
                       <button
                         type="button"
                         onClick={() => {
@@ -418,36 +407,36 @@ export const DraggableFloatingOrb: React.FC<DraggableFloatingOrbProps> = ({
                           setOrbKeyInput('');
                         }}
                         title="Clear"
-                        className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-white/12 bg-[#0c1629] text-slate-300 shadow-[0_3px_0_#040812,inset_0_1px_0_rgba(255,255,255,0.1)] hover:text-white active:translate-y-0.5"
+                        className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-white/12 bg-[#0c1629] text-slate-300 shadow-[0_2px_0_#040812,inset_0_1px_0_rgba(255,255,255,0.1)] hover:text-white active:translate-y-0.5"
                       >
-                        <X className="h-4 w-4" />
+                        <X className="h-3.5 w-3.5" />
                       </button>
 
                       <input
                         type="text"
                         value={orbKeyInput}
                         onChange={(e) => setOrbKeyInput(e.target.value)}
-                        placeholder="Enter or paste pass key"
-                        className="h-10 min-w-0 flex-1 rounded-xl border border-white/10 bg-[#060b16] px-3 text-center font-mono-tabular text-xs text-white placeholder:text-slate-500 shadow-[inset_0_2px_8px_rgba(0,0,0,0.75)] focus-visible:outline-2 focus-visible:outline-[#22d3ee]"
+                        placeholder="Pass key"
+                        className="h-8 min-w-0 flex-1 rounded-lg border border-white/10 bg-[#060b16] px-2 text-center font-mono-tabular text-[11px] text-white placeholder:text-slate-500 shadow-[inset_0_2px_6px_rgba(0,0,0,0.75)] focus-visible:outline-2 focus-visible:outline-[#22d3ee]"
                       />
 
                       <button
                         type="button"
                         onClick={handleCopyKeyInput}
                         title="Copy"
-                        className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-white/12 bg-[#0c1629] text-slate-300 shadow-[0_3px_0_#040812,inset_0_1px_0_rgba(255,255,255,0.1)] hover:text-[#22d3ee] active:translate-y-0.5"
+                        className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-white/12 bg-[#0c1629] text-slate-300 shadow-[0_2px_0_#040812,inset_0_1px_0_rgba(255,255,255,0.1)] hover:text-[#22d3ee] active:translate-y-0.5"
                       >
-                        <Clipboard className="h-4 w-4" />
+                        <Clipboard className="h-3.5 w-3.5" />
                       </button>
                     </div>
 
                     {lockError && (
-                      <p className="mt-1.5 text-center text-[11px] font-semibold text-[#ef4444]">
+                      <p className="mt-1 text-center text-[10px] font-semibold text-[#ef4444]">
                         {lockError}
                       </p>
                     )}
                     {pasteFeedback === 'copied' && (
-                      <p className="mt-1 text-center text-[10px] font-semibold text-[#10b981]">
+                      <p className="mt-1 text-center text-[9.5px] font-semibold text-[#10b981]">
                         Copied to clipboard
                       </p>
                     )}
@@ -456,15 +445,15 @@ export const DraggableFloatingOrb: React.FC<DraggableFloatingOrbProps> = ({
                   {/* Duration / Timeframe Row */}
                   <div>
                     <div className="flex items-center justify-between">
-                      <span className="font-mono-tabular text-[10px] font-bold tracking-[0.1em] text-[#8ea4c8]">
-                        DURATION (SECONDS)
+                      <span className="font-mono-tabular text-[9px] font-bold tracking-[0.08em] text-[#8ea4c8]">
+                        DURATION
                       </span>
-                      <span className="font-mono-tabular text-[10px] font-extrabold text-[#22d3ee]">
-                        [{preTimeframe.toUpperCase()} READY]
+                      <span className="font-mono-tabular text-[9px] font-extrabold text-[#22d3ee]">
+                        [{preTimeframe.toUpperCase()}]
                       </span>
                     </div>
 
-                    <div className="mt-2 grid grid-cols-6 gap-1.5">
+                    <div className="mt-1 grid grid-cols-6 gap-1">
                       {TIMEFRAMES.map((tf) => {
                         const active = preTimeframe === tf;
                         return (
@@ -475,10 +464,10 @@ export const DraggableFloatingOrb: React.FC<DraggableFloatingOrbProps> = ({
                               playSoundFx('select', soundEnabled);
                               setPreTimeframe(tf);
                             }}
-                            className={`rounded-xl border py-2 font-mono-tabular text-[11px] font-extrabold transition-all active:translate-y-0.5 ${
+                            className={`rounded-lg border py-1 font-mono-tabular text-[10px] font-extrabold transition-all active:translate-y-0.5 ${
                               active
-                                ? 'border-[#67e8f9] bg-gradient-to-b from-[#4be8ff] to-[#0ea5e9] text-[#04101f] shadow-[0_3px_0_#0369a1,0_0_16px_rgba(34,211,238,0.45)]'
-                                : 'border-white/10 bg-[#0d182d] text-slate-200 shadow-[0_3px_0_#040812,inset_0_1px_0_rgba(255,255,255,0.08)] hover:border-[#22d3ee]/50'
+                                ? 'border-[#67e8f9] bg-gradient-to-b from-[#4be8ff] to-[#0ea5e9] text-[#04101f] shadow-[0_2px_0_#0369a1,0_0_12px_rgba(34,211,238,0.45)]'
+                                : 'border-white/10 bg-[#0d182d] text-slate-200 shadow-[0_2px_0_#040812,inset_0_1px_0_rgba(255,255,255,0.08)] hover:border-[#22d3ee]/50'
                             }`}
                           >
                             {tf}
@@ -491,16 +480,16 @@ export const DraggableFloatingOrb: React.FC<DraggableFloatingOrbProps> = ({
                   <button
                     type="submit"
                     disabled={isVerifying}
-                    className="flex w-full items-center justify-center gap-2 rounded-2xl border border-[#7ef3ff]/70 bg-gradient-to-b from-[#6df1ff] via-[#34dcfa] to-[#11b5dc] py-3 text-sm font-black tracking-wide text-[#04101f] shadow-[0_4px_0_#0881a3,0_10px_28px_rgba(34,211,238,0.4)] transition-transform hover:brightness-105 active:translate-y-0.5 disabled:opacity-60"
+                    className="flex w-full items-center justify-center gap-1.5 rounded-xl border border-[#7ef3ff]/70 bg-gradient-to-b from-[#6df1ff] via-[#34dcfa] to-[#11b5dc] py-2 text-[11px] font-black tracking-wide text-[#04101f] shadow-[0_3px_0_#0881a3,0_8px_18px_rgba(34,211,238,0.35)] transition-transform hover:brightness-105 active:translate-y-0.5 disabled:opacity-60"
                   >
-                    <Zap className="h-4 w-4 fill-current" />
+                    <Zap className="h-3.5 w-3.5 fill-current" />
                     <span>{isVerifying ? 'VERIFYING...' : 'VERIFY & START BOT'}</span>
                   </button>
                 </form>
               ) : talkMode ? (
-                <div className="space-y-3">
+                <div className="space-y-2">
                   <div className="flex items-center justify-between">
-                    <span className="font-mono-tabular text-[11px] font-extrabold text-[#22d3ee]">
+                    <span className="font-mono-tabular text-[9.5px] font-extrabold text-[#22d3ee]">
                       {lang === 'bn' ? 'কথা বলুন · GEMINI লাইভ' : 'TALK LIVE · GEMINI VOICE'}
                     </span>
                     <button
@@ -510,10 +499,10 @@ export const DraggableFloatingOrb: React.FC<DraggableFloatingOrbProps> = ({
                         onMuteTalkSession();
                         setTalkMode(false);
                       }}
-                      className="inline-flex items-center gap-1 rounded-lg border border-white/15 bg-[#0f1d38] px-2.5 py-1 text-[11px] font-bold text-slate-200 hover:border-[#22d3ee]/50"
+                      className="inline-flex items-center gap-1 rounded-md border border-white/15 bg-[#0f1d38] px-2 py-0.5 text-[9.5px] font-bold text-slate-200 hover:border-[#22d3ee]/50"
                     >
-                      <ArrowLeft className="h-3 w-3" />
-                      <span>{lang === 'bn' ? 'ট্রেড প্যানেল' : 'Controls'}</span>
+                      <ArrowLeft className="h-2.5 w-2.5" />
+                      <span>{lang === 'bn' ? 'প্যানেল' : 'Controls'}</span>
                     </button>
                   </div>
                   <LiveBotTalkPanel
@@ -534,46 +523,46 @@ export const DraggableFloatingOrb: React.FC<DraggableFloatingOrbProps> = ({
                   />
                 </div>
               ) : (
-                /* Unlocked Cockpit Controls (Same Chassis) */
-                <div className="space-y-3.5">
+                /* Unlocked Cockpit Controls (Compact) */
+                <div className="space-y-2">
                   {/* Auto Trade Toggle */}
-                  <div className="grid grid-cols-2 gap-1.5 rounded-xl border border-white/10 bg-[#060b16] p-1 shadow-inner">
+                  <div className="grid grid-cols-2 gap-1 rounded-[9px] border border-white/10 bg-[#060b16] p-[3px] shadow-inner">
                     <button
                       type="button"
                       onClick={() => onToggleAutoTrade(true)}
-                      className={`rounded-lg py-1.5 text-[11px] font-extrabold transition-all active:scale-95 ${
+                      className={`rounded-md py-1 text-[10px] font-extrabold transition-all active:scale-95 ${
                         autoTrade
                           ? 'bg-[#10b981] text-slate-950 shadow-[0_2px_0_#097552]'
                           : 'text-slate-400 hover:text-white'
                       }`}
                     >
-                      {t.autoTradeOn}
+                      {lang === 'bn' ? 'অটো: ON' : 'Auto: ON'}
                     </button>
                     <button
                       type="button"
                       onClick={() => onToggleAutoTrade(false)}
-                      className={`rounded-lg py-1.5 text-[11px] font-extrabold transition-all active:scale-95 ${
+                      className={`rounded-md py-1 text-[10px] font-extrabold transition-all active:scale-95 ${
                         !autoTrade
                           ? 'bg-[#a855f7] text-white shadow-[0_2px_0_#6b21a8]'
                           : 'text-slate-400 hover:text-white'
                       }`}
                     >
-                      {t.autoTradeOff}
+                      {lang === 'bn' ? 'অটো: OFF' : 'Auto: OFF'}
                     </button>
                   </div>
 
                   {/* Timeframes Row */}
                   <div>
                     <div className="flex items-center justify-between">
-                      <span className="font-mono-tabular text-[10px] font-bold tracking-[0.1em] text-[#8ea4c8]">
-                        DURATION (SECONDS)
+                      <span className="font-mono-tabular text-[9px] font-bold tracking-[0.08em] text-[#8ea4c8]">
+                        DURATION
                       </span>
-                      <span className="font-mono-tabular text-[10px] font-extrabold text-[#22d3ee]">
-                        [{activeTf.toUpperCase()} READY]
+                      <span className="font-mono-tabular text-[9px] font-extrabold text-[#22d3ee]">
+                        [{activeTf.toUpperCase()}]
                       </span>
                     </div>
 
-                    <div className="mt-2 grid grid-cols-6 gap-1.5">
+                    <div className="mt-1 grid grid-cols-6 gap-1">
                       {TIMEFRAMES.map((tf) => {
                         const active = activeTf === tf;
                         return (
@@ -582,10 +571,10 @@ export const DraggableFloatingOrb: React.FC<DraggableFloatingOrbProps> = ({
                             type="button"
                             disabled={controlsDisabled}
                             onClick={() => onSelectTimeframe(tf)}
-                            className={`rounded-xl border py-2 font-mono-tabular text-[11px] font-extrabold transition-all disabled:opacity-45 active:translate-y-0.5 ${
+                            className={`rounded-lg border py-1 font-mono-tabular text-[10px] font-extrabold transition-all disabled:opacity-45 active:translate-y-0.5 ${
                               active
-                                ? 'border-[#67e8f9] bg-gradient-to-b from-[#4be8ff] to-[#0ea5e9] text-[#04101f] shadow-[0_3px_0_#0369a1,0_0_16px_rgba(34,211,238,0.45)]'
-                                : 'border-white/10 bg-[#0d182d] text-slate-200 shadow-[0_3px_0_#040812,inset_0_1px_0_rgba(255,255,255,0.08)] hover:border-[#22d3ee]/50'
+                                ? 'border-[#67e8f9] bg-gradient-to-b from-[#4be8ff] to-[#0ea5e9] text-[#04101f] shadow-[0_2px_0_#0369a1,0_0_12px_rgba(34,211,238,0.45)]'
+                                : 'border-white/10 bg-[#0d182d] text-slate-200 shadow-[0_2px_0_#040812,inset_0_1px_0_rgba(255,255,255,0.08)] hover:border-[#22d3ee]/50'
                             }`}
                           >
                             {tf}
@@ -598,14 +587,14 @@ export const DraggableFloatingOrb: React.FC<DraggableFloatingOrbProps> = ({
                   {/* Trade Count 1-5 */}
                   <div>
                     <div className="flex items-center justify-between">
-                      <span className="font-mono-tabular text-[10px] font-bold tracking-[0.1em] text-[#8ea4c8]">
-                        {lang === 'bn' ? '২. ট্রেড সংখ্যা (১-৫)' : 'TRADE COUNT (1-5)'}
+                      <span className="font-mono-tabular text-[9px] font-bold tracking-[0.08em] text-[#8ea4c8]">
+                        {lang === 'bn' ? 'ট্রেড সংখ্যা (১-৫)' : 'TRADE COUNT (1-5)'}
                       </span>
-                      <span className="font-mono-tabular text-[10px] font-bold text-[#a855f7]">
+                      <span className="font-mono-tabular text-[9px] font-bold text-[#a855f7]">
                         [{activeCount}x]
                       </span>
                     </div>
-                    <div className="mt-2 grid grid-cols-5 gap-1.5">
+                    <div className="mt-1 grid grid-cols-5 gap-1">
                       {TRADE_COUNTS.map((cnt) => {
                         const active = selectedTradeCount === cnt;
                         return (
@@ -617,10 +606,10 @@ export const DraggableFloatingOrb: React.FC<DraggableFloatingOrbProps> = ({
                               setExpanded(false);
                               onSelectTradeCount(cnt);
                             }}
-                            className={`rounded-xl border py-2 font-mono-tabular text-xs font-extrabold transition-all disabled:opacity-45 active:translate-y-0.5 ${
+                            className={`rounded-lg border py-1 font-mono-tabular text-[10px] font-extrabold transition-all disabled:opacity-45 active:translate-y-0.5 ${
                               active
-                                ? 'border-[#c084fc] bg-gradient-to-b from-[#a855f7] to-[#7e22ce] text-white shadow-[0_3px_0_#581c87,0_0_14px_rgba(168,85,247,0.4)]'
-                                : 'border-white/10 bg-[#0d182d] text-slate-200 shadow-[0_3px_0_#040812] hover:border-[#a855f7]/60'
+                                ? 'border-[#c084fc] bg-gradient-to-b from-[#a855f7] to-[#7e22ce] text-white shadow-[0_2px_0_#581c87,0_0_10px_rgba(168,85,247,0.4)]'
+                                : 'border-white/10 bg-[#0d182d] text-slate-200 shadow-[0_2px_0_#040812] hover:border-[#a855f7]/60'
                             }`}
                           >
                             {cnt}
@@ -630,18 +619,13 @@ export const DraggableFloatingOrb: React.FC<DraggableFloatingOrbProps> = ({
                     </div>
                   </div>
 
-                  {/* Last Trade 3-Word Reason Card */}
+                  {/* Last Trade 3-Word Reason Strip */}
                   {lastTrade && (
-                    <div className="flex items-center justify-between gap-2 rounded-xl border border-[#22d3ee]/30 bg-[#081529] px-3 py-2 text-[11px]">
-                      <div className="min-w-0">
-                        <span className="block text-[9px] font-semibold text-slate-400">
-                          {lang === 'bn' ? 'আমরা এই ট্রেডটা এইজন্য নিছি:' : 'Trade reason:'}
-                        </span>
-                        <span className="block truncate font-extrabold text-[#22d3ee]">
-                          {lastTrade.direction} · {lang === 'bn' ? lastTrade.reason3Words : lastTrade.reason3WordsEn}
-                        </span>
-                      </div>
-                      <span className="shrink-0 font-mono-tabular text-[10px] font-bold text-[#34d399]">
+                    <div className="flex items-center justify-between gap-1.5 rounded-[9px] border border-[#22d3ee]/30 bg-[#081529] px-2 py-1.5 text-[9.5px]">
+                      <span className="block truncate font-extrabold text-[#22d3ee]">
+                        {lastTrade.direction} · {lang === 'bn' ? lastTrade.reason3Words : lastTrade.reason3WordsEn}
+                      </span>
+                      <span className="shrink-0 font-mono-tabular text-[9.5px] font-bold text-[#34d399]">
                         {lastTrade.confidence}%
                       </span>
                     </div>
@@ -649,16 +633,16 @@ export const DraggableFloatingOrb: React.FC<DraggableFloatingOrbProps> = ({
 
                   {/* Live Analyzing / Cooldown */}
                   {isScanning && (
-                    <div className="overflow-hidden rounded-xl border border-[#22d3ee]/45 bg-[#22d3ee]/10 p-2.5">
-                      <div className="flex items-center justify-between text-[11px] font-bold text-[#22d3ee]">
+                    <div className="overflow-hidden rounded-lg border border-[#22d3ee]/45 bg-[#22d3ee]/10 p-1.5">
+                      <div className="flex items-center justify-between text-[10px] font-bold text-[#22d3ee]">
                         <span>
-                          {lang === 'bn' ? 'মার্কেট অ্যানালাইজ হচ্ছে...' : 'Analyzing Market...'}
+                          {lang === 'bn' ? 'অ্যানালাইজ হচ্ছে...' : 'Analyzing...'}
                         </span>
                         <span className="font-mono-tabular">
                           {activeTf} · {activeCount}x
                         </span>
                       </div>
-                      <div className="mt-1.5 h-1.5 w-full overflow-hidden rounded-full bg-black/50">
+                      <div className="mt-1 h-1 w-full overflow-hidden rounded-full bg-black/50">
                         <motion.div
                           initial={{ x: '-100%' }}
                           animate={{ x: '100%' }}
@@ -670,12 +654,12 @@ export const DraggableFloatingOrb: React.FC<DraggableFloatingOrbProps> = ({
                   )}
 
                   {cooldownSeconds > 0 && (
-                    <div className="overflow-hidden rounded-xl border border-[#a855f7]/45 bg-[#a855f7]/15 p-2.5">
-                      <div className="flex items-center justify-between font-mono-tabular text-xs font-bold text-[#22d3ee]">
+                    <div className="overflow-hidden rounded-lg border border-[#a855f7]/45 bg-[#a855f7]/15 p-1.5">
+                      <div className="flex items-center justify-between font-mono-tabular text-[10px] font-bold text-[#22d3ee]">
                         <span>{t.cooldownLabel}</span>
                         <span>{cooldownSeconds}s</span>
                       </div>
-                      <div className="mt-1.5 h-1.5 w-full overflow-hidden rounded-full bg-black/45">
+                      <div className="mt-1 h-1 w-full overflow-hidden rounded-full bg-black/45">
                         <div
                           style={{ width: `${(cooldownSeconds / 5) * 100}%` }}
                           className="h-full bg-gradient-to-r from-[#a855f7] to-[#22d3ee] transition-all duration-300"
@@ -685,7 +669,7 @@ export const DraggableFloatingOrb: React.FC<DraggableFloatingOrbProps> = ({
                   )}
 
                   {/* Quick Execute + Talk Live Action Row */}
-                  <div className="flex items-center gap-2">
+                  <div className="flex items-center gap-1.5">
                     <button
                       type="button"
                       disabled={controlsDisabled}
@@ -693,9 +677,9 @@ export const DraggableFloatingOrb: React.FC<DraggableFloatingOrbProps> = ({
                         setExpanded(false);
                         onSelectTradeCount(activeCount);
                       }}
-                      className="flex flex-1 items-center justify-center gap-1.5 rounded-2xl border border-[#7ef3ff]/70 bg-gradient-to-b from-[#6df1ff] via-[#34dcfa] to-[#11b5dc] py-3 text-xs font-black tracking-wide text-[#04101f] shadow-[0_4px_0_#0881a3,0_10px_28px_rgba(34,211,238,0.4)] transition-transform hover:brightness-105 active:translate-y-0.5 disabled:opacity-50"
+                      className="flex flex-1 items-center justify-center gap-1 rounded-xl border border-[#7ef3ff]/70 bg-gradient-to-b from-[#6df1ff] via-[#34dcfa] to-[#11b5dc] py-2 text-[10.5px] font-black tracking-wide text-[#04101f] shadow-[0_3px_0_#0881a3,0_8px_18px_rgba(34,211,238,0.35)] transition-transform hover:brightness-105 active:translate-y-0.5 disabled:opacity-50"
                     >
-                      <Zap className="h-4 w-4 fill-current" />
+                      <Zap className="h-3.5 w-3.5 fill-current" />
                       <span>
                         {isScanning
                           ? 'SCANNING...'
@@ -712,9 +696,9 @@ export const DraggableFloatingOrb: React.FC<DraggableFloatingOrbProps> = ({
                         setTalkMode(true);
                         onStartTalkSession();
                       }}
-                      className="flex shrink-0 items-center justify-center gap-1.5 rounded-2xl border border-[#c084fc]/60 bg-gradient-to-b from-[#a855f7] to-[#7e22ce] px-3.5 py-3 text-xs font-black text-white shadow-[0_4px_0_#581c87,0_8px_20px_rgba(168,85,247,0.35)] transition-transform hover:brightness-110 active:translate-y-0.5 whitespace-nowrap"
+                      className="flex shrink-0 items-center justify-center gap-1 rounded-xl border border-[#c084fc]/60 bg-gradient-to-b from-[#a855f7] to-[#7e22ce] px-2.5 py-2 text-[10.5px] font-black text-white shadow-[0_3px_0_#581c87,0_6px_14px_rgba(168,85,247,0.35)] transition-transform hover:brightness-110 active:translate-y-0.5 whitespace-nowrap"
                     >
-                      <MessageSquare className="h-4 w-4" />
+                      <MessageSquare className="h-3.5 w-3.5" />
                       <span>{lang === 'bn' ? 'কথা বলুন' : 'Talk Live'}</span>
                     </button>
                   </div>
@@ -723,7 +707,7 @@ export const DraggableFloatingOrb: React.FC<DraggableFloatingOrbProps> = ({
             </div>
 
             {/* Footer */}
-            <div className="border-t border-white/10 bg-[#060b16]/75 py-2.5 text-center font-mono-tabular text-[10px] font-bold tracking-[0.18em] text-[#8ea4c8]">
+            <div className="border-t border-white/10 bg-[#060b16]/75 py-1.5 text-center font-mono-tabular text-[8.5px] font-bold tracking-[0.16em] text-[#8ea4c8]">
               ↵ TRADE LENS
             </div>
           </motion.div>

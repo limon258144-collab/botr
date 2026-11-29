@@ -726,42 +726,43 @@ export function generateStandaloneBotCode(
     '@keyframes tlPanelIn{0%{opacity:0;transform:perspective(900px) rotateX(10deg) translateY(18px) scale(0.9)}100%{opacity:1;transform:perspective(900px) rotateX(0deg) translateY(0) scale(1)}}',
     '@keyframes tlPopIn{0%{opacity:0;transform:translate(-50%,-44%) scale(0.86)}100%{opacity:1;transform:translate(-50%,-50%) scale(1)}}',
     '@keyframes tlBarShrink{0%{width:100%}100%{width:0%}}',
-    '#tl-panel{position:fixed;width:min(372px,calc(100vw - 20px));max-height:calc(100vh - 96px);overflow-y:auto;background:radial-gradient(circle at 18% 8%,rgba(34,211,238,0.16),transparent 46%),radial-gradient(circle at 86% 92%,rgba(168,85,247,0.16),transparent 46%),linear-gradient(160deg,rgba(28,49,88,0.98) 0%,rgba(13,24,48,0.98) 48%,rgba(7,13,28,0.99) 100%);border:1px solid rgba(103,164,255,0.42);border-bottom:4px solid #030712;border-radius:22px;box-shadow:0 32px 74px rgba(0,0,0,0.92),0 0 40px rgba(34,211,238,0.14),inset 0 1.5px 0 rgba(255,255,255,0.28);pointer-events:auto;overflow-x:hidden;backdrop-filter:blur(16px)}',
-    '#tl-panel.tl-open-anim{animation:tlPanelIn .28s cubic-bezier(0.22,1,0.36,1) both}',
+    '#tl-panel{position:fixed;width:min(264px,calc(100vw - 16px));max-height:calc(100vh - 84px);overflow-y:auto;background:radial-gradient(circle at 18% 8%,rgba(34,211,238,0.16),transparent 46%),radial-gradient(circle at 86% 92%,rgba(168,85,247,0.16),transparent 46%),linear-gradient(160deg,rgba(28,49,88,0.98) 0%,rgba(13,24,48,0.98) 48%,rgba(7,13,28,0.99) 100%);border:1px solid rgba(103,164,255,0.42);border-bottom:3px solid #030712;border-radius:16px;box-shadow:0 22px 52px rgba(0,0,0,0.9),0 0 28px rgba(34,211,238,0.14),inset 0 1px 0 rgba(255,255,255,0.28);pointer-events:auto;overflow-x:hidden;backdrop-filter:blur(16px)}',
+    '#tl-panel.tl-open-anim{animation:tlPanelIn .26s cubic-bezier(0.22,1,0.36,1) both}',
     '.tl-prism{height:2px;width:100%;background:linear-gradient(90deg,transparent,#22d3ee 28%,#a855f7 68%,transparent);opacity:.9}',
-    '.tl-hdr{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:13px 16px;border-bottom:1px solid rgba(255,255,255,0.1);background:linear-gradient(180deg,rgba(255,255,255,0.04),transparent)}',
-    '.tl-logo-box{position:relative;width:40px;height:40px;border-radius:12px;border:1px solid rgba(56,189,248,0.55);background:radial-gradient(circle at 28% 22%,rgba(34,211,238,0.34),rgba(16,32,68,0.95) 58%,#070e1f 100%);display:flex;align-items:center;justify-content:center;overflow:hidden;flex-shrink:0;box-shadow:0 6px 16px rgba(0,0,0,0.65),0 0 18px rgba(34,211,238,0.25),inset 0 1px 1px rgba(255,255,255,0.35)}',
+    '.tl-hdr{display:flex;align-items:center;justify-content:space-between;gap:5px;padding:7px 10px;border-bottom:1px solid rgba(255,255,255,0.1);background:linear-gradient(180deg,rgba(255,255,255,0.04),transparent)}',
+    '.tl-logo-box{position:relative;width:28px;height:28px;border-radius:8px;border:1px solid rgba(56,189,248,0.55);background:radial-gradient(circle at 28% 22%,rgba(34,211,238,0.34),rgba(16,32,68,0.95) 58%,#070e1f 100%);display:flex;align-items:center;justify-content:center;overflow:hidden;flex-shrink:0;box-shadow:0 4px 10px rgba(0,0,0,0.65),0 0 12px rgba(34,211,238,0.22),inset 0 1px 1px rgba(255,255,255,0.35)}',
+    '.tl-logo-box img{width:22px!important;height:22px!important;border-radius:6px!important}',
     '.tl-logo-box::after{content:"";position:absolute;inset:0;background:linear-gradient(135deg,rgba(255,255,255,0.25) 0%,transparent 55%);pointer-events:none;z-index:3}',
-    '.tl-bot-pill{background:linear-gradient(180deg,#ff5757,#dc2626);border-bottom:1px solid #991b1b;color:#fff;font-size:9px;font-weight:900;padding:2px 6px;border-radius:6px;letter-spacing:.06em;box-shadow:0 2px 8px rgba(239,68,68,0.45),inset 0 1px 0 rgba(255,255,255,0.3)}',
-    '.tl-pill-btn{border:1px solid rgba(255,255,255,0.16);background:linear-gradient(180deg,#162646,#0a1326);color:#e2e8f0;border-radius:8px;padding:4px 8px;font-size:10px;font-weight:700;cursor:pointer;font-family:monospace;box-shadow:0 2px 0 #040812,inset 0 1px 0 rgba(255,255,255,0.16)}',
+    '.tl-bot-pill{background:linear-gradient(180deg,#ff5757,#dc2626);border-bottom:1px solid #991b1b;color:#fff;font-size:7.5px;font-weight:900;padding:1.5px 4px;border-radius:5px;letter-spacing:.05em;box-shadow:0 2px 6px rgba(239,68,68,0.4),inset 0 1px 0 rgba(255,255,255,0.3)}',
+    '.tl-pill-btn{border:1px solid rgba(255,255,255,0.16);background:linear-gradient(180deg,#162646,#0a1326);color:#e2e8f0;border-radius:6px;padding:2.5px 6px;font-size:8.5px;font-weight:700;cursor:pointer;font-family:monospace;box-shadow:0 2px 0 #040812,inset 0 1px 0 rgba(255,255,255,0.16)}',
     '.tl-pill-btn:active{transform:translateY(1px)}',
-    '.tl-status-locked{border:1px solid rgba(245,158,11,0.55);background:linear-gradient(180deg,rgba(245,158,11,0.25),rgba(146,64,14,0.3));color:#fbbf24;border-radius:9999px;padding:4px 10px;font-size:10px;font-weight:800;font-family:monospace;letter-spacing:.06em;box-shadow:inset 0 1px 0 rgba(255,255,255,0.18)}',
-    '.tl-status-active{border:1px solid rgba(16,185,129,0.55);background:linear-gradient(180deg,rgba(16,185,129,0.25),rgba(6,95,70,0.3));color:#34d399;border-radius:9999px;padding:4px 10px;font-size:10px;font-weight:800;font-family:monospace;letter-spacing:.06em;box-shadow:inset 0 1px 0 rgba(255,255,255,0.18)}',
-    '.tl-min-btn{width:28px;height:28px;border-radius:9999px;border:1px solid rgba(255,255,255,0.16);background:linear-gradient(180deg,#162646,#0a1326);color:#e2e8f0;font-size:14px;font-weight:700;cursor:pointer;display:flex;align-items:center;justify-content:center;box-shadow:0 2px 0 #040812,inset 0 1px 0 rgba(255,255,255,0.18)}',
+    '.tl-status-locked{border:1px solid rgba(245,158,11,0.55);background:linear-gradient(180deg,rgba(245,158,11,0.25),rgba(146,64,14,0.3));color:#fbbf24;border-radius:9999px;padding:2.5px 7px;font-size:8.5px;font-weight:800;font-family:monospace;letter-spacing:.05em;box-shadow:inset 0 1px 0 rgba(255,255,255,0.18)}',
+    '.tl-status-active{border:1px solid rgba(16,185,129,0.55);background:linear-gradient(180deg,rgba(16,185,129,0.25),rgba(6,95,70,0.3));color:#34d399;border-radius:9999px;padding:2.5px 7px;font-size:8.5px;font-weight:800;font-family:monospace;letter-spacing:.05em;box-shadow:inset 0 1px 0 rgba(255,255,255,0.18)}',
+    '.tl-min-btn{width:22px;height:22px;border-radius:9999px;border:1px solid rgba(255,255,255,0.16);background:linear-gradient(180deg,#162646,#0a1326);color:#e2e8f0;font-size:12px;font-weight:700;cursor:pointer;display:flex;align-items:center;justify-content:center;box-shadow:0 2px 0 #040812,inset 0 1px 0 rgba(255,255,255,0.18)}',
     '.tl-min-btn:active{transform:translateY(1px)}',
-    '.tl-body{padding:14px 16px;display:flex;flex-direction:column;gap:14px}',
-    '.tl-gate-card{display:flex;align-items:center;justify-content:space-between;border:1px solid rgba(56,189,248,0.26);background-color:#091326;background-image:radial-gradient(circle at 85% 15%,rgba(34,211,238,0.16),transparent 55%),radial-gradient(circle at 12% 88%,rgba(168,85,247,0.16),transparent 52%),linear-gradient(rgba(148,163,184,0.05) 1px,transparent 1px),linear-gradient(90deg,rgba(148,163,184,0.05) 1px,transparent 1px);background-size:100% 100%,100% 100%,14px 14px,14px 14px;border-radius:15px;padding:11px 14px;box-shadow:inset 0 3px 12px rgba(0,0,0,0.82),inset 0 -1px 0 rgba(103,232,249,0.2),0 1px 0 rgba(255,255,255,0.08)}',
-    '.tl-paste-btn{border:1px solid rgba(34,211,238,0.48);background:linear-gradient(180deg,#143a54,#0a2034);color:#67e8f9;border-radius:8px;padding:4px 10px;font-size:11px;font-weight:700;cursor:pointer;box-shadow:0 2px 0 #040c18,inset 0 1px 0 rgba(255,255,255,0.18)}',
+    '.tl-body{padding:8px 10px;display:flex;flex-direction:column;gap:7px}',
+    '.tl-gate-card{display:flex;align-items:center;justify-content:space-between;border:1px solid rgba(56,189,248,0.26);background-color:#091326;background-image:radial-gradient(circle at 85% 15%,rgba(34,211,238,0.16),transparent 55%),radial-gradient(circle at 12% 88%,rgba(168,85,247,0.16),transparent 52%),linear-gradient(rgba(148,163,184,0.05) 1px,transparent 1px),linear-gradient(90deg,rgba(148,163,184,0.05) 1px,transparent 1px);background-size:100% 100%,100% 100%,12px 12px,12px 12px;border-radius:10px;padding:6px 9px;box-shadow:inset 0 2px 8px rgba(0,0,0,0.82),inset 0 -1px 0 rgba(103,232,249,0.2),0 1px 0 rgba(255,255,255,0.08)}',
+    '.tl-paste-btn{border:1px solid rgba(34,211,238,0.48);background:linear-gradient(180deg,#143a54,#0a2034);color:#67e8f9;border-radius:7px;padding:3px 7px;font-size:9.5px;font-weight:700;cursor:pointer;box-shadow:0 2px 0 #040c18,inset 0 1px 0 rgba(255,255,255,0.18)}',
     '.tl-paste-btn:hover{filter:brightness(1.1)}',
-    '.tl-sq-btn{width:40px;height:40px;border-radius:11px;border:1px solid rgba(103,164,255,0.22);background:linear-gradient(180deg,#152444,#0a1326);color:#e2e8f0;font-size:14px;font-weight:700;cursor:pointer;box-shadow:0 3px 0 #040812,inset 0 1px 0 rgba(255,255,255,0.14);flex-shrink:0}',
+    '.tl-sq-btn{width:32px;height:32px;border-radius:8px;border:1px solid rgba(103,164,255,0.22);background:linear-gradient(180deg,#152444,#0a1326);color:#e2e8f0;font-size:12px;font-weight:700;cursor:pointer;box-shadow:0 2px 0 #040812,inset 0 1px 0 rgba(255,255,255,0.14);flex-shrink:0}',
     '.tl-sq-btn:active{transform:translateY(2px)}',
-    '.tl-key-in{flex:1;min-width:0;height:40px;border-radius:11px;border:1px solid rgba(56,189,248,0.24);background-color:#081124;background-image:linear-gradient(rgba(148,163,184,0.04) 1px,transparent 1px),linear-gradient(90deg,rgba(148,163,184,0.04) 1px,transparent 1px);background-size:12px 12px;color:#fff;text-align:center;font-family:monospace;font-size:12px;padding:0 10px;box-shadow:inset 0 3px 10px rgba(0,0,0,0.8),inset 0 -1px 0 rgba(56,189,248,0.18);outline:none}',
+    '.tl-key-in{flex:1;min-width:0;height:32px;border-radius:8px;border:1px solid rgba(56,189,248,0.24);background-color:#081124;background-image:linear-gradient(rgba(148,163,184,0.04) 1px,transparent 1px),linear-gradient(90deg,rgba(148,163,184,0.04) 1px,transparent 1px);background-size:10px 10px;color:#fff;text-align:center;font-family:monospace;font-size:11px;padding:0 8px;box-shadow:inset 0 2px 8px rgba(0,0,0,0.8),inset 0 -1px 0 rgba(56,189,248,0.18);outline:none}',
     '.tl-key-in:focus{border-color:#22d3ee}',
-    '.tl-grid6{display:grid;grid-template-columns:repeat(6,1fr);gap:6px;margin-top:8px}',
-    '.tl-grid5{display:grid;grid-template-columns:repeat(5,1fr);gap:6px;margin-top:8px}',
-    '.tl-keycap{border:1px solid rgba(103,164,255,0.18);background:linear-gradient(180deg,#142342,#0b152b);color:#e2e8f0;border-radius:11px;padding:8px 0;font-family:monospace;font-size:11px;font-weight:800;cursor:pointer;box-shadow:0 3px 0 #040812,inset 0 1px 0 rgba(255,255,255,0.12);transition:all .14s}',
+    '.tl-grid6{display:grid;grid-template-columns:repeat(6,1fr);gap:4px;margin-top:4px}',
+    '.tl-grid5{display:grid;grid-template-columns:repeat(5,1fr);gap:4px;margin-top:4px}',
+    '.tl-keycap{border:1px solid rgba(103,164,255,0.18);background:linear-gradient(180deg,#142342,#0b152b);color:#e2e8f0;border-radius:8px;padding:5px 0;font-family:monospace;font-size:10px;font-weight:800;cursor:pointer;box-shadow:0 2px 0 #040812,inset 0 1px 0 rgba(255,255,255,0.12);transition:all .14s}',
     '.tl-keycap:hover{border-color:rgba(34,211,238,0.6)}',
-    '.tl-keycap:active{transform:translateY(2px);box-shadow:0 1px 0 #040812}',
-    '.tl-keycap.active{border-color:#67e8f9;background:linear-gradient(180deg,#4be8ff,#0ea5e9);color:#04101f;box-shadow:0 3px 0 #0369a1,0 0 16px rgba(34,211,238,0.45),inset 0 1px 0 rgba(255,255,255,0.45)}',
-    '.tl-keycap.cnt-active{border-color:#c084fc;background:linear-gradient(180deg,#a855f7,#7e22ce);color:#fff;box-shadow:0 3px 0 #581c87,0 0 14px rgba(168,85,247,0.4),inset 0 1px 0 rgba(255,255,255,0.35)}',
-    '.tl-cta{width:100%;border:1px solid rgba(126,243,255,0.75);background:linear-gradient(180deg,#7cf3ff 0%,#34dcfa 48%,#0ea5ce 100%);color:#04101f;border-radius:15px;padding:12px 14px;font-size:13px;font-weight:900;letter-spacing:.04em;cursor:pointer;box-shadow:0 4px 0 #087a99,0 12px 28px rgba(34,211,238,0.4),inset 0 1.5px 0 rgba(255,255,255,0.55)}',
-    '.tl-cta:active{transform:translateY(2px);box-shadow:0 2px 0 #087a99}',
+    '.tl-keycap:active{transform:translateY(1px);box-shadow:0 1px 0 #040812}',
+    '.tl-keycap.active{border-color:#67e8f9;background:linear-gradient(180deg,#4be8ff,#0ea5e9);color:#04101f;box-shadow:0 2px 0 #0369a1,0 0 12px rgba(34,211,238,0.45),inset 0 1px 0 rgba(255,255,255,0.45)}',
+    '.tl-keycap.cnt-active{border-color:#c084fc;background:linear-gradient(180deg,#a855f7,#7e22ce);color:#fff;box-shadow:0 2px 0 #581c87,0 0 10px rgba(168,85,247,0.4),inset 0 1px 0 rgba(255,255,255,0.35)}',
+    '.tl-cta{width:100%;border:1px solid rgba(126,243,255,0.75);background:linear-gradient(180deg,#7cf3ff 0%,#34dcfa 48%,#0ea5ce 100%);color:#04101f;border-radius:11px;padding:8px 10px;font-size:11px;font-weight:900;letter-spacing:.03em;cursor:pointer;box-shadow:0 3px 0 #087a99,0 8px 18px rgba(34,211,238,0.35),inset 0 1px 0 rgba(255,255,255,0.55)}',
+    '.tl-cta:active{transform:translateY(2px);box-shadow:0 1px 0 #087a99}',
     '.tl-cta:disabled{opacity:.5;cursor:not-allowed}',
-    '.tl-ftr{border-top:1px solid rgba(255,255,255,0.1);background:linear-gradient(180deg,rgba(8,15,32,0.85),rgba(5,9,20,0.95));padding:10px;text-align:center;font-family:monospace;font-size:10px;font-weight:700;letter-spacing:.18em;color:#8ab4e8}',
+    '.tl-ftr{border-top:1px solid rgba(255,255,255,0.1);background:linear-gradient(180deg,rgba(8,15,32,0.85),rgba(5,9,20,0.95));padding:5px;text-align:center;font-family:monospace;font-size:8.5px;font-weight:700;letter-spacing:.16em;color:#8ab4e8}',
     '#tl-laser{position:fixed;left:0;right:0;top:0;height:4px;background:linear-gradient(90deg,transparent,#22d3ee,#a855f7,#22d3ee,transparent);box-shadow:0 0 24px 6px rgba(34,211,238,0.75);display:none;pointer-events:none;z-index:2147483647}',
     '@keyframes tlSweep{0%{transform:translateY(-20px);opacity:0}10%{opacity:1}90%{opacity:1}100%{transform:translateY(100vh);opacity:0}}',
     '#tl-laser.run{display:block;animation:tlSweep 2s ease-in-out forwards}',
-    '#tl-popup{position:fixed;left:50%;top:50%;transform:translate(-50%,-50%);min-width:290px;padding:22px 26px;border-radius:18px;background:linear-gradient(160deg,#132242,#081022);border:2px solid #22d3ee;box-shadow:0 25px 60px rgba(0,0,0,0.88),inset 0 1px 0 rgba(255,255,255,0.2);text-align:center;pointer-events:auto;display:none;animation:tlPopIn .22s cubic-bezier(0.22,1,0.36,1) both;overflow:hidden}'
+    '#tl-popup{position:fixed;left:50%;top:50%;transform:translate(-50%,-50%);min-width:250px;padding:16px 20px;border-radius:16px;background:linear-gradient(160deg,#132242,#081022);border:2px solid #22d3ee;box-shadow:0 20px 50px rgba(0,0,0,0.88),inset 0 1px 0 rgba(255,255,255,0.2);text-align:center;pointer-events:auto;display:none;animation:tlPopIn .22s cubic-bezier(0.22,1,0.36,1) both;overflow:hidden}'
   ].join('');
   document.head.appendChild(style);
 
@@ -932,17 +933,16 @@ export function generateStandaloneBotCode(
     var hdrHtml =
       '<div class="tl-prism"></div>' +
       '<div class="tl-hdr">' +
-        '<div style="display:flex;align-items:center;gap:10px;min-width:0">' +
+        '<div style="display:flex;align-items:center;gap:6px;min-width:0">' +
           '<div class="tl-logo-box">' + HEADER_LOGO_HTML + '</div>' +
           '<div style="min-width:0">' +
-            '<div style="display:flex;align-items:center;gap:6px">' +
-              '<span style="font-size:14px;font-weight:800;color:#fff;letter-spacing:-0.02em;text-shadow:0 1px 2px rgba(0,0,0,0.8)">TRADE <span style="color:#22d3ee">LENS</span></span>' +
+            '<div style="display:flex;align-items:center;gap:4px">' +
+              '<span style="font-size:11.5px;font-weight:800;color:#fff;letter-spacing:-0.02em;text-shadow:0 1px 2px rgba(0,0,0,0.8);white-space:nowrap">TRADE <span style="color:#22d3ee">LENS</span></span>' +
               '<span class="tl-bot-pill">BOT</span>' +
             '</div>' +
-            '<div style="font-family:monospace;font-size:9px;font-weight:700;letter-spacing:.14em;color:#8ab4e8;margin-top:2px">TRADELENS 3D ENGINE</div>' +
           '</div>' +
         '</div>' +
-        '<div style="display:flex;align-items:center;gap:6px;flex-shrink:0">' +
+        '<div style="display:flex;align-items:center;gap:4px;flex-shrink:0">' +
           '<button id="tl-snd" class="tl-pill-btn">' + (state.soundEnabled ? 'STD' : 'MUTE') + '</button>' +
           '<span class="' + (state.unlocked ? 'tl-status-active' : 'tl-status-locked') + '">' + (state.unlocked ? 'ACTIVE' : 'LOCKED') + '</span>' +
           '<button id="tl-min" class="tl-min-btn">—</button>' +
@@ -952,17 +952,11 @@ export function generateStandaloneBotCode(
     var leftStr = state.unlocked ? formatLeft(state.expiresAt - Date.now()) : '1-Device Lock';
     var gateCardHtml =
       '<div class="tl-gate-card">' +
-        '<div>' +
-          '<div style="font-family:monospace;font-size:9px;font-weight:700;letter-spacing:.12em;color:#8ab4e8">BOT ENGINE</div>' +
-          '<div style="font-size:14px;font-weight:800;color:#22d3ee;margin-top:2px;text-shadow:0 0 8px rgba(34,211,238,0.35)">TRADE LENS</div>' +
+        '<div style="display:flex;align-items:center;gap:5px">' +
+          '<span style="display:inline-block;width:6px;height:6px;border-radius:9999px;background:' + (state.unlocked ? '#10b981' : '#60a5fa') + '"></span>' +
+          '<span style="font-size:11px;font-weight:800;color:#22d3ee;text-shadow:0 0 6px rgba(34,211,238,0.3)">' + (state.unlocked ? 'SESSION LIVE' : 'LICENSE GATE') + '</span>' +
         '</div>' +
-        '<div style="text-align:right">' +
-          '<div style="font-family:monospace;font-size:9px;font-weight:700;letter-spacing:.12em;color:#8ab4e8">' +
-            '<span style="display:inline-block;width:6px;height:6px;border-radius:9999px;background:' + (state.unlocked ? '#10b981' : '#60a5fa') + ';margin-right:5px"></span>' +
-            (state.unlocked ? 'SESSION LIVE' : 'LICENSE GATE') +
-          '</div>' +
-          '<div id="tl-timer" style="font-family:monospace;font-size:12px;font-weight:800;color:' + (state.unlocked ? '#34d399' : '#fff') + ';margin-top:2px">' + leftStr + '</div>' +
-        '</div>' +
+        '<div id="tl-timer" style="font-family:monospace;font-size:11px;font-weight:800;color:' + (state.unlocked ? '#34d399' : '#fff') + '">' + leftStr + '</div>' +
       '</div>';
 
     var tfHtml = TIMEFRAMES.map(function (tf) {
@@ -976,20 +970,20 @@ export function generateStandaloneBotCode(
           gateCardHtml +
           '<div>' +
             '<div style="display:flex;align-items:center;justify-content:space-between">' +
-              '<span style="font-family:monospace;font-size:10px;font-weight:700;letter-spacing:.1em;color:#8ea4c8">LICENCE KEY (1-USE)</span>' +
-              '<button id="tl-paste-top" class="tl-paste-btn">Paste Licence</button>' +
+              '<span style="font-family:monospace;font-size:9px;font-weight:700;letter-spacing:.08em;color:#8ea4c8">LICENCE KEY (1-USE)</span>' +
+              '<button id="tl-paste-top" class="tl-paste-btn">Paste Key</button>' +
             '</div>' +
-            '<div style="display:flex;align-items:center;gap:8px;margin-top:8px">' +
+            '<div style="display:flex;align-items:center;gap:5px;margin-top:5px">' +
               '<button id="tl-clr" class="tl-sq-btn" title="Clear">✕</button>' +
-              '<input id="tl-key-in" class="tl-key-in" type="text" value="' + state.keyInput.replace(/"/g, '&quot;') + '" placeholder="Enter or paste pass key"/>' +
+              '<input id="tl-key-in" class="tl-key-in" type="text" value="' + state.keyInput.replace(/"/g, '&quot;') + '" placeholder="Pass key"/>' +
               '<button id="tl-copy-in" class="tl-sq-btn" title="Paste / Copy">📋</button>' +
             '</div>' +
-            (state.errorMsg ? '<div id="tl-err" style="font-size:11px;font-weight:700;color:#ef4444;text-align:center;margin-top:6px">' + state.errorMsg + '</div>' : '<div id="tl-err"></div>') +
+            (state.errorMsg ? '<div id="tl-err" style="font-size:10px;font-weight:700;color:#ef4444;text-align:center;margin-top:4px">' + state.errorMsg + '</div>' : '<div id="tl-err"></div>') +
           '</div>' +
           '<div>' +
             '<div style="display:flex;align-items:center;justify-content:space-between">' +
-              '<span style="font-family:monospace;font-size:10px;font-weight:700;letter-spacing:.1em;color:#8ea4c8">DURATION (SECONDS)</span>' +
-              '<span style="font-family:monospace;font-size:10px;font-weight:800;color:#22d3ee">[' + state.timeframe.toUpperCase() + ' READY]</span>' +
+              '<span style="font-family:monospace;font-size:9px;font-weight:700;letter-spacing:.08em;color:#8ea4c8">DURATION</span>' +
+              '<span style="font-family:monospace;font-size:9px;font-weight:800;color:#22d3ee">[' + state.timeframe.toUpperCase() + ']</span>' +
             '</div>' +
             '<div class="tl-grid6">' + tfHtml + '</div>' +
           '</div>' +
@@ -1001,7 +995,7 @@ export function generateStandaloneBotCode(
       var msgHtml = state.chatMessages.map(function (m) {
         var isUsr = m.sender === 'user';
         return '<div style="display:flex;justify-content:' + (isUsr ? 'flex-end' : 'flex-start') + '">' +
-          '<div style="max-width:88%;border-radius:11px;padding:7px 10px;font-size:11px;line-height:1.45;' +
+          '<div style="max-width:90%;border-radius:8px;padding:5px 8px;font-size:10px;line-height:1.38;' +
             (isUsr
               ? 'background:linear-gradient(180deg,#0ea5e9,#0284c7);color:#fff;font-weight:600'
               : 'background:#0f1d38;border:1px solid rgba(34,211,238,0.28);color:#f1f5f9') +
@@ -1009,50 +1003,50 @@ export function generateStandaloneBotCode(
         '</div>';
       }).join('');
       if (state.talkThinking) {
-        msgHtml += '<div style="display:flex;justify-content:flex-start"><div style="border-radius:11px;padding:7px 10px;font-size:11px;background:#0f1d38;border:1px solid rgba(34,211,238,0.3);color:#67e8f9;font-weight:700">Gemini ভাবছে...</div></div>';
+        msgHtml += '<div style="display:flex;justify-content:flex-start"><div style="border-radius:8px;padding:5px 8px;font-size:10px;background:#0f1d38;border:1px solid rgba(34,211,238,0.3);color:#67e8f9;font-weight:700">Gemini ভাবছে...</div></div>';
       }
 
       bodyHtml =
         '<div class="tl-body">' +
           '<div style="display:flex;align-items:center;justify-content:space-between">' +
-            '<span style="font-family:monospace;font-size:11px;font-weight:800;color:#22d3ee">কথা বলুন · GEMINI লাইভ</span>' +
-            '<button id="tl-talk-back" class="tl-pill-btn">← ট্রেড প্যানেল</button>' +
+            '<span style="font-family:monospace;font-size:9.5px;font-weight:800;color:#22d3ee">কথা বলুন · GEMINI লাইভ</span>' +
+            '<button id="tl-talk-back" class="tl-pill-btn">← প্যানেল</button>' +
           '</div>' +
-          '<div style="border-radius:12px;padding:9px 10px;border:1px solid ' + (isLiveTalk ? 'rgba(34,211,238,0.55)' : 'rgba(255,255,255,0.14)') + ';background:' + (isLiveTalk ? 'linear-gradient(90deg,#0b2342,#131d44,#1d123b)' : '#080f1f') + '">' +
-            '<div style="display:flex;align-items:center;justify-content:space-between;gap:8px">' +
+          '<div style="border-radius:10px;padding:6px 8px;border:1px solid ' + (isLiveTalk ? 'rgba(34,211,238,0.55)' : 'rgba(255,255,255,0.14)') + ';background:' + (isLiveTalk ? 'linear-gradient(90deg,#0b2342,#131d44,#1d123b)' : '#080f1f') + '">' +
+            '<div style="display:flex;align-items:center;justify-content:space-between;gap:5px">' +
               '<div style="min-width:0">' +
-                '<div id="tl-talk-status" style="font-size:11px;font-weight:800;color:#fff">' + (isLiveTalk ? '🎙️ Gemini লাইভ চালু · ' + state.talkSeconds + ' সেকেন্ড' : '🔇 অটো মিউট (১০ সেকেন্ড শেষ)') + '</div>' +
-                '<div style="font-size:9px;font-weight:600;color:#8ab4e8;margin-top:2px">শুধু ট্রেডিং নিয়েই কথা বলে</div>' +
+                '<div id="tl-talk-status" style="font-size:10px;font-weight:800;color:#fff;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">' + (isLiveTalk ? '🎙️ লাইভ · ' + state.talkSeconds + ' সে.' : '🔇 অটো মিউট (১০সে)') + '</div>' +
+                '<div style="font-size:8.5px;font-weight:600;color:#8ab4e8;margin-top:1px">শুধু ট্রেডিং নিয়ে কথা</div>' +
               '</div>' +
               '<button id="tl-talk-toggle" class="tl-paste-btn" style="flex-shrink:0;' + (isLiveTalk ? 'background:rgba(239,68,68,0.2);border-color:rgba(239,68,68,0.6);color:#fca5a5' : 'background:linear-gradient(180deg,#38bdf8,#0284c7);color:#04101f;border-color:#67e8f9') + '">' +
-                (isLiveTalk ? 'মিউট (' + state.talkSeconds + 's)' : 'আবার অন করুন (১০সে)') +
+                (isLiveTalk ? 'মিউট (' + state.talkSeconds + 's)' : 'অন করুন (১০সে)') +
               '</button>' +
             '</div>' +
-            '<div style="margin-top:7px;height:5px;width:100%;border-radius:9999px;background:rgba(0,0,0,0.45);overflow:hidden">' +
+            '<div style="margin-top:5px;height:4px;width:100%;border-radius:9999px;background:rgba(0,0,0,0.45);overflow:hidden">' +
               '<div id="tl-talk-bar" style="height:100%;width:' + talkPct + '%;background:' + (isLiveTalk ? 'linear-gradient(90deg,#22d3ee,#a855f7)' : '#334155') + ';transition:width .25s"></div>' +
             '</div>' +
           '</div>' +
           (state.lastTrade
-            ? '<div style="display:flex;align-items:center;justify-content:space-between;gap:8px;padding:8px 10px;border-radius:11px;background:#081327;border:1px solid rgba(34,211,238,0.3);font-size:11px">' +
+            ? '<div style="display:flex;align-items:center;justify-content:space-between;gap:5px;padding:5px 8px;border-radius:9px;background:#081327;border:1px solid rgba(34,211,238,0.3);font-size:9.5px">' +
                 '<div style="min-width:0">' +
-                  '<div style="font-family:monospace;font-size:10px;color:#94a3b8">' + state.lastTrade.direction + ' · ' + state.lastTrade.timeframe + ' · RSI ' + state.lastTrade.rsi + '</div>' +
-                  '<div style="font-weight:800;color:#22d3ee;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">কারণ: ' + state.lastTrade.reason3Words + '</div>' +
+                  '<div style="font-family:monospace;font-size:8.5px;color:#94a3b8">' + state.lastTrade.direction + ' · ' + state.lastTrade.timeframe + ' · RSI ' + state.lastTrade.rsi + '</div>' +
+                  '<div style="font-weight:800;color:#22d3ee;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">' + state.lastTrade.reason3Words + '</div>' +
                 '</div>' +
-                '<button id="tl-hear-reason" class="tl-paste-btn" style="flex-shrink:0" ' + (isLiveTalk ? '' : 'disabled') + '>🔊 শুনুন</button>' +
+                '<button id="tl-hear-reason" class="tl-paste-btn" style="flex-shrink:0" ' + (isLiveTalk ? '' : 'disabled') + '>🔊</button>' +
               '</div>'
             : '') +
-          '<div style="display:flex;flex-wrap:wrap;gap:6px">' +
-            '<button class="tl-pill-btn tl-qchip" data-q="কেন এই ট্রেড নিলে?" ' + (isLiveTalk && !state.talkThinking ? '' : 'disabled') + ' style="border-color:rgba(168,85,247,0.45);background:#1a1336;color:#e9d5ff">কেন এই ট্রেড নিলে?</button>' +
-            '<button class="tl-pill-btn tl-qchip" data-q="মার্কেট ট্রেন্ড কী?" ' + (isLiveTalk && !state.talkThinking ? '' : 'disabled') + ' style="border-color:rgba(168,85,247,0.45);background:#1a1336;color:#e9d5ff">মার্কেট ট্রেন্ড কী?</button>' +
-            '<button class="tl-pill-btn tl-qchip" data-q="রিস্ক ম্যানেজমেন্ট বলো" ' + (isLiveTalk && !state.talkThinking ? '' : 'disabled') + ' style="border-color:rgba(168,85,247,0.45);background:#1a1336;color:#e9d5ff">রিস্ক ম্যানেজমেন্ট বলো</button>' +
+          '<div style="display:flex;flex-wrap:wrap;gap:4px">' +
+            '<button class="tl-pill-btn tl-qchip" data-q="কেন এই ট্রেড নিলে?" ' + (isLiveTalk && !state.talkThinking ? '' : 'disabled') + ' style="border-color:rgba(168,85,247,0.45);background:#1a1336;color:#e9d5ff">কেন এই ট্রেড?</button>' +
+            '<button class="tl-pill-btn tl-qchip" data-q="মার্কেট ট্রেন্ড কী?" ' + (isLiveTalk && !state.talkThinking ? '' : 'disabled') + ' style="border-color:rgba(168,85,247,0.45);background:#1a1336;color:#e9d5ff">ট্রেন্ড কী?</button>' +
+            '<button class="tl-pill-btn tl-qchip" data-q="রিস্ক ম্যানেজমেন্ট বলো" ' + (isLiveTalk && !state.talkThinking ? '' : 'disabled') + ' style="border-color:rgba(168,85,247,0.45);background:#1a1336;color:#e9d5ff">রিস্ক টিপস</button>' +
           '</div>' +
-          '<div id="tl-chat-box" style="height:138px;overflow-y:auto;display:flex;flex-direction:column;gap:7px;padding:9px;border-radius:12px;background:#060c19;border:1px solid rgba(255,255,255,0.1);box-shadow:inset 0 2px 8px rgba(0,0,0,0.75)">' + msgHtml + '</div>' +
-          (state.talkError ? '<div style="font-size:10px;font-weight:700;color:#fca5a5;text-align:center">' + state.talkError + '</div>' : '') +
-          (state.micNote ? '<div style="font-size:10px;font-weight:700;color:#fbbf24;text-align:center">' + state.micNote + '</div>' : '') +
-          '<div style="display:flex;align-items:center;gap:6px">' +
-            '<button id="tl-mic-btn" class="tl-sq-btn" title="মাইক / অন" style="width:36px;height:36px;' + (isLiveTalk && state.micListening ? 'background:#ef4444;border-color:#ef4444;color:#fff' : isLiveTalk ? 'color:#22d3ee;border-color:rgba(34,211,238,0.55)' : 'color:#94a3b8;border-color:rgba(148,163,184,0.25)') + '">' + (isLiveTalk && state.micListening ? '⏹' : '🎤') + '</button>' +
-            '<input id="tl-chat-in" class="tl-key-in" style="height:36px;text-align:left;font-family:inherit" type="text" ' + (isLiveTalk && !state.talkThinking ? '' : 'disabled') + ' value="' + (state.chatInput || '').replace(/"/g, '&quot;') + '" placeholder="' + (!isLiveTalk ? 'মিউট আছে — আবার অন করুন (১০সে)' : state.micListening ? 'শুনছি (' + state.talkSeconds + 's)... কথা বলুন' : 'ট্রেডিং নিয়ে প্রশ্ন লিখুন বা বলুন...') + '"/>' +
-            '<button id="tl-chat-send" class="tl-sq-btn" ' + (isLiveTalk && !state.talkThinking ? '' : 'disabled') + ' style="width:36px;height:36px;background:linear-gradient(180deg,#38bdf8,#0284c7);color:#04101f;border-color:#67e8f9">➤</button>' +
+          '<div id="tl-chat-box" style="height:92px;overflow-y:auto;display:flex;flex-direction:column;gap:5px;padding:6px;border-radius:9px;background:#060c19;border:1px solid rgba(255,255,255,0.1);box-shadow:inset 0 2px 6px rgba(0,0,0,0.75)">' + msgHtml + '</div>' +
+          (state.talkError ? '<div style="font-size:9px;font-weight:700;color:#fca5a5;text-align:center">' + state.talkError + '</div>' : '') +
+          (state.micNote ? '<div style="font-size:9px;font-weight:700;color:#fbbf24;text-align:center">' + state.micNote + '</div>' : '') +
+          '<div style="display:flex;align-items:center;gap:4px">' +
+            '<button id="tl-mic-btn" class="tl-sq-btn" title="মাইক / অন" style="width:30px;height:30px;' + (isLiveTalk && state.micListening ? 'background:#ef4444;border-color:#ef4444;color:#fff' : isLiveTalk ? 'color:#22d3ee;border-color:rgba(34,211,238,0.55)' : 'color:#94a3b8;border-color:rgba(148,163,184,0.25)') + '">' + (isLiveTalk && state.micListening ? '⏹' : '🎤') + '</button>' +
+            '<input id="tl-chat-in" class="tl-key-in" style="height:30px;text-align:left;font-family:inherit;font-size:10px" type="text" ' + (isLiveTalk && !state.talkThinking ? '' : 'disabled') + ' value="' + (state.chatInput || '').replace(/"/g, '&quot;') + '" placeholder="' + (!isLiveTalk ? 'মিউট — অন করুন' : state.micListening ? 'শুনছি (' + state.talkSeconds + 's)...' : 'ট্রেডিং প্রশ্ন...') + '"/>' +
+            '<button id="tl-chat-send" class="tl-sq-btn" ' + (isLiveTalk && !state.talkThinking ? '' : 'disabled') + ' style="width:30px;height:30px;background:linear-gradient(180deg,#38bdf8,#0284c7);color:#04101f;border-color:#67e8f9">➤</button>' +
           '</div>' +
         '</div>';
     } else {
@@ -1063,41 +1057,40 @@ export function generateStandaloneBotCode(
       bodyHtml =
         '<div class="tl-body">' +
           gateCardHtml +
-          '<div style="display:grid;grid-template-columns:1fr 1fr;gap:6px;background:#081124;border:1px solid rgba(56,189,248,0.22);border-radius:12px;padding:4px;box-shadow:inset 0 2px 8px rgba(0,0,0,0.75)">' +
-            '<button id="tl-auto-on" style="border:none;border-radius:9px;padding:7px;font-size:11px;font-weight:800;cursor:pointer;' + (state.autoTrade ? 'background:linear-gradient(180deg,#34d399,#10b981);color:#04101f;box-shadow:0 2px 0 #047857' : 'background:transparent;color:#94a3b8') + '">অটো ট্রেড: ON</button>' +
-            '<button id="tl-auto-off" style="border:none;border-radius:9px;padding:7px;font-size:11px;font-weight:800;cursor:pointer;' + (!state.autoTrade ? 'background:linear-gradient(180deg,#c084fc,#9333ea);color:#fff;box-shadow:0 2px 0 #581c87' : 'background:transparent;color:#94a3b8') + '">অটো ট্রেড: OFF</button>' +
+          '<div style="display:grid;grid-template-columns:1fr 1fr;gap:4px;background:#081124;border:1px solid rgba(56,189,248,0.22);border-radius:9px;padding:3px;box-shadow:inset 0 2px 6px rgba(0,0,0,0.75)">' +
+            '<button id="tl-auto-on" style="border:none;border-radius:6px;padding:4.5px;font-size:10px;font-weight:800;cursor:pointer;' + (state.autoTrade ? 'background:linear-gradient(180deg,#34d399,#10b981);color:#04101f;box-shadow:0 2px 0 #047857' : 'background:transparent;color:#94a3b8') + '">অটো: ON</button>' +
+            '<button id="tl-auto-off" style="border:none;border-radius:6px;padding:4.5px;font-size:10px;font-weight:800;cursor:pointer;' + (!state.autoTrade ? 'background:linear-gradient(180deg,#c084fc,#9333ea);color:#fff;box-shadow:0 2px 0 #581c87' : 'background:transparent;color:#94a3b8') + '">অটো: OFF</button>' +
           '</div>' +
           '<div>' +
             '<div style="display:flex;align-items:center;justify-content:space-between">' +
-              '<span style="font-family:monospace;font-size:10px;font-weight:700;letter-spacing:.1em;color:#8ea4c8">DURATION (SECONDS)</span>' +
-              '<span style="font-family:monospace;font-size:10px;font-weight:800;color:#22d3ee">[' + state.timeframe.toUpperCase() + ' READY]</span>' +
+              '<span style="font-family:monospace;font-size:9px;font-weight:700;letter-spacing:.08em;color:#8ea4c8">DURATION</span>' +
+              '<span style="font-family:monospace;font-size:9px;font-weight:800;color:#22d3ee">[' + state.timeframe.toUpperCase() + ']</span>' +
             '</div>' +
             '<div class="tl-grid6">' + tfHtml + '</div>' +
           '</div>' +
           '<div>' +
             '<div style="display:flex;align-items:center;justify-content:space-between">' +
-              '<span style="font-family:monospace;font-size:10px;font-weight:700;letter-spacing:.1em;color:#8ea4c8">২. ট্রেড সংখ্যা (১-৫)</span>' +
-              '<span style="font-family:monospace;font-size:10px;font-weight:800;color:#a855f7">[' + state.tradeCount + 'x]</span>' +
+              '<span style="font-family:monospace;font-size:9px;font-weight:700;letter-spacing:.08em;color:#8ea4c8">ট্রেড সংখ্যা (১-৫)</span>' +
+              '<span style="font-family:monospace;font-size:9px;font-weight:800;color:#a855f7">[' + state.tradeCount + 'x]</span>' +
             '</div>' +
             '<div class="tl-grid5">' + cntHtml + '</div>' +
           '</div>' +
           (state.lastTrade
-            ? '<div style="display:flex;align-items:center;justify-content:space-between;gap:8px;padding:8px 11px;border-radius:12px;background:#081529;border:1px solid rgba(34,211,238,0.3);font-size:11px">' +
+            ? '<div style="display:flex;align-items:center;justify-content:space-between;gap:6px;padding:5px 8px;border-radius:9px;background:#081529;border:1px solid rgba(34,211,238,0.3);font-size:9.5px">' +
                 '<div style="min-width:0">' +
-                  '<div style="font-size:9px;font-weight:600;color:#94a3b8">আমরা এই ট্রেডটা এইজন্য নিছি:</div>' +
                   '<div style="font-weight:800;color:#22d3ee;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">' + state.lastTrade.direction + ' · ' + state.lastTrade.reason3Words + '</div>' +
                 '</div>' +
-                '<span style="font-family:monospace;font-size:10px;font-weight:800;color:#34d399;flex-shrink:0">' + state.lastTrade.confidence + '%</span>' +
+                '<span style="font-family:monospace;font-size:9.5px;font-weight:800;color:#34d399;flex-shrink:0">' + state.lastTrade.confidence + '%</span>' +
               '</div>'
             : '') +
           (state.cooldown > 0
-            ? '<div style="padding:8px;border-radius:10px;background:rgba(168,85,247,0.16);border:1px solid rgba(168,85,247,0.45);font-size:11px;font-weight:700;text-align:center;font-family:monospace;color:#e9d5ff">কুলডাউন: ' + state.cooldown + 's অপেক্ষা করুন</div>'
+            ? '<div style="padding:5px;border-radius:8px;background:rgba(168,85,247,0.16);border:1px solid rgba(168,85,247,0.45);font-size:10px;font-weight:700;text-align:center;font-family:monospace;color:#e9d5ff">কুলডাউন: ' + state.cooldown + 's</div>'
             : '') +
-          '<div style="display:flex;align-items:center;gap:8px">' +
-            '<button id="tl-exec" class="tl-cta" style="flex:1;padding:11px 10px;font-size:12px" ' + (state.scanning || state.cooldown > 0 ? 'disabled' : '') + '>' +
+          '<div style="display:flex;align-items:center;gap:5px">' +
+            '<button id="tl-exec" class="tl-cta" style="flex:1;padding:8px 8px;font-size:10.5px" ' + (state.scanning || state.cooldown > 0 ? 'disabled' : '') + '>' +
               (state.scanning ? 'SCANNING...' : state.cooldown > 0 ? 'WAIT ' + state.cooldown + 'S' : '⚡ SCAN (' + state.timeframe.toUpperCase() + '·' + state.tradeCount + 'X)') +
             '</button>' +
-            '<button id="tl-talk-open" style="flex-shrink:0;border:1px solid rgba(192,132,252,0.65);background:linear-gradient(180deg,#a855f7,#7e22ce);color:#fff;border-radius:15px;padding:11px 13px;font-size:12px;font-weight:900;cursor:pointer;box-shadow:0 4px 0 #581c87,0 8px 20px rgba(168,85,247,0.35);white-space:nowrap">💬 কথা বলুন</button>' +
+            '<button id="tl-talk-open" style="flex-shrink:0;border:1px solid rgba(192,132,252,0.65);background:linear-gradient(180deg,#a855f7,#7e22ce);color:#fff;border-radius:11px;padding:8px 10px;font-size:10.5px;font-weight:900;cursor:pointer;box-shadow:0 3px 0 #581c87,0 6px 14px rgba(168,85,247,0.35);white-space:nowrap">💬 কথা বলুন</button>' +
           '</div>' +
         '</div>';
     }
@@ -1405,10 +1398,10 @@ export function generateStandaloneBotCode(
     orb.style.left = clampedX + 'px';
     orb.style.top = clampedY + 'px';
     orb.style.bottom = 'auto';
-    var pw = Math.min(372, window.innerWidth - 20);
-    panel.style.left = Math.max(10, Math.min(window.innerWidth - pw - 10, clampedX - pw + 64)) + 'px';
-    panel.style.top = clampedY > window.innerHeight / 2 ? 'auto' : (clampedY + 74) + 'px';
-    panel.style.bottom = clampedY > window.innerHeight / 2 ? (window.innerHeight - clampedY + 12) + 'px' : 'auto';
+    var pw = Math.min(264, window.innerWidth - 16);
+    panel.style.left = Math.max(8, Math.min(window.innerWidth - pw - 8, clampedX - pw + 64)) + 'px';
+    panel.style.top = clampedY > window.innerHeight / 2 ? 'auto' : (clampedY + 72) + 'px';
+    panel.style.bottom = clampedY > window.innerHeight / 2 ? (window.innerHeight - clampedY + 10) + 'px' : 'auto';
   }
   applyPos(origLeft, origTop);
 

@@ -194,38 +194,44 @@ export const LiveBotTalkPanel: React.FC<LiveBotTalkPanelProps> = ({
   const progressPct = Math.max(0, Math.min(100, (talkSecondsLeft / 10) * 100));
 
   return (
-    <div className="space-y-2.5">
+    <div className={compact ? 'space-y-1.5' : 'space-y-2.5'}>
       {/* Gemini-Style 10s Live Voice Gate Banner */}
       <div
-        className={`rounded-xl border p-2.5 transition-colors ${
+        className={`rounded-xl border ${compact ? 'p-1.5' : 'p-2.5'} transition-colors ${
           isLive
             ? 'border-[#22d3ee]/60 bg-gradient-to-r from-[#0b2342] via-[#131d44] to-[#1d123b]'
             : 'border-white/15 bg-[#080f1f]'
         }`}
       >
-        <div className="flex items-center justify-between gap-2">
-          <div className="flex min-w-0 items-center gap-2">
+        <div className="flex items-center justify-between gap-1.5">
+          <div className="flex min-w-0 items-center gap-1.5">
             <span
-              className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-full border ${
+              className={`flex ${compact ? 'h-6 w-6' : 'h-7 w-7'} shrink-0 items-center justify-center rounded-full border ${
                 isLive
-                  ? 'animate-pulse border-[#22d3ee] bg-[#22d3ee]/20 text-[#22d3ee] shadow-[0_0_14px_rgba(34,211,238,0.5)]'
+                  ? 'animate-pulse border-[#22d3ee] bg-[#22d3ee]/20 text-[#22d3ee] shadow-[0_0_12px_rgba(34,211,238,0.5)]'
                   : 'border-slate-600 bg-slate-800/70 text-slate-400'
               }`}
             >
-              {isLive ? <Mic className="h-3.5 w-3.5" /> : <VolumeX className="h-3.5 w-3.5" />}
+              {isLive ? <Mic className="h-3 w-3" /> : <VolumeX className="h-3 w-3" />}
             </span>
             <div className="min-w-0">
-              <p className="truncate text-[11px] font-extrabold text-white">
+              <p className={`truncate ${compact ? 'text-[10px]' : 'text-[11px]'} font-extrabold text-white`}>
                 {isLive
                   ? lang === 'bn'
-                    ? `Gemini লাইভ চালু · ${talkSecondsLeft} সেকেন্ড বাকি`
+                    ? compact
+                      ? `লাইভ · ${talkSecondsLeft} সে.`
+                      : `Gemini লাইভ চালু · ${talkSecondsLeft} সেকেন্ড বাকি`
+                    : compact
+                    ? `Live · ${talkSecondsLeft}s`
                     : `Gemini Live Active · ${talkSecondsLeft}s left`
                   : lang === 'bn'
-                  ? 'অটো মিউট হয়েছে (১০ সেকেন্ড শেষ)'
-                  : 'Auto-Muted (10s window ended)'}
+                  ? compact
+                    ? 'অটো মিউট (১০সে)'
+                    : 'অটো মিউট হয়েছে (১০ সেকেন্ড শেষ)'
+                  : 'Auto-Muted (10s)'}
               </p>
-              <p className="flex items-center gap-1 text-[9px] font-semibold text-[#8ab4e8]">
-                <ShieldCheck className="h-3 w-3 shrink-0 text-[#34d399]" />
+              <p className={`flex items-center gap-1 ${compact ? 'text-[8.5px]' : 'text-[9px]'} font-semibold text-[#8ab4e8]`}>
+                <ShieldCheck className="h-2.5 w-2.5 shrink-0 text-[#34d399]" />
                 <span className="truncate">
                   {lang === 'bn'
                     ? 'শুধু ট্রেডিং নিয়েই কথা বলে'
@@ -238,27 +244,31 @@ export const LiveBotTalkPanel: React.FC<LiveBotTalkPanelProps> = ({
           <button
             type="button"
             onClick={handleToggleLiveSession}
-            className={`inline-flex shrink-0 items-center gap-1 rounded-lg border px-2.5 py-1.5 text-[10px] font-extrabold whitespace-nowrap transition-transform active:translate-y-0.5 ${
+            className={`inline-flex shrink-0 items-center gap-1 rounded-lg border ${
+              compact ? 'px-2 py-1 text-[9px]' : 'px-2.5 py-1.5 text-[10px]'
+            } font-extrabold whitespace-nowrap transition-transform active:translate-y-0.5 ${
               isLive
                 ? 'border-[#ef4444]/60 bg-[#ef4444]/20 text-[#fca5a5] hover:bg-[#ef4444]/30'
                 : 'border-[#67e8f9]/70 bg-gradient-to-b from-[#38bdf8] to-[#0284c7] text-[#04101f] shadow-[0_2px_0_#0369a1]'
             }`}
           >
-            <Power className="h-3 w-3" />
+            <Power className="h-2.5 w-2.5" />
             <span>
               {isLive
                 ? lang === 'bn'
                   ? `মিউট (${talkSecondsLeft}s)`
                   : `Mute (${talkSecondsLeft}s)`
                 : lang === 'bn'
-                ? 'আবার অন করুন (১০সে)'
+                ? compact
+                  ? 'অন (১০সে)'
+                  : 'আবার অন করুন (১০সে)'
                 : 'Turn On (10s)'}
             </span>
           </button>
         </div>
 
         {/* 10s Countdown Bar */}
-        <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-black/50">
+        <div className={`${compact ? 'mt-1.5 h-1' : 'mt-2 h-1.5'} w-full overflow-hidden rounded-full bg-black/50`}>
           <div
             style={{ width: `${progressPct}%` }}
             className={`h-full transition-all duration-300 ${
@@ -271,15 +281,15 @@ export const LiveBotTalkPanel: React.FC<LiveBotTalkPanelProps> = ({
       </div>
 
       {lastTrade && (
-        <div className="flex items-center justify-between gap-2 rounded-xl border border-[#22d3ee]/30 bg-[#081327] px-3 py-2 text-[11px]">
+        <div className={`flex items-center justify-between gap-1.5 rounded-lg border border-[#22d3ee]/30 bg-[#081327] ${compact ? 'px-2 py-1 text-[9.5px]' : 'px-3 py-2 text-[11px]'}`}>
           <div className="min-w-0">
             <span className="font-mono-tabular font-bold text-slate-400">
               {lastTrade.direction} · {lastTrade.timeframe} · RSI {lastTrade.rsi}
             </span>
             <p className="truncate font-bold text-[#22d3ee]">
               {lang === 'bn'
-                ? `কারণ: ${lastTrade.reason3Words}`
-                : `Reason: ${lastTrade.reason3WordsEn}`}
+                ? `${compact ? '' : 'কারণ: '}${lastTrade.reason3Words}`
+                : `${compact ? '' : 'Reason: '}${lastTrade.reason3WordsEn}`}
             </p>
           </div>
           <button
@@ -292,24 +302,26 @@ export const LiveBotTalkPanel: React.FC<LiveBotTalkPanelProps> = ({
                   : `We took this ${lastTrade.direction} trade for ${lastTrade.reason3WordsEn}.`
               )
             }
-            className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-[#22d3ee]/35 bg-[#0f2647] px-2 py-1 text-[10px] font-bold text-[#67e8f9] hover:brightness-110 disabled:opacity-40"
+            className={`inline-flex shrink-0 items-center gap-1 rounded-md border border-[#22d3ee]/35 bg-[#0f2647] ${compact ? 'px-1.5 py-0.5 text-[9px]' : 'px-2 py-1 text-[10px]'} font-bold text-[#67e8f9] hover:brightness-110 disabled:opacity-40`}
             title={lang === 'bn' ? 'আবার শুনুন' : 'Replay voice'}
           >
             <Volume2 className="h-3 w-3" />
-            <span>{lang === 'bn' ? 'শুনুন' : 'Hear'}</span>
+            {!compact && <span>{lang === 'bn' ? 'শুনুন' : 'Hear'}</span>}
           </button>
         </div>
       )}
 
       {/* Quick Trading Question Chips */}
-      <div className="flex flex-wrap gap-1.5">
+      <div className="flex flex-wrap gap-1">
         {quickQuestions.map((q) => (
           <button
             key={q}
             type="button"
             disabled={!isLive || isThinking}
             onClick={() => handleSend(q)}
-            className="whitespace-nowrap rounded-lg border border-[#a855f7]/40 bg-[#1a1336] px-2.5 py-1 text-[10px] font-bold text-[#e9d5ff] shadow-[0_2px_0_#090616] transition-transform hover:border-[#a855f7] active:translate-y-0.5 disabled:cursor-not-allowed disabled:opacity-40"
+            className={`whitespace-nowrap rounded-md border border-[#a855f7]/40 bg-[#1a1336] ${
+              compact ? 'px-1.5 py-0.5 text-[9px]' : 'px-2.5 py-1 text-[10px]'
+            } font-bold text-[#e9d5ff] shadow-[0_2px_0_#090616] transition-transform hover:border-[#a855f7] active:translate-y-0.5 disabled:cursor-not-allowed disabled:opacity-40`}
           >
             {q}
           </button>
@@ -320,8 +332,8 @@ export const LiveBotTalkPanel: React.FC<LiveBotTalkPanelProps> = ({
       <div
         ref={listRef}
         className={`${
-          compact ? 'h-36' : 'h-44'
-        } space-y-2 overflow-y-auto rounded-xl border border-white/10 bg-[#060c19] p-2.5 shadow-inner`}
+          compact ? 'h-24 p-1.5 space-y-1.5' : 'h-44 p-2.5 space-y-2'
+        } overflow-y-auto rounded-lg border border-white/10 bg-[#060c19] shadow-inner`}
       >
         {messages.map((m) => (
           <div
@@ -329,7 +341,7 @@ export const LiveBotTalkPanel: React.FC<LiveBotTalkPanelProps> = ({
             className={`flex ${m.sender === 'user' ? 'justify-end' : 'justify-start'}`}
           >
             <div
-              className={`max-w-[88%] rounded-xl px-3 py-2 text-xs leading-relaxed ${
+              className={`max-w-[90%] rounded-lg ${compact ? 'px-2 py-1 text-[10px] leading-snug' : 'px-3 py-2 text-xs leading-relaxed'} ${
                 m.sender === 'user'
                   ? 'bg-gradient-to-b from-[#0ea5e9] to-[#0284c7] font-semibold text-white'
                   : 'border border-[#22d3ee]/25 bg-[#0f1d38] text-slate-100'
@@ -341,7 +353,7 @@ export const LiveBotTalkPanel: React.FC<LiveBotTalkPanelProps> = ({
         ))}
         {isThinking && (
           <div className="flex justify-start">
-            <div className="rounded-xl border border-[#22d3ee]/30 bg-[#0f1d38] px-3 py-2 text-xs font-semibold text-[#67e8f9]">
+            <div className={`rounded-lg border border-[#22d3ee]/30 bg-[#0f1d38] ${compact ? 'px-2 py-1 text-[10px]' : 'px-3 py-2 text-xs'} font-semibold text-[#67e8f9]`}>
               {lang === 'bn' ? 'Gemini ভাবছে...' : 'Gemini is thinking...'}
             </div>
           </div>
@@ -349,13 +361,13 @@ export const LiveBotTalkPanel: React.FC<LiveBotTalkPanelProps> = ({
       </div>
 
       {talkError && (
-        <p className="rounded-lg border border-[#ef4444]/40 bg-[#ef4444]/10 px-2.5 py-1.5 text-center text-[10px] font-semibold text-[#fca5a5]">
+        <p className="rounded-lg border border-[#ef4444]/40 bg-[#ef4444]/10 px-2 py-1 text-center text-[9.5px] font-semibold text-[#fca5a5]">
           {talkError}
         </p>
       )}
 
       {micNote && (
-        <p className="text-center text-[10px] font-semibold text-[#fbbf24]">{micNote}</p>
+        <p className="text-center text-[9.5px] font-semibold text-[#fbbf24]">{micNote}</p>
       )}
 
       {/* Voice + Text Input Bar */}
@@ -364,7 +376,7 @@ export const LiveBotTalkPanel: React.FC<LiveBotTalkPanelProps> = ({
           e.preventDefault();
           handleSend();
         }}
-        className="flex items-center gap-1.5"
+        className="flex items-center gap-1"
       >
         <button
           type="button"
@@ -386,15 +398,15 @@ export const LiveBotTalkPanel: React.FC<LiveBotTalkPanelProps> = ({
               ? '১০ সেকেন্ড লাইভ চালু করুন'
               : 'Start 10s live talk'
           }
-          className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border transition-all active:translate-y-0.5 ${
+          className={`flex ${compact ? 'h-7 w-7' : 'h-9 w-9'} shrink-0 items-center justify-center rounded-lg border transition-all active:translate-y-0.5 ${
             isLive && listening
-              ? 'border-[#ef4444] bg-[#ef4444] text-white shadow-[0_0_16px_rgba(239,68,68,0.65)]'
+              ? 'border-[#ef4444] bg-[#ef4444] text-white shadow-[0_0_12px_rgba(239,68,68,0.65)]'
               : isLive
               ? 'border-[#22d3ee]/60 bg-[#0d223d] text-[#22d3ee] hover:bg-[#133054]'
               : 'border-slate-700 bg-slate-900 text-slate-400 hover:border-[#22d3ee]/50 hover:text-[#22d3ee]'
           }`}
         >
-          {isLive && listening ? <MicOff className="h-4 w-4" /> : <Mic className="h-4 w-4" />}
+          {isLive && listening ? <MicOff className="h-3.5 w-3.5" /> : <Mic className="h-3.5 w-3.5" />}
         </button>
 
         <input
@@ -405,26 +417,30 @@ export const LiveBotTalkPanel: React.FC<LiveBotTalkPanelProps> = ({
           placeholder={
             !isLive
               ? lang === 'bn'
-                ? 'মিউট আছে — "আবার অন করুন (১০সে)" চাপুন'
-                : 'Auto-muted — press Turn On (10s)'
+                ? compact
+                  ? 'মিউট — অন করুন'
+                  : 'মিউট আছে — "আবার অন করুন (১০সে)" চাপুন'
+                : 'Auto-muted — Turn On (10s)'
               : listening
               ? lang === 'bn'
-                ? `শুনছি (${talkSecondsLeft}s)... ট্রেডিং প্রশ্ন করুন`
-                : `Listening (${talkSecondsLeft}s)... ask about trading`
+                ? `শুনছি (${talkSecondsLeft}s)...`
+                : `Listening (${talkSecondsLeft}s)...`
               : lang === 'bn'
-              ? 'ট্রেডিং নিয়ে প্রশ্ন লিখুন বা বলুন...'
-              : 'Ask anything about trading...'
+              ? compact
+                ? 'ট্রেডিং প্রশ্ন...'
+                : 'ট্রেডিং নিয়ে প্রশ্ন লিখুন বা বলুন...'
+              : 'Ask about trading...'
           }
-          className="h-9 min-w-0 flex-1 rounded-xl border border-white/15 bg-[#060c19] px-3 text-xs text-white placeholder:text-slate-500 focus-visible:outline-2 focus-visible:outline-[#22d3ee] disabled:opacity-55"
+          className={`${compact ? 'h-7 px-2 text-[10px]' : 'h-9 px-3 text-xs'} min-w-0 flex-1 rounded-lg border border-white/15 bg-[#060c19] text-white placeholder:text-slate-500 focus-visible:outline-2 focus-visible:outline-[#22d3ee] disabled:opacity-55`}
         />
 
         <button
           type="submit"
           disabled={!isLive || isThinking}
           aria-label="Send"
-          className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-[#67e8f9]/60 bg-gradient-to-b from-[#38bdf8] to-[#0284c7] text-[#04101f] shadow-[0_2px_0_#0369a1] active:translate-y-0.5 disabled:opacity-45"
+          className={`flex ${compact ? 'h-7 w-7' : 'h-9 w-9'} shrink-0 items-center justify-center rounded-lg border border-[#67e8f9]/60 bg-gradient-to-b from-[#38bdf8] to-[#0284c7] text-[#04101f] shadow-[0_2px_0_#0369a1] active:translate-y-0.5 disabled:opacity-45`}
         >
-          <Send className="h-4 w-4" />
+          <Send className="h-3.5 w-3.5" />
         </button>
       </form>
     </div>
