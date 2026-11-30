@@ -783,7 +783,10 @@
 
   function askGeminiTrading(txt) {
     var clean = (txt || '').trim();
-    if (!clean || state.talkMuted || !state.talkActive || state.talkThinking) return;
+    if (!clean || state.talkThinking) return;
+    state.talkActive = true;
+    state.talkMuted = false;
+    state.talkSeconds = 10;
     state.chatInput = '';
     state.talkError = '';
     state.talkThinking = true;
@@ -821,11 +824,12 @@
           if (hasCalls) {
             executeWidgetToolCalls(data.toolCalls, function (toolSummary) {
               state.talkThinking = false;
+              if (!state.talkMuted && state.talkActive) state.talkSeconds = 10;
               var finalMsg = (data.reply && data.reply.trim()) ? data.reply.trim() : toolSummary;
               if (finalMsg) {
                 state.chatMessages.push({ sender: 'bot', text: finalMsg });
                 if (state.chatMessages.length > 26) state.chatMessages = state.chatMessages.slice(-26);
-                if (!state.talkMuted && state.talkActive) {
+                if (state.soundEnabled && state.talkMode) {
                   speakBn(finalMsg);
                 }
               }
@@ -834,9 +838,10 @@
             return;
           }
           state.talkThinking = false;
+          if (!state.talkMuted && state.talkActive) state.talkSeconds = 10;
           state.chatMessages.push({ sender: 'bot', text: data.reply });
           if (state.chatMessages.length > 26) state.chatMessages = state.chatMessages.slice(-26);
-          if (!state.talkMuted && state.talkActive) {
+          if (state.soundEnabled && state.talkMode) {
             speakBn(data.reply);
           }
           renderPanel();
@@ -865,7 +870,7 @@
       rec.onresult = function (ev) {
         state.micListening = false;
         var spoken = ev.results && ev.results[0] && ev.results[0][0] && ev.results[0][0].transcript;
-        if (spoken && state.talkActive && !state.talkMuted) {
+        if (spoken && state.talkMode) {
           askGeminiTrading(spoken);
         }
       };
@@ -1792,7 +1797,7 @@
         }
       });
     }
-    if (state.talkActive && !state.talkMuted) {
+    if (state.talkActive && !state.talkMuted && !state.talkThinking && !state.scanning) {
       if (state.talkSeconds <= 1) {
         muteTalkSession();
       } else {
@@ -1809,7 +1814,7 @@
     }
     if (state.cooldown > 0) {
       state.cooldown -= 1;
-      renderPanel();
+      if (!state.talkMode) renderPanel();
     } else if (state.unlocked && state.expanded) {
       var timerEl = document.getElementById('tl-timer');
       if (timerEl) timerEl.textContent = formatLeft(state.expiresAt - Date.now());

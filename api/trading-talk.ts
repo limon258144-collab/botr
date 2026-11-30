@@ -254,29 +254,33 @@ export async function processTradingTalk(
     }
   });
 
-  const modelsToTry: Array<{ model: string; useThinking: boolean }> = [
-    { model: 'gemini-3.1-flash-lite', useThinking: false },
-    { model: 'gemini-3.1-flash-lite', useThinking: false },
-    { model: 'gemini-4-hydrogen', useThinking: false }
+  const modelsToTry: Array<{ model: string; isHydrogen: boolean; timeoutMs: number }> = [
+    { model: 'gemini-3.1-flash-lite', isHydrogen: false, timeoutMs: 4200 },
+    { model: 'gemini-4-hydrogen', isHydrogen: true, timeoutMs: 6000 },
+    { model: 'gemini-3.1-flash-lite', isHydrogen: false, timeoutMs: 7000 }
   ];
 
   for (let attempt = 0; attempt < modelsToTry.length; attempt++) {
-    const { model, useThinking } = modelsToTry[attempt];
+    const { model, isHydrogen, timeoutMs } = modelsToTry[attempt];
     try {
       const response = await ai.models.generateContent({
         model,
         contents,
         config: {
-          abortSignal: AbortSignal.timeout(5500),
-          temperature: 0.3,
-          maxOutputTokens: 180,
+          abortSignal: AbortSignal.timeout(timeoutMs),
+          ...(isHydrogen
+            ? { thinkingConfig: { thinkingLevel: ThinkingLevel.LOW } }
+            : {
+                temperature: 0.25,
+                maxOutputTokens: 320,
+                thinkingConfig: { thinkingLevel: ThinkingLevel.MINIMAL }
+              }),
           systemInstruction: buildTradingSystemInstruction(
             lang,
             payload?.lastTrade,
             payload?.currentState
           ),
-          tools: [{ functionDeclarations: TRADING_TOOL_DECLARATIONS }],
-          ...(useThinking ? { thinkingConfig: { thinkingLevel: ThinkingLevel.LOW } } : {})
+          tools: [{ functionDeclarations: TRADING_TOOL_DECLARATIONS }]
         }
       });
 

@@ -201,25 +201,29 @@ export async function processTradeAnalyze(
   }
 
   const marketPrompt = summarizeMarketInput(payload);
-  const modelsToTry: Array<{ model: string; useThinking: boolean }> = [
-    { model: 'gemini-3.1-flash-lite', useThinking: false },
-    { model: 'gemini-3.1-flash-lite', useThinking: false },
-    { model: 'gemini-4-hydrogen', useThinking: false }
+  const modelsToTry: Array<{ model: string; isHydrogen: boolean; timeoutMs: number }> = [
+    { model: 'gemini-3.1-flash-lite', isHydrogen: false, timeoutMs: 3800 },
+    { model: 'gemini-4-hydrogen', isHydrogen: true, timeoutMs: 5500 },
+    { model: 'gemini-3.1-flash-lite', isHydrogen: false, timeoutMs: 6500 }
   ];
 
   for (let attempt = 0; attempt < modelsToTry.length; attempt++) {
-    const { model, useThinking } = modelsToTry[attempt];
+    const { model, isHydrogen, timeoutMs } = modelsToTry[attempt];
     try {
       const response = await ai.models.generateContent({
         model,
         contents: marketPrompt,
         config: {
-          abortSignal: AbortSignal.timeout(5500),
-          temperature: 0.2,
-          maxOutputTokens: 160,
+          abortSignal: AbortSignal.timeout(timeoutMs),
+          ...(isHydrogen
+            ? { thinkingConfig: { thinkingLevel: ThinkingLevel.LOW } }
+            : {
+                temperature: 0.2,
+                maxOutputTokens: 200,
+                thinkingConfig: { thinkingLevel: ThinkingLevel.MINIMAL }
+              }),
           systemInstruction:
             'You are TRADE LENS quantitative short-term trading signal analyzer. Analyze the market metrics fast and decide strictly UP or DOWN. Set reason3Words to a crisp 2-to-4 word Bengali trading reason (e.g. "বুলিশ ইএমএ ক্রস", "সাপোর্ট লেভেল রিবাউন্ড", "রেজিস্ট্যান্স লেভেল রিজেকশন", "আরএসআই ওভারবট রিভার্সাল", "ব্রেকআউট আপ মোমেন্টাম"). Set reason3WordsEn to the concise 2-to-4 word English equivalent. Return valid JSON matching the schema.',
-          ...(useThinking ? { thinkingConfig: { thinkingLevel: ThinkingLevel.LOW } } : {}),
           responseMimeType: 'application/json',
           responseSchema: {
             type: Type.OBJECT,

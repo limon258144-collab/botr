@@ -676,6 +676,10 @@ export default function App() {
       const otherRef = sender === 'user' ? liveBotMsgIdRef : liveUserMsgIdRef;
       otherRef.current = null;
 
+      if (sender === 'user') {
+        setTalkSecondsLeft(10);
+      }
+
       if (!targetRef.current) {
         const newId = `live-${sender}-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
         targetRef.current = newId;
@@ -1137,10 +1141,14 @@ export default function App() {
 
   executeToolCallsRef.current = executeLiveToolCalls;
 
-  // 10-Second Auto-Mute Countdown for Gemini Live Trading Talk
+  // 10-Second Inactivity Auto-Mute Countdown for Gemini Live Trading Talk
+  const talkBusyRef = useRef(false);
+  talkBusyRef.current = isBotThinking || isScanning || geminiLive.isSpeaking;
+
   useEffect(() => {
     if (!talkActive || talkMuted) return;
     const timer = window.setInterval(() => {
+      if (talkBusyRef.current) return;
       setTalkSecondsLeft((prev) => {
         if (prev <= 1) {
           talkMutedRef.current = true;
@@ -1186,6 +1194,7 @@ export default function App() {
       const clean = questionText.trim();
       if (!clean || talkMutedRef.current) return;
 
+      setTalkSecondsLeft(10);
       liveUserMsgIdRef.current = null;
       liveBotMsgIdRef.current = null;
 
@@ -1283,8 +1292,11 @@ export default function App() {
               timestamp: Date.now() + 1
             }
           ]);
-          if (!talkMutedRef.current && adminSettings.voiceEnabled) {
+          if (adminSettings.voiceEnabled) {
             speakBengali(summaryReply, true);
+          }
+          if (!talkMutedRef.current) {
+            setTalkSecondsLeft(10);
           }
         }
       } catch (err) {

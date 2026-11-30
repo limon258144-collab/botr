@@ -103,6 +103,7 @@ export function useGeminiLive({
   const wsRef = useRef<WebSocket | null>(null);
   const readyRef = useRef(false);
   const activeRef = useRef(false);
+  const connectTimerRef = useRef<number | null>(null);
   const micStreamRef = useRef<MediaStream | null>(null);
   const inputCtxRef = useRef<AudioContext | null>(null);
   const processorRef = useRef<ScriptProcessorNode | null>(null);
@@ -172,9 +173,17 @@ export function useGeminiLive({
     setMicActive(false);
   }, []);
 
+  const clearConnectTimer = useCallback(() => {
+    if (connectTimerRef.current !== null) {
+      window.clearTimeout(connectTimerRef.current);
+      connectTimerRef.current = null;
+    }
+  }, []);
+
   const stopLive = useCallback(() => {
     activeRef.current = false;
     readyRef.current = false;
+    clearConnectTimer();
     stopMicCapture();
     stopOutputPlayback();
 
@@ -326,6 +335,21 @@ export function useGeminiLive({
     const ws = new WebSocket(`${proto}//${window.location.host}/ws/gemini-live`);
     wsRef.current = ws;
 
+    clearConnectTimer();
+    connectTimerRef.current = window.setTimeout(() => {
+      connectTimerRef.current = null;
+      if (!activeRef.current || readyRef.current) return;
+      try {
+        ws.close();
+      } catch {
+        // Ignore
+      }
+      if (wsRef.current === ws) {
+        wsRef.current = null;
+      }
+      setLiveStatus('fallback');
+    }, 4000);
+
     ws.onopen = () => {
       if (!activeRef.current) {
         ws.close();
@@ -358,6 +382,7 @@ export function useGeminiLive({
       }
 
       if (msg.type === 'ready') {
+        clearConnectTimer();
         if (!readyRef.current) {
           readyRef.current = true;
           setLiveStatus('live');
@@ -408,15 +433,27 @@ export function useGeminiLive({
       }
 
       if (msg.type === 'error') {
+        clearConnectTimer();
         const errText = msg.error || 'Gemini Live error';
         setLiveError(errText);
         if (!readyRef.current) {
+          setLiveStatus('fallback');
+        }
+        return;
+      }
+
+      if (msg.type === 'closed') {
+        clearConnectTimer();
+        readyRef.current = false;
+        stopMicCapture();
+        if (activeRef.current) {
           setLiveStatus('fallback');
         }
       }
     };
 
     ws.onerror = () => {
+      clearConnectTimer();
       if (!activeRef.current) return;
       if (!readyRef.current) {
         setLiveStatus('fallback');
@@ -424,12 +461,13 @@ export function useGeminiLive({
     };
 
     ws.onclose = () => {
+      clearConnectTimer();
       if (!activeRef.current) return;
       if (!readyRef.current) {
         setLiveStatus('fallback');
       }
     };
-  }, [schedulePcmPlayback, startMicCapture, stopLive, stopOutputPlayback]);
+  }, [clearConnectTimer, schedulePcmPlayback, startMicCapture, stopLive, stopOutputPlayback]);
 
   const sendLiveText = useCallback((text: string): boolean => {
     const clean = text.trim();

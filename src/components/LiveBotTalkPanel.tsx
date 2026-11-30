@@ -148,6 +148,7 @@ export const LiveBotTalkPanel: React.FC<LiveBotTalkPanelProps> = ({
       };
 
       rec.onend = () => {
+        recognitionRef.current = null;
         setFallbackListening(false);
         if (activeSessionRef.current) {
           window.setTimeout(() => {
@@ -163,6 +164,7 @@ export const LiveBotTalkPanel: React.FC<LiveBotTalkPanelProps> = ({
       setFallbackListening(true);
       rec.start();
     } catch {
+      recognitionRef.current = null;
       setFallbackListening(false);
     }
   };
