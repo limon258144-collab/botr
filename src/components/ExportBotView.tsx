@@ -1,5 +1,5 @@
-import React, { useMemo, useState } from 'react';
-import { Bookmark, Check, Code2, Copy, Download, Rocket } from 'lucide-react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { Bookmark, Check, Code2, Copy, Download, Lock, Rocket, ShieldCheck } from 'lucide-react';
 import { Language, PassKeyRecord } from '../types/trading';
 import { generateBookmarkletUrl, generateStandaloneBotCode } from '../utils/botGenerator';
 import { TRANSLATIONS } from '../utils/i18n';
@@ -9,10 +9,40 @@ interface ExportBotViewProps {
   passKeys: PassKeyRecord[];
 }
 
+function buildNoLinkScriptLoader(targetUrlPrefix: string, appendTimestamp: boolean): string {
+  const key = 73;
+  const encoded = Array.from(targetUrlPrefix).map((ch) => ch.charCodeAt(0) ^ key);
+  const srcExpr = appendTimestamp
+    ? `_0x.map(function(c){return String.fromCharCode(c^${key})}).join('')+Date.now()`
+    : `_0x.map(function(c){return String.fromCharCode(c^${key})}).join('')`;
+  return `javascript:(function(){var _0x=[${encoded.join(',')}],_0xs=document.createElement('script');_0xs.src=${srcExpr};_0xs.onerror=function(){var _0xd=document.createElement('div');_0xd.textContent='TRADE LENS: Protected Loader Blocked';_0xd.style.cssText='position:fixed;bottom:20px;left:20px;z-index:2147483647;background:#111a30;color:#00e5ff;border:1px solid #00e5ff;padding:10px 14px;border-radius:10px;font:12px sans-serif';document.body.appendChild(_0xd);setTimeout(function(){_0xd.remove()},4000)};(document.head||document.documentElement).appendChild(_0xs);})();`;
+}
+
+function buildFallbackXorWrapper(rawCode: string): string {
+  const key = 57;
+  const utf8 = new TextEncoder().encode(rawCode);
+  const xorBytes = new Uint8Array(utf8.length);
+  for (let i = 0; i < utf8.length; i++) {
+    xorBytes[i] = utf8[i] ^ ((key + i * 7) & 0xff);
+  }
+  let bin = '';
+  for (let i = 0; i < xorBytes.length; i += 0x8000) {
+    bin += String.fromCharCode(...xorBytes.subarray(i, i + 0x8000));
+  }
+  const b64 = btoa(bin);
+  return `(function(){var _0xk=${key},_0xb=atob('${b64}'),_0xu=new Uint8Array(_0xb.length);for(var _0xi=0;_0xi<_0xb.length;_0xi++){_0xu[_0xi]=_0xb.charCodeAt(_0xi)^((_0xk+_0xi*7)&255);}var _0xs=new TextDecoder().decode(_0xu);(0,Function)(_0xs)();})();`;
+}
+
 export const ExportBotView: React.FC<ExportBotViewProps> = ({ lang, passKeys }) => {
   const t = TRANSLATIONS[lang];
   const [includeActiveKeys, setIncludeActiveKeys] = useState(true);
+  const [protectCode, setProtectCode] = useState(true);
   const [copiedMode, setCopiedMode] = useState<'js' | 'bm' | 'short' | 'gh' | null>(null);
+  const [protectedJsCode, setProtectedJsCode] = useState<string>('');
+  const [protectedBmJsCode, setProtectedBmJsCode] = useState<string>('');
+  const [isObfuscating, setIsObfuscating] = useState(false);
+  const requestSeqRef = useRef(0);
+
   const [ghUser, setGhUser] = useState(() => {
     try {
       return localStorage.getItem('tradelens_gh_user') || 'your-username';
@@ -53,21 +83,82 @@ export const ExportBotView: React.FC<ExportBotViewProps> = ({ lang, passKeys }) 
       .split('/')[0] || 'trade-lens';
   const cleanBranch = ghBranch.trim() || 'main';
 
-  const githubShortCode = `javascript:(function(){var s=document.createElement('script');s.src='https://cdn.jsdelivr.net/gh/${cleanUser}/${cleanRepo}@${cleanBranch}/trade-lens-bot.js';s.onerror=function(){var d=document.createElement('div');d.textContent='TRADE LENS: Blocked by site CSP or repo not public. Use Direct Bookmarklet!';d.style.cssText='position:fixed;bottom:20px;left:20px;z-index:2147483647;background:rgb(17,26,48);color:rgb(0,229,255);border:1px solid rgb(0,229,255);padding:10px 14px;border-radius:10px;font:12px sans-serif';document.body.appendChild(d);setTimeout(function(){d.remove()},4500)};(document.head||document.documentElement).appendChild(s);})();`;
+  const githubShortCode = useMemo(
+    () =>
+      buildNoLinkScriptLoader(
+        `https://cdn.jsdelivr.net/gh/${cleanUser}/${cleanRepo}@${cleanBranch}/trade-lens-bot.js`,
+        false
+      ),
+    [cleanUser, cleanRepo, cleanBranch]
+  );
 
-  const shortOneLineLoader = `javascript:(function(){var s=document.createElement('script');s.src='${originUrl}/trade-lens-bot.js?v='+Date.now();s.onerror=function(){var d=document.createElement('div');d.textContent='TRADE LENS: Blocked by CSP or not deployed yet. Use Bookmarklet Copy button below!';d.style.cssText='position:fixed;bottom:20px;left:20px;z-index:2147483647;background:rgb(17,26,48);color:rgb(0,229,255);border:1px solid rgb(0,229,255);padding:10px 14px;border-radius:10px;font:12px sans-serif';document.body.appendChild(d);setTimeout(function(){d.remove()},4500)};(document.head||document.documentElement).appendChild(s);})();`;
+  const shortOneLineLoader = useMemo(
+    () => buildNoLinkScriptLoader(`${originUrl}/trade-lens-bot.js?v=`, true),
+    [originUrl]
+  );
 
-  const jsCode = useMemo(
+  const rawJsCode = useMemo(
     () => generateStandaloneBotCode(passKeys, includeActiveKeys),
     [passKeys, includeActiveKeys]
   );
 
-  const bookmarkletUrl = useMemo(() => generateBookmarkletUrl(jsCode), [jsCode]);
+  useEffect(() => {
+    if (!protectCode) {
+      setProtectedJsCode(rawJsCode);
+      setProtectedBmJsCode(rawJsCode);
+      setIsObfuscating(false);
+      return;
+    }
+
+    const seq = ++requestSeqRef.current;
+    let cancelled = false;
+    setIsObfuscating(true);
+
+    const requestProtected = async (bookmarkletSafe: boolean): Promise<string> => {
+      try {
+        const res = await fetch('/api/bot-script', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ code: rawJsCode, bookmarkletSafe })
+        });
+        const data = (await res.json().catch(() => ({}))) as { obfuscatedCode?: string };
+        if (res.ok && data.obfuscatedCode) {
+          return data.obfuscatedCode;
+        }
+      } catch {
+        // Fallback to local XOR wrapper if offline
+      }
+      return buildFallbackXorWrapper(rawJsCode);
+    };
+
+    void Promise.all([requestProtected(false), requestProtected(true)]).then(
+      ([heavyOut, bmOut]) => {
+        if (cancelled || seq !== requestSeqRef.current) return;
+        setProtectedJsCode(heavyOut);
+        setProtectedBmJsCode(bmOut);
+        setIsObfuscating(false);
+      }
+    );
+
+    return () => {
+      cancelled = true;
+    };
+  }, [rawJsCode, protectCode]);
+
+  const activeJsCode = protectCode
+    ? protectedJsCode || buildFallbackXorWrapper(rawJsCode)
+    : rawJsCode;
+
+  const activeBmJsCode = protectCode
+    ? protectedBmJsCode || buildFallbackXorWrapper(rawJsCode)
+    : rawJsCode;
+
+  const bookmarkletUrl = useMemo(() => generateBookmarkletUrl(activeBmJsCode), [activeBmJsCode]);
 
   const handleCopy = (mode: 'js' | 'bm' | 'short' | 'gh') => {
     const payload =
       mode === 'js'
-        ? jsCode
+        ? activeJsCode
         : mode === 'bm'
         ? bookmarkletUrl
         : mode === 'gh'
@@ -79,7 +170,7 @@ export const ExportBotView: React.FC<ExportBotViewProps> = ({ lang, passKeys }) 
   };
 
   const handleDownloadJs = () => {
-    const blob = new Blob([jsCode], { type: 'application/javascript;charset=utf-8' });
+    const blob = new Blob([activeJsCode], { type: 'application/javascript;charset=utf-8' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
@@ -92,19 +183,25 @@ export const ExportBotView: React.FC<ExportBotViewProps> = ({ lang, passKeys }) 
 
   return (
     <div className="space-y-6">
-      {/* Direct GitHub Short Code Generator */}
+      {/* Direct GitHub No-Link Short Code Generator */}
       <div className="rounded-xl border border-[#10b981]/40 bg-gradient-to-r from-[#0b1f29] to-[#0c1324] p-5 sm:p-6">
         <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
           <div>
-            <h2 className="text-base font-bold text-white">
-              {lang === 'bn'
-                ? 'গিটহাব থেকে শর্ট কোড (Vercel ছাড়াই কাজ করবে)'
-                : 'Direct GitHub Short Code (jsDelivr CDN)'}
-            </h2>
+            <div className="flex flex-wrap items-center gap-2">
+              <h2 className="text-base font-bold text-white">
+                {lang === 'bn'
+                  ? 'গিটহাব লিংক-মুক্ত শর্ট কোড (কোড হাইড ও প্রোটেক্টেড)'
+                  : 'No-Link Protected GitHub Short Code'}
+              </h2>
+              <span className="inline-flex items-center gap-1 rounded-md border border-[#10b981]/40 bg-[#10b981]/15 px-2 py-0.5 text-[10px] font-bold text-[#34d399]">
+                <Lock className="h-3 w-3" />
+                <span>{lang === 'bn' ? 'কোনো লিংক শো করবে না' : 'Zero Plain URL'}</span>
+              </span>
+            </div>
             <p className="mt-1 text-xs text-slate-300">
               {lang === 'bn'
-                ? 'প্রজেক্টটি গিটহাবে Public হিসেবে আপলোড করে আপনার GitHub Username ও Repo Name বসালেই কোটেক্সের জন্য শর্ট কোড তৈরি হয়ে যাবে।'
-                : 'Make your GitHub repository Public, enter your GitHub username and repository name to get a 1-line short code directly from GitHub.'}
+                ? 'এই শর্ট কোডের ভেতরে কোনো http/https লিংক নেই—তাই হোয়াটসঅ্যাপ বা মেসেঞ্জারে শেয়ার করলেও লিংক তৈরি হবে না এবং কেউ কোড দেখতে পারবে না।'
+                : 'Contains zero plain URLs so sharing on WhatsApp/Telegram will not turn into a clickable link or expose source.'}
             </p>
           </div>
           <button
@@ -117,8 +214,8 @@ export const ExportBotView: React.FC<ExportBotViewProps> = ({ lang, passKeys }) 
               {copiedMode === 'gh'
                 ? t.copiedBtn
                 : lang === 'bn'
-                ? 'গিটহাব শর্ট কোড কপি'
-                : 'Copy GitHub Short Code'}
+                ? 'লিংক-মুক্ত গিটহাব কোড কপি'
+                : 'Copy No-Link GitHub Code'}
             </span>
           </button>
         </div>
@@ -185,19 +282,25 @@ export const ExportBotView: React.FC<ExportBotViewProps> = ({ lang, passKeys }) 
         </pre>
       </div>
 
-      {/* Short 1-Line Vercel Loader Card */}
+      {/* No-Link Short 1-Line Vercel Loader Card */}
       <div className="rounded-xl border border-[#00e5ff]/35 bg-gradient-to-r from-[#0e1a36] to-[#0c1324] p-5 sm:p-6">
         <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
           <div>
-            <h2 className="text-base font-bold text-white">
-              {lang === 'bn'
-                ? 'শর্ট ১-লাইন JS বুকমার্কলেট (Vercel-এর জন্য)'
-                : 'Short 1-Line JS Bookmarklet (Vercel Ready)'}
-            </h2>
+            <div className="flex flex-wrap items-center gap-2">
+              <h2 className="text-base font-bold text-white">
+                {lang === 'bn'
+                  ? 'লিংক-মুক্ত সিকিউর শর্ট কোড (Vercel / হোয়াটসঅ্যাপ সেফ)'
+                  : 'No-Link Protected 1-Line Bookmarklet (WhatsApp Safe)'}
+              </h2>
+              <span className="inline-flex items-center gap-1 rounded-md border border-[#00e5ff]/40 bg-[#00e5ff]/15 px-2 py-0.5 text-[10px] font-bold text-[#67e8f9]">
+                <ShieldCheck className="h-3 w-3" />
+                <span>{lang === 'bn' ? 'অ্যান্টি-থেফট লকড' : 'Direct View Blocked'}</span>
+              </span>
+            </div>
             <p className="mt-1 text-xs text-slate-300">
               {lang === 'bn'
-                ? 'Vercel-এ ডিপ্লয় করার পর এই ১ লাইনের শর্ট কোডটি বুকমার্ক হিসেবে সেভ করে কোটেক্স পেজে ক্লিক করলেই ফুল স্ক্রিনে মুভেবল লোগো অর্ব চালু হবে।'
-                : 'Save this 1-line loader as a browser bookmark after deploying to Vercel and tap it on Quotex to launch the movable orb.'}
+                ? 'এতে কোনো প্লেইন লিংক নেই—কাউকে দিলে লিংক হিসেবে ওপেন হবে না এবং ব্রাউজারে সরাসরি খুলতে চাইলে ব্লক করে দেবে। শুধু বুকমার্ক করে কোটেক্সে চালাতে পারবে।'
+                : 'Hides the URL via encoded bytes so sharing it never produces a clickable link, while direct browser visits are blocked with 403.'}
             </p>
           </div>
           <button
@@ -210,8 +313,8 @@ export const ExportBotView: React.FC<ExportBotViewProps> = ({ lang, passKeys }) 
               {copiedMode === 'short'
                 ? t.copiedBtn
                 : lang === 'bn'
-                ? 'শর্ট কোড কপি করুন'
-                : 'Copy 1-Line Loader'}
+                ? 'লিংক-মুক্ত শর্ট কোড কপি'
+                : 'Copy No-Link Short Code'}
             </span>
           </button>
         </div>
@@ -221,12 +324,27 @@ export const ExportBotView: React.FC<ExportBotViewProps> = ({ lang, passKeys }) 
         </pre>
       </div>
 
+      {/* Full Protected / Obfuscated JS & Offline Bookmarklet */}
       <div className="rounded-xl border border-white/10 bg-[#0c1324] p-5 sm:p-6">
         <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
           <div>
-            <div className="flex items-center gap-2 text-[#00e5ff]">
+            <div className="flex flex-wrap items-center gap-2 text-[#00e5ff]">
               <Code2 className="h-5 w-5" />
               <h2 className="text-lg font-bold text-white">{t.exportTitle}</h2>
+              {protectCode && (
+                <span className="inline-flex items-center gap-1 rounded-md border border-[#a855f7]/50 bg-[#a855f7]/20 px-2 py-0.5 text-[10px] font-bold text-[#e9d5ff]">
+                  <Lock className="h-3 w-3" />
+                  <span>
+                    {isObfuscating
+                      ? lang === 'bn'
+                        ? 'কোড এনক্রিপ্ট হচ্ছে...'
+                        : 'Obfuscating...'
+                      : lang === 'bn'
+                      ? 'কোড হাইড (Obfuscated _0x + RC4)'
+                      : 'Protected (_0x + RC4)'}
+                  </span>
+                </span>
+              )}
             </div>
             <p className="mt-1.5 max-w-2xl text-sm text-slate-400">{t.exportSubtitle}</p>
           </div>
@@ -235,7 +353,8 @@ export const ExportBotView: React.FC<ExportBotViewProps> = ({ lang, passKeys }) 
             <button
               type="button"
               onClick={() => handleCopy('js')}
-              className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-lg bg-[#00e5ff] px-4 py-2.5 text-xs font-bold text-slate-950 hover:bg-[#33ecff]"
+              disabled={protectCode && isObfuscating}
+              className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-lg bg-[#00e5ff] px-4 py-2.5 text-xs font-bold text-slate-950 hover:bg-[#33ecff] disabled:opacity-60"
             >
               {copiedMode === 'js' ? <Check className="h-4 w-4" /> : <Copy className="h-4 w-4" />}
               <span>{copiedMode === 'js' ? t.copiedBtn : t.copyJsBtn}</span>
@@ -244,7 +363,8 @@ export const ExportBotView: React.FC<ExportBotViewProps> = ({ lang, passKeys }) 
             <button
               type="button"
               onClick={handleDownloadJs}
-              className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-lg border border-white/15 bg-[#111a30] px-4 py-2.5 text-xs font-semibold text-white hover:border-[#00e5ff]/60 hover:text-[#00e5ff]"
+              disabled={protectCode && isObfuscating}
+              className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-lg border border-white/15 bg-[#111a30] px-4 py-2.5 text-xs font-semibold text-white hover:border-[#00e5ff]/60 hover:text-[#00e5ff] disabled:opacity-60"
             >
               <Download className="h-4 w-4" />
               <span>{t.downloadJsBtn}</span>
@@ -253,24 +373,47 @@ export const ExportBotView: React.FC<ExportBotViewProps> = ({ lang, passKeys }) 
             <button
               type="button"
               onClick={() => handleCopy('bm')}
-              className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-lg border border-[#a855f7]/50 bg-[#a855f7]/15 px-4 py-2.5 text-xs font-semibold text-white hover:bg-[#a855f7]/25"
+              disabled={protectCode && isObfuscating}
+              className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-lg border border-[#a855f7]/50 bg-[#a855f7]/15 px-4 py-2.5 text-xs font-semibold text-white hover:bg-[#a855f7]/25 disabled:opacity-60"
             >
               {copiedMode === 'bm' ? <Check className="h-4 w-4" /> : <Bookmark className="h-4 w-4" />}
-              <span>{copiedMode === 'bm' ? t.copiedBtn : t.copyBookmarkletBtn}</span>
+              <span>
+                {copiedMode === 'bm'
+                  ? t.copiedBtn
+                  : lang === 'bn'
+                  ? 'অফলাইন বুকমার্কলেট কপি (লিংক ছাড়া)'
+                  : t.copyBookmarkletBtn}
+              </span>
             </button>
           </div>
         </div>
 
         <div className="mt-5 flex flex-wrap items-center justify-between gap-4 border-t border-white/10 pt-4">
-          <label className="flex cursor-pointer items-center gap-2.5 text-xs text-slate-300">
-            <input
-              type="checkbox"
-              checked={includeActiveKeys}
-              onChange={(e) => setIncludeActiveKeys(e.target.checked)}
-              className="h-4 w-4 accent-[#00e5ff]"
-            />
-            <span>{t.includeActiveKeysLabel}</span>
-          </label>
+          <div className="flex flex-wrap items-center gap-5">
+            <label className="flex cursor-pointer items-center gap-2.5 text-xs text-slate-300">
+              <input
+                type="checkbox"
+                checked={protectCode}
+                onChange={(e) => setProtectCode(e.target.checked)}
+                className="h-4 w-4 accent-[#a855f7]"
+              />
+              <span className="font-semibold text-[#e9d5ff]">
+                {lang === 'bn'
+                  ? 'কোড হাইড সিকিউরিটি অন (_0x আবল-তাবল কোড, কেউ চুরি করতে পারবে না)'
+                  : 'Code Protection & Obfuscation ON (Anti-Theft)'}
+              </span>
+            </label>
+
+            <label className="flex cursor-pointer items-center gap-2.5 text-xs text-slate-300">
+              <input
+                type="checkbox"
+                checked={includeActiveKeys}
+                onChange={(e) => setIncludeActiveKeys(e.target.checked)}
+                className="h-4 w-4 accent-[#00e5ff]"
+              />
+              <span>{t.includeActiveKeysLabel}</span>
+            </label>
+          </div>
 
           {/* Draggable Bookmarklet Link */}
           <a
@@ -288,11 +431,21 @@ export const ExportBotView: React.FC<ExportBotViewProps> = ({ lang, passKeys }) 
 
         <div className="mt-4 overflow-hidden rounded-xl border border-white/10 bg-[#060a14]">
           <div className="flex items-center justify-between border-b border-white/10 px-4 py-2 text-xs text-slate-400">
-            <span className="font-mono-tabular">trade-lens-bot.js</span>
-            <span className="font-mono-tabular">{jsCode.length.toLocaleString()} bytes</span>
+            <span className="font-mono-tabular">
+              trade-lens-bot.js {protectCode ? '· PROTECTED' : '· SOURCE'}
+            </span>
+            <span className="font-mono-tabular">
+              {isObfuscating ? '...' : `${activeJsCode.length.toLocaleString()} bytes`}
+            </span>
           </div>
           <pre className="max-h-96 overflow-auto p-4 font-mono-tabular text-xs leading-relaxed text-slate-300">
-            <code>{jsCode}</code>
+            <code>
+              {protectCode && isObfuscating
+                ? lang === 'bn'
+                  ? '// সিকিউর আবল-তাবল কোড (_0x + RC4) তৈরি হচ্ছে...'
+                  : '// Generating protected obfuscated code...'
+                : activeJsCode}
+            </code>
           </pre>
         </div>
       </div>

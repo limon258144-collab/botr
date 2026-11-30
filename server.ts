@@ -5,6 +5,7 @@ import http from 'http';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { setupGeminiLiveWs } from './api/gemini-live.ts';
+import botScriptHandler, { handleServeProtectedBotScript } from './api/bot-script.ts';
 import { processTradingTalk, type TradingTalkRequestBody } from './api/trading-talk.ts';
 import { processTradeAnalyze, type TradeAnalyzeRequestBody } from './api/trade-analyze.ts';
 
@@ -19,13 +20,21 @@ async function startServer(): Promise<void> {
 
   app.use('/api', (req, res, next) => {
     res.setHeader('Access-Control-Allow-Origin', '*');
-    res.setHeader('Access-Control-Allow-Methods', 'POST, OPTIONS');
+    res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
     res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
     if (req.method === 'OPTIONS') {
       res.status(204).end();
       return;
     }
     next();
+  });
+
+  app.get('/trade-lens-bot.js', (req, res) => {
+    handleServeProtectedBotScript(req, res);
+  });
+
+  app.all('/api/bot-script', async (req, res) => {
+    await botScriptHandler(req, res);
   });
 
   app.post('/api/trading-talk', async (req, res) => {
