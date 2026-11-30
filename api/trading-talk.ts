@@ -256,7 +256,8 @@ export async function processTradingTalk(
 
   const modelsToTry: Array<{ model: string; useThinking: boolean }> = [
     { model: 'gemini-3.1-flash-lite', useThinking: false },
-    { model: 'gemini-4-hydrogen', useThinking: true }
+    { model: 'gemini-3.1-flash-lite', useThinking: false },
+    { model: 'gemini-4-hydrogen', useThinking: false }
   ];
 
   for (let attempt = 0; attempt < modelsToTry.length; attempt++) {
@@ -266,6 +267,9 @@ export async function processTradingTalk(
         model,
         contents,
         config: {
+          abortSignal: AbortSignal.timeout(5500),
+          temperature: 0.3,
+          maxOutputTokens: 180,
           systemInstruction: buildTradingSystemInstruction(
             lang,
             payload?.lastTrade,
@@ -303,10 +307,11 @@ export async function processTradingTalk(
       const errMsg = err instanceof Error ? err.message : String(err);
       const statusMatch = /\b(400|401|403|404|429|500|502|503)\b/.exec(errMsg);
       const httpStatus = statusMatch ? Number(statusMatch[1]) : 500;
+      const isTimeout = err instanceof Error && /abort|timeout/i.test(err.name + ' ' + err.message);
       const shouldRetry =
-        httpStatus === 404 || httpStatus === 429 || httpStatus === 502 || httpStatus === 503;
+        isTimeout || httpStatus === 404 || httpStatus === 429 || httpStatus === 502 || httpStatus === 503;
       if (shouldRetry && attempt < modelsToTry.length - 1) {
-        await new Promise((resolve) => setTimeout(resolve, 180));
+        await new Promise((resolve) => setTimeout(resolve, 60));
         continue;
       }
       return {

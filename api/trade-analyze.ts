@@ -203,7 +203,8 @@ export async function processTradeAnalyze(
   const marketPrompt = summarizeMarketInput(payload);
   const modelsToTry: Array<{ model: string; useThinking: boolean }> = [
     { model: 'gemini-3.1-flash-lite', useThinking: false },
-    { model: 'gemini-4-hydrogen', useThinking: true }
+    { model: 'gemini-3.1-flash-lite', useThinking: false },
+    { model: 'gemini-4-hydrogen', useThinking: false }
   ];
 
   for (let attempt = 0; attempt < modelsToTry.length; attempt++) {
@@ -213,6 +214,9 @@ export async function processTradeAnalyze(
         model,
         contents: marketPrompt,
         config: {
+          abortSignal: AbortSignal.timeout(5500),
+          temperature: 0.2,
+          maxOutputTokens: 160,
           systemInstruction:
             'You are TRADE LENS quantitative short-term trading signal analyzer. Analyze the market metrics fast and decide strictly UP or DOWN. Set reason3Words to a crisp 2-to-4 word Bengali trading reason (e.g. "বুলিশ ইএমএ ক্রস", "সাপোর্ট লেভেল রিবাউন্ড", "রেজিস্ট্যান্স লেভেল রিজেকশন", "আরএসআই ওভারবট রিভার্সাল", "ব্রেকআউট আপ মোমেন্টাম"). Set reason3WordsEn to the concise 2-to-4 word English equivalent. Return valid JSON matching the schema.',
           ...(useThinking ? { thinkingConfig: { thinkingLevel: ThinkingLevel.LOW } } : {}),
@@ -313,10 +317,11 @@ export async function processTradeAnalyze(
       };
     } catch (err) {
       const mapped = mapGeminiError(err);
+      const isTimeout = err instanceof Error && /abort|timeout/i.test(err.name + ' ' + err.message);
       const shouldRetry =
-        mapped.status === 404 || mapped.status === 429 || mapped.status === 502 || mapped.status === 503;
+        isTimeout || mapped.status === 404 || mapped.status === 429 || mapped.status === 502 || mapped.status === 503;
       if (shouldRetry && attempt < modelsToTry.length - 1) {
-        await new Promise((resolve) => setTimeout(resolve, 250));
+        await new Promise((resolve) => setTimeout(resolve, 60));
         continue;
       }
       return { status: mapped.status, body: { error: mapped.message } };
