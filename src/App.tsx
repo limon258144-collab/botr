@@ -173,6 +173,7 @@ export default function App() {
   const [autoTrade, setAutoTrade] = useState(true);
   const [soundEnabled, setSoundEnabled] = useState(true);
   const [isScanning, setIsScanning] = useState(false);
+  const [isExecutingTrades, setIsExecutingTrades] = useState(false);
   const [cooldownSeconds, setCooldownSeconds] = useState(0);
   const [activeSignal, setActiveSignal] = useState<ActiveSignal | null>(null);
   const [lastTradeContext, setLastTradeContext] = useState<TradeAnalysisContext | null>(null);
@@ -909,32 +910,41 @@ export default function App() {
         }
 
         if (autoSnapshot) {
-          const safeBtn = findSafeTradeButton(direction);
-          setLastAutoClickedAction(direction);
-          window.setTimeout(() => setLastAutoClickedAction(null), 1400);
+          setIsExecutingTrades(true);
+          try {
+            const safeBtn = findSafeTradeButton(direction);
+            setLastAutoClickedAction(direction);
+            window.setTimeout(() => setLastAutoClickedAction(null), 1400);
 
-          for (let i = 1; i <= count; i++) {
-            window.setTimeout(() => {
-              playSoundFx('tradePlace', soundSnapshot);
-              if (safeBtn) {
-                autoClickContextRef.current = {
-                  timeframe: tfSnapshot,
-                  count,
-                  idx: i
-                };
-                safeBtn.click();
-                autoClickContextRef.current = null;
-              } else {
-                recordTradeExecution(
-                  direction,
-                  latestPriceRef.current,
-                  'AUTO',
-                  tfSnapshot,
-                  i,
-                  count
-                );
-              }
-            }, (i - 1) * 180);
+            for (let i = 1; i <= count; i++) {
+              window.setTimeout(() => {
+                playSoundFx('tradePlace', soundSnapshot);
+                if (safeBtn) {
+                  autoClickContextRef.current = {
+                    timeframe: tfSnapshot,
+                    count,
+                    idx: i
+                  };
+                  safeBtn.click();
+                  autoClickContextRef.current = null;
+                } else {
+                  recordTradeExecution(
+                    direction,
+                    latestPriceRef.current,
+                    'AUTO',
+                    tfSnapshot,
+                    i,
+                    count
+                  );
+                }
+              }, (i - 1) * 180);
+            }
+
+            await new Promise((resolve) =>
+              window.setTimeout(resolve, (Math.max(1, count) - 1) * 180 + 450)
+            );
+          } finally {
+            setIsExecutingTrades(false);
           }
         }
 
@@ -1076,21 +1086,30 @@ export default function App() {
           const tf = snap.selectedTimeframe || '5s';
           const safeBtn = findSafeTradeButton(dir);
 
-          setLastAutoClickedAction(dir);
-          window.setTimeout(() => setLastAutoClickedAction(null), 1400);
-          playSoundFx(dir === 'UP' ? 'signalUp' : 'signalDown', snap.soundEnabled);
+          setIsExecutingTrades(true);
+          try {
+            setLastAutoClickedAction(dir);
+            window.setTimeout(() => setLastAutoClickedAction(null), 1400);
+            playSoundFx(dir === 'UP' ? 'signalUp' : 'signalDown', snap.soundEnabled);
 
-          for (let i = 1; i <= count; i++) {
-            window.setTimeout(() => {
-              playSoundFx('tradePlace', snap.soundEnabled);
-              if (safeBtn) {
-                autoClickContextRef.current = { timeframe: tf, count, idx: i };
-                safeBtn.click();
-                autoClickContextRef.current = null;
-              } else {
-                recordTradeExecution(dir, latestPriceRef.current, 'AUTO', tf, i, count);
-              }
-            }, (i - 1) * 180);
+            for (let i = 1; i <= count; i++) {
+              window.setTimeout(() => {
+                playSoundFx('tradePlace', snap.soundEnabled);
+                if (safeBtn) {
+                  autoClickContextRef.current = { timeframe: tf, count, idx: i };
+                  safeBtn.click();
+                  autoClickContextRef.current = null;
+                } else {
+                  recordTradeExecution(dir, latestPriceRef.current, 'AUTO', tf, i, count);
+                }
+              }, (i - 1) * 180);
+            }
+
+            await new Promise((resolve) =>
+              window.setTimeout(resolve, (Math.max(1, count) - 1) * 180 + 450)
+            );
+          } finally {
+            setIsExecutingTrades(false);
           }
 
           responses.push({
@@ -1143,7 +1162,7 @@ export default function App() {
 
   // 10-Second Inactivity Auto-Mute Countdown for Gemini Live Trading Talk
   const talkBusyRef = useRef(false);
-  talkBusyRef.current = isBotThinking || isScanning || geminiLive.isSpeaking;
+  talkBusyRef.current = isBotThinking || isScanning || isExecutingTrades || geminiLive.isSpeaking;
 
   useEffect(() => {
     if (!talkActive || talkMuted) return;
@@ -1652,6 +1671,7 @@ export default function App() {
         autoTrade={autoTrade}
         onToggleAutoTrade={handleToggleAutoTrade}
         isScanning={isScanning}
+        isExecutingTrades={isExecutingTrades}
         cooldownSeconds={cooldownSeconds}
         soundEnabled={soundEnabled}
         onToggleSound={() => {

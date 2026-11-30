@@ -767,6 +767,11 @@ export function generateStandaloneBotCode(
       if (call.name === 'place_manual_trade') {
         var dir = String(args.direction || 'UP').toUpperCase() === 'DOWN' ? 'DOWN' : 'UP';
         var tCnt = Math.max(1, Math.min(5, parseInt(args.tradeCount, 10) || state.tradeCount || 1));
+        var wasOpenManual = state.expanded;
+        if (wasOpenManual) {
+          state.expanded = false;
+          renderPanel();
+        }
         for (var t = 0; t < tCnt; t++) {
           (function (step) {
             setTimeout(function () {
@@ -776,8 +781,14 @@ export function generateStandaloneBotCode(
             }, step * 180);
           })(t);
         }
-        messages.push(tCnt + 'x ' + dir + ' ট্রেড নেওয়া হয়েছে।');
-        next();
+        var manualDoneDelay = (Math.max(1, tCnt) - 1) * 180 + 450;
+        setTimeout(function () {
+          if (wasOpenManual) {
+            state.expanded = true;
+          }
+          messages.push(tCnt + 'x ' + dir + ' ট্রেড নেওয়া হয়েছে।');
+          next();
+        }, manualDoneDelay);
         return;
       }
 
@@ -1631,9 +1642,8 @@ export function generateStandaloneBotCode(
       if (typeof onDone === 'function') onDone(new Error('API key missing'));
       return;
     }
-    if (!silentVoice) {
-      state.expanded = false;
-    }
+    var wasExpandedBeforeScan = state.expanded;
+    state.expanded = false;
     state.scanning = true;
     state.scanError = '';
     renderPanel();
@@ -1742,13 +1752,20 @@ export function generateStandaloneBotCode(
 
         state.cooldown = 2;
         renderPanel();
-        if (typeof onDone === 'function') onDone(null, analysis);
+        var finishDelayMs = state.autoTrade ? ((Math.max(1, count) - 1) * 180 + 450) : 350;
+        setTimeout(function () {
+          if (wasExpandedBeforeScan) {
+            state.expanded = true;
+          }
+          renderPanel();
+          if (typeof onDone === 'function') onDone(null, analysis);
+        }, finishDelayMs);
       })
       .catch(function (err) {
         state.scanning = false;
         laser.classList.remove('run');
         state.scanError = (err && err.message) ? err.message : 'অ্যানালাইসিস ব্যর্থ হয়েছে।';
-        state.expanded = true;
+        state.expanded = wasExpandedBeforeScan ? true : state.expanded;
         playFx(240, 160, 0.12);
         if (!silentVoice) {
           speakBn(state.scanError);

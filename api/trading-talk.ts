@@ -66,7 +66,8 @@ export const TRADING_TOOL_DECLARATIONS: FunctionDeclaration[] = [
         },
         tradeCount: {
           type: Type.INTEGER,
-          description: 'Optional number of trades between 1 and 5'
+          description:
+            'Optional number of trades between 1 and 5. Always extract from words like একটা/1, দুইটা/২টা/2, তিনটা/৩টা/3, চারটা/৪টা/4, পাঁচটা/৫টা/5.'
         },
         autoTrade: {
           type: Type.BOOLEAN,
@@ -130,7 +131,8 @@ export const TRADING_TOOL_DECLARATIONS: FunctionDeclaration[] = [
         },
         tradeCount: {
           type: Type.INTEGER,
-          description: 'Number of trades (1-5)'
+          description:
+            'Number of trades (1-5). Extract from Bengali/English numbers like একটা=1, দুইটা=2, তিনটা=3, চারটা=4, পাঁচটা=5.'
         }
       },
       required: ['direction']
@@ -200,7 +202,8 @@ ${tradeSummary}`;
 - ইউজার ট্রেডিংয়ের বাইরে অন্য কিছু বললে (গান, গল্প, ব্যক্তিগত কথা, খেলাধুলা, আবহাওয়া, সাধারণ জ্ঞান ইত্যাদি) কোনো উত্তর দেবেন না—সরাসরি বলুন:
   "আমি শুধুমাত্র ট্রেডিং নিয়েই কথা বলি ও কাজ করি—অনুগ্রহ করে ট্রেডিং সংক্রান্ত কমান্ড বা প্রশ্ন দিন।"
 - সাথে সাথে টুল চালান (A-to-Z কমান্ড):
-  - ইউজার "মার্কেট স্ক্যান করো", "স্ক্যান করে ট্রেড নাও", "সিগন্যাল দাও" বা "ট্রেড করো" বললে সাথে সাথে scan_market কল করুন।
+  - ইউজার "মার্কেট স্ক্যান করো", "অ্যানালাইজ করে ট্রেড নাও", "দুইটা/তিনটা/চারটা/পাঁচটা ট্রেড নাও", "সিগন্যাল দাও" বা "ট্রেড করো" বললে সাথে সাথে scan_market কল করুন এবং autoTrade: true দিন।
+  - ইউজার নির্দিষ্ট সংখ্যা বললে (একটা=1, দুইটা/২টা=2, তিনটা/৩টা=3, চারটা/৪টা=4, পাঁচটা/৫টা=5) অবশ্যই scan_market বা place_manual_trade-এর tradeCount প্যারামিটারে সেই সঠিক সংখ্যা (১-৫) পাঠান।
   - ইউজার "মার্কেট চেঞ্জ করো", "BTC তে যাও", "গোল্ড/XAU দাও", "EUR/USD বা GBP/JPY তে যাও" বা "পরের মার্কেট" বললে সাথে সাথে change_market কল করুন।
   - ইউজার টাইমফ্রেম, ট্রেড সংখ্যা (১-৫), ট্রেড অ্যামাউন্ট বা অটো-ট্রেড অন/অফ করতে বললে সাথে সাথে set_trade_settings কল করুন।
   - ইউজার সরাসরি "UP ট্রেড নাও" বা "DOWN ট্রেড নাও" বললে সাথে সাথে place_manual_trade কল করুন।

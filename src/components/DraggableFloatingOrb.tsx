@@ -46,6 +46,7 @@ interface DraggableFloatingOrbProps {
   autoTrade: boolean;
   onToggleAutoTrade: (enabled: boolean) => void;
   isScanning: boolean;
+  isExecutingTrades?: boolean;
   cooldownSeconds: number;
   soundEnabled: boolean;
   onToggleSound: () => void;
@@ -88,6 +89,7 @@ export const DraggableFloatingOrb: React.FC<DraggableFloatingOrbProps> = ({
   autoTrade,
   onToggleAutoTrade,
   isScanning,
+  isExecutingTrades = false,
   cooldownSeconds,
   soundEnabled,
   onToggleSound,
@@ -177,11 +179,24 @@ export const DraggableFloatingOrb: React.FC<DraggableFloatingOrbProps> = ({
     }
   }, [session, selectedTimeframe, preTimeframe, onSelectTimeframe]);
 
+  const hidePanelForTrade = isScanning || isExecutingTrades;
+  const wasExpandedBeforeTradeRef = useRef(false);
+  const prevTradeBusyRef = useRef(false);
+
   useEffect(() => {
-    if (isScanning) {
-      setExpanded(false);
+    if (hidePanelForTrade && !prevTradeBusyRef.current) {
+      wasExpandedBeforeTradeRef.current = expanded;
+      if (expanded) {
+        setExpanded(false);
+      }
+    } else if (!hidePanelForTrade && prevTradeBusyRef.current) {
+      if (wasExpandedBeforeTradeRef.current) {
+        wasExpandedBeforeTradeRef.current = false;
+        setExpanded(true);
+      }
     }
-  }, [isScanning]);
+    prevTradeBusyRef.current = hidePanelForTrade;
+  }, [hidePanelForTrade, expanded]);
 
   useEffect(() => {
     if (!soundEnabled) return;
