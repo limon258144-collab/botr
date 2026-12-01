@@ -144,10 +144,17 @@ function mapGeminiError(err: unknown): { status: number; message: string } {
       message: 'এই API Key-এর কোটা/লিমিট শেষ হয়েছে। একটু পরে বা অন্য Key দিয়ে চেষ্টা করুন।'
     };
   }
-  if (httpStatus === 502 || httpStatus === 503 || lower.includes('unavailable')) {
+  if (
+    lower.includes('abort') ||
+    lower.includes('timeout') ||
+    httpStatus === 502 ||
+    httpStatus === 503 ||
+    httpStatus === 504 ||
+    lower.includes('unavailable')
+  ) {
     return {
-      status: httpStatus === 502 ? 502 : 503,
-      message: 'সার্ভারে সাময়িক চাপ বেশি — কয়েক সেকেন্ড পর আবার চেষ্টা করুন।'
+      status: lower.includes('abort') || lower.includes('timeout') ? 504 : httpStatus === 502 ? 502 : 503,
+      message: 'সার্ভারে সাময়িক চাপ বেশি — অনুগ্রহ করে আবার স্ক্যান দিন।'
     };
   }
   return { status: httpStatus, message: raw || 'Gemini analysis failed.' };
@@ -201,138 +208,176 @@ export async function processTradeAnalyze(
   }
 
   const marketPrompt = summarizeMarketInput(payload);
-  const modelsToTry: Array<{ model: string; isHydrogen: boolean; timeoutMs: number }> = [
-    { model: 'gemini-3.1-flash-lite', isHydrogen: false, timeoutMs: 3800 },
-    { model: 'gemini-4-hydrogen', isHydrogen: true, timeoutMs: 5500 },
-    { model: 'gemini-3.1-flash-lite', isHydrogen: false, timeoutMs: 6500 }
-  ];
 
-  for (let attempt = 0; attempt < modelsToTry.length; attempt++) {
-    const { model, isHydrogen, timeoutMs } = modelsToTry[attempt];
-    try {
-      const response = await ai.models.generateContent({
-        model,
-        contents: marketPrompt,
-        config: {
-          abortSignal: AbortSignal.timeout(timeoutMs),
-          ...(isHydrogen
-            ? { thinkingConfig: { thinkingLevel: ThinkingLevel.LOW } }
-            : {
-                temperature: 0.2,
-                maxOutputTokens: 200,
-                thinkingConfig: { thinkingLevel: ThinkingLevel.MINIMAL }
-              }),
-          systemInstruction:
-            'You are TRADE LENS quantitative short-term trading signal analyzer. Analyze the market metrics fast and decide strictly UP or DOWN. Set reason3Words to a crisp 2-to-4 word Bengali trading reason (e.g. "বুলিশ ইএমএ ক্রস", "সাপোর্ট লেভেল রিবাউন্ড", "রেজিস্ট্যান্স লেভেল রিজেকশন", "আরএসআই ওভারবট রিভার্সাল", "ব্রেকআউট আপ মোমেন্টাম"). Set reason3WordsEn to the concise 2-to-4 word English equivalent. Return valid JSON matching the schema.',
-          responseMimeType: 'application/json',
-          responseSchema: {
-            type: Type.OBJECT,
-            properties: {
-              direction: {
-                type: Type.STRING,
-                description: 'Strictly UP or DOWN'
-              },
-              confidence: {
-                type: Type.INTEGER,
-                description: 'Confidence score integer between 78 and 97'
-              },
-              reason3Words: {
-                type: Type.STRING,
-                description: 'Concise 2 to 4 word Bengali technical reason'
-              },
-              reason3WordsEn: {
-                type: Type.STRING,
-                description: 'Concise 2 to 4 word English technical reason'
-              },
-              rsi: {
-                type: Type.INTEGER,
-                description: 'RSI integer between 15 and 85'
-              },
-              emaTrend: {
-                type: Type.STRING,
-                description: 'Strictly BULLISH or BEARISH'
-              }
+  const callAnalyzeModel = async (
+    model: string,
+    isHydrogen: boolean,
+    timeoutMs: number
+  ): Promise<TradeAnalyzeResult> => {
+    const response = await ai.models.generateContent({
+      model,
+      contents: marketPrompt,
+      config: {
+        abortSignal: AbortSignal.timeout(timeoutMs),
+        ...(isHydrogen
+          ? { thinkingConfig: { thinkingLevel: ThinkingLevel.LOW } }
+          : {
+              temperature: 0.2,
+              maxOutputTokens: 200,
+              thinkingConfig: { thinkingLevel: ThinkingLevel.MINIMAL }
+            }),
+        systemInstruction:
+          'You are TRADE LENS quantitative short-term trading signal analyzer. Analyze the market metrics fast and decide strictly UP or DOWN. Set reason3Words to a crisp 2-to-4 word Bengali trading reason (e.g. "বুলিশ ইএমএ ক্রস", "সাপোর্ট লেভেল রিবাউন্ড", "রেজিস্ট্যান্স লেভেল রিজেকশন", "আরএসআই ওভারবট রিভার্সাল", "ব্রেকআউট আপ মোমেন্টাম"). Set reason3WordsEn to the concise 2-to-4 word English equivalent. Return valid JSON matching the schema.',
+        responseMimeType: 'application/json',
+        responseSchema: {
+          type: Type.OBJECT,
+          properties: {
+            direction: {
+              type: Type.STRING,
+              description: 'Strictly UP or DOWN'
             },
-            required: [
-              'direction',
-              'confidence',
-              'reason3Words',
-              'reason3WordsEn',
-              'rsi',
-              'emaTrend'
-            ]
+            confidence: {
+              type: Type.INTEGER,
+              description: 'Confidence score integer between 78 and 97'
+            },
+            reason3Words: {
+              type: Type.STRING,
+              description: 'Concise 2 to 4 word Bengali technical reason'
+            },
+            reason3WordsEn: {
+              type: Type.STRING,
+              description: 'Concise 2 to 4 word English technical reason'
+            },
+            rsi: {
+              type: Type.INTEGER,
+              description: 'RSI integer between 15 and 85'
+            },
+            emaTrend: {
+              type: Type.STRING,
+              description: 'Strictly BULLISH or BEARISH'
+            }
+          },
+          required: [
+            'direction',
+            'confidence',
+            'reason3Words',
+            'reason3WordsEn',
+            'rsi',
+            'emaTrend'
+          ]
+        }
+      }
+    });
+
+    const rawText = (response.text ?? '').trim();
+    if (!rawText) {
+      throw new Error('Empty signal response');
+    }
+
+    const parsed = JSON.parse(rawText) as Partial<AnalyzedSignalPayload>;
+    const direction: 'UP' | 'DOWN' =
+      String(parsed.direction || '').toUpperCase().includes('DOWN') ? 'DOWN' : 'UP';
+    const emaTrend: 'BULLISH' | 'BEARISH' =
+      String(parsed.emaTrend || '').toUpperCase().includes('BEAR') || direction === 'DOWN'
+        ? String(parsed.emaTrend || '').toUpperCase().includes('BULL')
+          ? 'BULLISH'
+          : 'BEARISH'
+        : 'BULLISH';
+    const confidenceRaw = Number(parsed.confidence);
+    const confidence = Number.isFinite(confidenceRaw)
+      ? Math.min(97, Math.max(75, Math.round(confidenceRaw)))
+      : 88;
+    const rsiRaw = Number(parsed.rsi);
+    const rsi = Number.isFinite(rsiRaw)
+      ? Math.min(88, Math.max(15, Math.round(rsiRaw)))
+      : direction === 'UP'
+      ? 42
+      : 61;
+
+    const reason3Words =
+      typeof parsed.reason3Words === 'string' && parsed.reason3Words.trim()
+        ? parsed.reason3Words.trim()
+        : direction === 'UP'
+        ? 'বুলিশ ইএমএ ক্রস'
+        : 'বেয়ারিশ ইএমএ ক্রস';
+    const reason3WordsEn =
+      typeof parsed.reason3WordsEn === 'string' && parsed.reason3WordsEn.trim()
+        ? parsed.reason3WordsEn.trim()
+        : direction === 'UP'
+        ? 'Bullish EMA Cross'
+        : 'Bearish EMA Cross';
+
+    return {
+      status: 200,
+      body: {
+        signal: {
+          direction,
+          confidence,
+          reason3Words,
+          reason3WordsEn,
+          rsi,
+          emaTrend
+        }
+      }
+    };
+  };
+
+  let settled = false;
+  let hedgeStarted = false;
+  let hedgeTimer: ReturnType<typeof setTimeout> | null = null;
+
+  return new Promise<TradeAnalyzeResult>((resolve) => {
+    let lastErr: unknown = null;
+    let pendingCount = 1;
+
+    const finish = (res: TradeAnalyzeResult) => {
+      if (settled) return;
+      settled = true;
+      if (hedgeTimer) {
+        clearTimeout(hedgeTimer);
+        hedgeTimer = null;
+      }
+      resolve(res);
+    };
+
+    const startHedge = () => {
+      if (settled || hedgeStarted) return;
+      hedgeStarted = true;
+      pendingCount += 1;
+      callAnalyzeModel('gemini-4-hydrogen', true, 7000)
+        .then(finish)
+        .catch((err) => {
+          lastErr = err;
+          pendingCount -= 1;
+          if (pendingCount <= 0 && !settled) {
+            const mapped = mapGeminiError(lastErr);
+            finish({ status: mapped.status, body: { error: mapped.message } });
           }
+        });
+    };
+
+    hedgeTimer = setTimeout(startHedge, 2600);
+
+    callAnalyzeModel('gemini-3.1-flash-lite', false, 9000)
+      .then(finish)
+      .catch((err) => {
+        lastErr = err;
+        pendingCount -= 1;
+        const mapped = mapGeminiError(err);
+        const isAuthErr = mapped.status === 400 || mapped.status === 401 || mapped.status === 403;
+        if (isAuthErr) {
+          finish({ status: mapped.status, body: { error: mapped.message } });
+          return;
+        }
+        if (!hedgeStarted) {
+          startHedge();
+          return;
+        }
+        if (pendingCount <= 0 && !settled) {
+          finish({ status: mapped.status, body: { error: mapped.message } });
         }
       });
-
-      const rawText = (response.text ?? '').trim();
-      if (!rawText) {
-        return {
-          status: 502,
-          body: { error: 'Gemini returned an empty signal response.' }
-        };
-      }
-
-      const parsed = JSON.parse(rawText) as Partial<AnalyzedSignalPayload>;
-      const direction: 'UP' | 'DOWN' =
-        String(parsed.direction || '').toUpperCase().includes('DOWN') ? 'DOWN' : 'UP';
-      const emaTrend: 'BULLISH' | 'BEARISH' =
-        String(parsed.emaTrend || '').toUpperCase().includes('BEAR') || direction === 'DOWN'
-          ? String(parsed.emaTrend || '').toUpperCase().includes('BULL')
-            ? 'BULLISH'
-            : 'BEARISH'
-          : 'BULLISH';
-      const confidenceRaw = Number(parsed.confidence);
-      const confidence = Number.isFinite(confidenceRaw)
-        ? Math.min(97, Math.max(75, Math.round(confidenceRaw)))
-        : 88;
-      const rsiRaw = Number(parsed.rsi);
-      const rsi = Number.isFinite(rsiRaw)
-        ? Math.min(88, Math.max(15, Math.round(rsiRaw)))
-        : direction === 'UP'
-        ? 42
-        : 61;
-
-      const reason3Words =
-        typeof parsed.reason3Words === 'string' && parsed.reason3Words.trim()
-          ? parsed.reason3Words.trim()
-          : direction === 'UP'
-          ? 'বুলিশ ইএমএ ক্রস'
-          : 'বেয়ারিশ ইএমএ ক্রস';
-      const reason3WordsEn =
-        typeof parsed.reason3WordsEn === 'string' && parsed.reason3WordsEn.trim()
-          ? parsed.reason3WordsEn.trim()
-          : direction === 'UP'
-          ? 'Bullish EMA Cross'
-          : 'Bearish EMA Cross';
-
-      return {
-        status: 200,
-        body: {
-          signal: {
-            direction,
-            confidence,
-            reason3Words,
-            reason3WordsEn,
-            rsi,
-            emaTrend
-          }
-        }
-      };
-    } catch (err) {
-      const mapped = mapGeminiError(err);
-      const isTimeout = err instanceof Error && /abort|timeout/i.test(err.name + ' ' + err.message);
-      const shouldRetry =
-        isTimeout || mapped.status === 404 || mapped.status === 429 || mapped.status === 502 || mapped.status === 503;
-      if (shouldRetry && attempt < modelsToTry.length - 1) {
-        await new Promise((resolve) => setTimeout(resolve, 60));
-        continue;
-      }
-      return { status: mapped.status, body: { error: mapped.message } };
-    }
-  }
-
-  return { status: 503, body: { error: 'Gemini service temporarily unavailable.' } };
+  });
 }
 
 interface VercelReqLike {

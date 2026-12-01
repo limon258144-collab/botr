@@ -827,42 +827,67 @@ export default function App() {
       }
 
       try {
-        const res = await fetch('/api/trade-analyze', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            mode: 'analyze',
-            apiKey: snap.confirmedApiKey || undefined,
-            lang: langSnapshot,
-            asset: assetSnapshot,
-            timeframe: tfSnapshot,
-            tradeCount: count,
-            entryPrice: priceSnapshot,
-            candles: candlesSnapshot
-          })
+        const bodyPayload = JSON.stringify({
+          mode: 'analyze',
+          apiKey: snap.confirmedApiKey || undefined,
+          lang: langSnapshot,
+          asset: assetSnapshot,
+          timeframe: tfSnapshot,
+          tradeCount: count,
+          entryPrice: priceSnapshot,
+          candles: candlesSnapshot
         });
-        const data = (await res.json().catch(() => ({}))) as {
-          signal?: {
-            direction: SignalDirection;
-            confidence: number;
-            reason3Words: string;
-            reason3WordsEn: string;
-            rsi: number;
-            emaTrend: 'BULLISH' | 'BEARISH';
-          };
-          error?: string;
+
+        const fetchSignal = async (attempt = 0): Promise<{
+          direction: SignalDirection;
+          confidence: number;
+          reason3Words: string;
+          reason3WordsEn: string;
+          rsi: number;
+          emaTrend: 'BULLISH' | 'BEARISH';
+        }> => {
+          try {
+            const res = await fetch('/api/trade-analyze', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: bodyPayload
+            });
+            const data = (await res.json().catch(() => ({}))) as {
+              signal?: {
+                direction: SignalDirection;
+                confidence: number;
+                reason3Words: string;
+                reason3WordsEn: string;
+                rsi: number;
+                emaTrend: 'BULLISH' | 'BEARISH';
+              };
+              error?: string;
+            };
+
+            if (!res.ok || !data.signal) {
+              if ((res.status === 502 || res.status === 503 || res.status === 504) && attempt < 1) {
+                await new Promise((r) => window.setTimeout(r, 250));
+                return fetchSignal(attempt + 1);
+              }
+              throw new Error(
+                data.error ||
+                  (langSnapshot === 'bn'
+                    ? 'অ্যানালাইসিস ব্যর্থ হয়েছে। আপনার Gemini API Key পরীক্ষা করুন।'
+                    : 'AI analysis failed. Please check your Gemini API Key.')
+              );
+            }
+            return data.signal;
+          } catch (err) {
+            const m = err instanceof Error ? err.message : String(err);
+            if (attempt < 1 && /abort|timeout|failed to fetch|network|load failed/i.test(m)) {
+              await new Promise((r) => window.setTimeout(r, 250));
+              return fetchSignal(attempt + 1);
+            }
+            throw err;
+          }
         };
 
-        if (!res.ok || !data.signal) {
-          throw new Error(
-            data.error ||
-              (langSnapshot === 'bn'
-                ? 'অ্যানালাইসিস ব্যর্থ হয়েছে। আপনার Gemini API Key পরীক্ষা করুন।'
-                : 'AI analysis failed. Please check your Gemini API Key.')
-          );
-        }
-
-        const aiSignal = data.signal;
+        const aiSignal = await fetchSignal(0);
         const direction: SignalDirection = aiSignal.direction === 'DOWN' ? 'DOWN' : 'UP';
         const signal: TradeAnalysisContext = {
           direction,
@@ -962,9 +987,15 @@ export default function App() {
           executed: autoSnapshot
         };
       } catch (err) {
-        const msg = err instanceof Error ? err.message : String(err);
+        const rawMsg = err instanceof Error ? err.message : String(err);
+        const msg = /abort|timeout|timed out|504|gateway/i.test(rawMsg)
+          ? langSnapshot === 'bn'
+            ? 'সার্ভারে সাময়িক চাপ বেশি — অনুগ্রহ করে আবার স্ক্যান দিন।'
+            : 'Server busy — please scan again.'
+          : rawMsg;
         setIsScanning(false);
         setScanError(msg);
+        window.setTimeout(() => setScanError(null), 5000);
         playSoundFx('signalDown', soundSnapshot);
         if (voiceSnapshot) {
           speakBengali(msg, true);

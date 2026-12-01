@@ -257,78 +257,131 @@ export async function processTradingTalk(
     }
   });
 
-  const modelsToTry: Array<{ model: string; isHydrogen: boolean; timeoutMs: number }> = [
-    { model: 'gemini-3.1-flash-lite', isHydrogen: false, timeoutMs: 4200 },
-    { model: 'gemini-4-hydrogen', isHydrogen: true, timeoutMs: 6000 },
-    { model: 'gemini-3.1-flash-lite', isHydrogen: false, timeoutMs: 7000 }
-  ];
-
-  for (let attempt = 0; attempt < modelsToTry.length; attempt++) {
-    const { model, isHydrogen, timeoutMs } = modelsToTry[attempt];
-    try {
-      const response = await ai.models.generateContent({
-        model,
-        contents,
-        config: {
-          abortSignal: AbortSignal.timeout(timeoutMs),
-          ...(isHydrogen
-            ? { thinkingConfig: { thinkingLevel: ThinkingLevel.LOW } }
-            : {
-                temperature: 0.25,
-                maxOutputTokens: 320,
-                thinkingConfig: { thinkingLevel: ThinkingLevel.MINIMAL }
-              }),
-          systemInstruction: buildTradingSystemInstruction(
-            lang,
-            payload?.lastTrade,
-            payload?.currentState
-          ),
-          tools: [{ functionDeclarations: TRADING_TOOL_DECLARATIONS }]
-        }
-      });
-
-      const calls = (response.functionCalls ?? [])
-        .filter((c) => c && typeof c.name === 'string')
-        .map((c) => ({
-          id: c.id,
-          name: c.name as string,
-          args: (c.args && typeof c.args === 'object' ? c.args : {}) as Record<string, unknown>
-        }));
-
-      const reply = (response.text ?? '').trim();
-      if (!reply && calls.length === 0) {
-        return {
-          status: 502,
-          body: { error: 'Empty response received from Gemini API.' }
-        };
+  const callTalkModel = async (
+    model: string,
+    isHydrogen: boolean,
+    timeoutMs: number
+  ): Promise<TradingTalkResult> => {
+    const response = await ai.models.generateContent({
+      model,
+      contents,
+      config: {
+        abortSignal: AbortSignal.timeout(timeoutMs),
+        ...(isHydrogen
+          ? { thinkingConfig: { thinkingLevel: ThinkingLevel.LOW } }
+          : {
+              temperature: 0.25,
+              maxOutputTokens: 320,
+              thinkingConfig: { thinkingLevel: ThinkingLevel.MINIMAL }
+            }),
+        systemInstruction: buildTradingSystemInstruction(
+          lang,
+          payload?.lastTrade,
+          payload?.currentState
+        ),
+        tools: [{ functionDeclarations: TRADING_TOOL_DECLARATIONS }]
       }
+    });
 
+    const calls = (response.functionCalls ?? [])
+      .filter((c) => c && typeof c.name === 'string')
+      .map((c) => ({
+        id: c.id,
+        name: c.name as string,
+        args: (c.args && typeof c.args === 'object' ? c.args : {}) as Record<string, unknown>
+      }));
+
+    const reply = (response.text ?? '').trim();
+    if (!reply && calls.length === 0) {
+      throw new Error('Empty response received from Gemini API.');
+    }
+
+    return {
+      status: 200,
+      body: {
+        ...(reply ? { reply } : {}),
+        ...(calls.length > 0 ? { toolCalls: calls } : {})
+      }
+    };
+  };
+
+  const mapTalkError = (err: unknown): TradingTalkResult => {
+    const errMsg = err instanceof Error ? err.message : String(err);
+    const statusMatch = /\b(400|401|403|404|429|500|502|503)\b/.exec(errMsg);
+    const httpStatus = statusMatch ? Number(statusMatch[1]) : 500;
+    const isTimeout = err instanceof Error && /abort|timeout/i.test(err.name + ' ' + err.message);
+    if (isTimeout) {
       return {
-        status: 200,
+        status: 504,
         body: {
-          ...(reply ? { reply } : {}),
-          ...(calls.length > 0 ? { toolCalls: calls } : {})
+          error:
+            lang === 'bn'
+              ? 'সার্ভার রেসপন্স সময়সীমা অতিক্রম করেছে — অনুগ্রহ করে আবার বলুন।'
+              : 'Request timed out — please try again.'
         }
-      };
-    } catch (err) {
-      const errMsg = err instanceof Error ? err.message : String(err);
-      const statusMatch = /\b(400|401|403|404|429|500|502|503)\b/.exec(errMsg);
-      const httpStatus = statusMatch ? Number(statusMatch[1]) : 500;
-      const isTimeout = err instanceof Error && /abort|timeout/i.test(err.name + ' ' + err.message);
-      const shouldRetry =
-        isTimeout || httpStatus === 404 || httpStatus === 429 || httpStatus === 502 || httpStatus === 503;
-      if (shouldRetry && attempt < modelsToTry.length - 1) {
-        await new Promise((resolve) => setTimeout(resolve, 60));
-        continue;
-      }
-      return {
-        status: httpStatus,
-        body: { error: errMsg || 'Gemini API request failed.' }
       };
     }
-  }
+    return {
+      status: httpStatus,
+      body: { error: errMsg || 'Gemini API request failed.' }
+    };
+  };
 
-  return { status: 503, body: { error: 'Gemini service temporarily unavailable.' } };
+  let settled = false;
+  let hedgeStarted = false;
+  let hedgeTimer: ReturnType<typeof setTimeout> | null = null;
+
+  return new Promise<TradingTalkResult>((resolve) => {
+    let lastErr: unknown = null;
+    let pendingCount = 1;
+
+    const finish = (res: TradingTalkResult) => {
+      if (settled) return;
+      settled = true;
+      if (hedgeTimer) {
+        clearTimeout(hedgeTimer);
+        hedgeTimer = null;
+      }
+      resolve(res);
+    };
+
+    const startHedge = () => {
+      if (settled || hedgeStarted) return;
+      hedgeStarted = true;
+      pendingCount += 1;
+      callTalkModel('gemini-4-hydrogen', true, 7000)
+        .then(finish)
+        .catch((err) => {
+          lastErr = err;
+          pendingCount -= 1;
+          if (pendingCount <= 0 && !settled) {
+            finish(mapTalkError(lastErr));
+          }
+        });
+    };
+
+    hedgeTimer = setTimeout(startHedge, 2600);
+
+    callTalkModel('gemini-3.1-flash-lite', false, 9000)
+      .then(finish)
+      .catch((err) => {
+        lastErr = err;
+        pendingCount -= 1;
+        const mapped = mapTalkError(err);
+        const isAuthErr = mapped.status === 400 || mapped.status === 401 || mapped.status === 403;
+        if (isAuthErr) {
+          finish(mapped);
+          return;
+        }
+        if (!hedgeStarted) {
+          startHedge();
+          return;
+        }
+        if (pendingCount <= 0 && !settled) {
+          finish(mapped);
+        }
+      });
+  });
 }
 
 interface VercelReqLike {

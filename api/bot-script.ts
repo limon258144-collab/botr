@@ -2,6 +2,7 @@ import crypto from 'crypto';
 import fs from 'fs';
 import JavaScriptObfuscator from 'javascript-obfuscator';
 import path from 'path';
+import { PROTECTED_BOT_BUNDLE } from './_protectedBotBundle.ts';
 
 const PROTECTED_BANNER = '/* TRADE LENS PROTECTED MODULE */';
 const obfuscationCache = new Map<string, string>();
@@ -39,7 +40,7 @@ export function obfuscateBotCode(sourceCode: string, bookmarkletSafe = false): s
     log: false,
     numbersToExpressions: true,
     renameGlobals: false,
-    selfDefending: !bookmarkletSafe,
+    selfDefending: false,
     simplify: true,
     splitStrings: true,
     splitStringsChunkLength: bookmarkletSafe ? 10 : 6,
@@ -84,7 +85,7 @@ function getProtectedWidgetBundle(): string | null {
     return protectedJs;
   }
 
-  return null;
+  return PROTECTED_BOT_BUNDLE || null;
 }
 
 interface ReqLike {
@@ -117,8 +118,7 @@ function isDirectBrowserNavigation(headers: ReqLike['headers']): boolean {
   const accept = String(h['accept'] || '').toLowerCase();
 
   if (secDest === 'document' || secDest === 'iframe') return true;
-  if (secMode === 'navigate' && secDest !== 'script') return true;
-  if (accept.includes('text/html') && secDest !== 'script') return true;
+  if (secMode === 'navigate' && accept.includes('text/html') && secDest !== 'script') return true;
   return false;
 }
 

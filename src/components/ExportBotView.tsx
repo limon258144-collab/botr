@@ -15,7 +15,7 @@ function buildNoLinkScriptLoader(targetUrlPrefix: string, appendTimestamp: boole
   const srcExpr = appendTimestamp
     ? `_0x.map(function(c){return String.fromCharCode(c^${key})}).join('')+Date.now()`
     : `_0x.map(function(c){return String.fromCharCode(c^${key})}).join('')`;
-  return `javascript:(function(){var _0x=[${encoded.join(',')}],_0xs=document.createElement('script');_0xs.src=${srcExpr};_0xs.onerror=function(){var _0xd=document.createElement('div');_0xd.textContent='TRADE LENS: Protected Loader Blocked';_0xd.style.cssText='position:fixed;bottom:20px;left:20px;z-index:2147483647;background:#111a30;color:#00e5ff;border:1px solid #00e5ff;padding:10px 14px;border-radius:10px;font:12px sans-serif';document.body.appendChild(_0xd);setTimeout(function(){_0xd.remove()},4000)};(document.head||document.documentElement).appendChild(_0xs);})();`;
+  return `javascript:(function(){var _0x=[${encoded.join(',')}],_0xs=document.createElement('script');_0xs.src=${srcExpr};_0xs.onerror=function(){var _0xd=document.createElement('div');_0xd.textContent='TRADE LENS: Blocked by CSP or not deployed yet. Use Offline Bookmarklet below!';_0xd.style.cssText='position:fixed;bottom:20px;left:20px;z-index:2147483647;background:#111a30;color:#00e5ff;border:1px solid #00e5ff;padding:10px 14px;border-radius:10px;font:12px sans-serif';document.body.appendChild(_0xd);setTimeout(function(){_0xd.remove()},4000)};(document.head||document.documentElement).appendChild(_0xs);})();`;
 }
 
 function buildFallbackXorWrapper(rawCode: string): string {
@@ -65,10 +65,16 @@ export const ExportBotView: React.FC<ExportBotViewProps> = ({ lang, passKeys }) 
     }
   });
 
-  const originUrl =
-    typeof window !== 'undefined' && window.location?.origin?.startsWith('http')
-      ? window.location.origin
-      : 'https://botr-wrys.vercel.app';
+  const originUrl = (() => {
+    if (typeof window === 'undefined' || !window.location?.origin?.startsWith('http')) {
+      return 'https://botr-wrys.vercel.app';
+    }
+    const host = window.location.hostname.toLowerCase();
+    if (host === 'localhost' || host === '127.0.0.1' || host.endsWith('.run.app')) {
+      return 'https://botr-wrys.vercel.app';
+    }
+    return window.location.origin;
+  })();
 
   const cleanUser =
     ghUser
