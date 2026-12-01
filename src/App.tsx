@@ -608,7 +608,7 @@ export default function App() {
         const res = await fetch('/api/trade-analyze', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ mode: 'verify', apiKey: trimmed })
+          body: JSON.stringify({ mode: 'verify', apiKey: trimmed, lang })
         });
         const data = (await res.json().catch(() => ({}))) as {
           ok?: boolean;
@@ -1243,6 +1243,14 @@ export default function App() {
     async (questionText: string) => {
       const clean = questionText.trim();
       if (!clean || talkMutedRef.current) return;
+      if (!confirmedApiKey.trim()) {
+        setTalkError(
+          lang === 'bn'
+            ? 'কথা বলতে আপনার নিজের Gemini API Key দিয়ে Confirm করুন।'
+            : 'Please confirm your own Gemini API Key first.'
+        );
+        return;
+      }
 
       setTalkSecondsLeft(10);
       liveUserMsgIdRef.current = null;

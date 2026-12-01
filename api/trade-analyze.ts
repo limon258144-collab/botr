@@ -176,19 +176,22 @@ export async function processTradeAnalyze(
   payload: TradeAnalyzeRequestBody
 ): Promise<TradeAnalyzeResult> {
   const userKey = typeof payload?.apiKey === 'string' ? payload.apiKey.trim() : '';
-  const apiKey = userKey || process.env.GEMINI_API_KEY;
+  const lang: 'bn' | 'en' = payload?.lang === 'en' ? 'en' : 'bn';
 
-  if (!apiKey || apiKey === 'MY_GEMINI_API_KEY') {
+  if (!userKey || userKey === 'MY_GEMINI_API_KEY' || userKey.length < 16 || /\s/.test(userKey)) {
     return {
       status: 400,
       body: {
-        error: 'Gemini API Key দিন এবং Confirm করুন।'
+        error:
+          lang === 'en'
+            ? 'Please enter and confirm your own Gemini API Key in the bot panel.'
+            : 'বটের প্যানেলে আপনার নিজের সঠিক Gemini API Key দিন এবং Confirm করুন।'
       }
     };
   }
 
   const ai = new GoogleGenAI({
-    apiKey,
+    apiKey: userKey,
     httpOptions: {
       headers: {
         'User-Agent': 'aistudio-build'
@@ -200,12 +203,6 @@ export async function processTradeAnalyze(
   const looksLikeGeminiKey = /^AIza[0-9A-Za-z_-]{20,}$/.test(userKey);
 
   if (mode === 'verify') {
-    if (userKey && (userKey.length < 16 || /\s/.test(userKey))) {
-      return {
-        status: 400,
-        body: { error: 'API Key সঠিক নয়। সঠিক Gemini API Key দিন।' }
-      };
-    }
     try {
       await ai.models.list({ config: { pageSize: 1 } });
       return { status: 200, body: { ok: true } };

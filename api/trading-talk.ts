@@ -221,19 +221,20 @@ export async function processTradingTalk(
     return { status: 400, body: { error: 'Message is required.' } };
   }
 
+  const lang: 'bn' | 'en' = payload?.lang === 'en' ? 'en' : 'bn';
   const userKey = typeof payload?.apiKey === 'string' ? payload.apiKey.trim() : '';
-  const apiKey = userKey || process.env.GEMINI_API_KEY;
-  if (!apiKey || apiKey === 'MY_GEMINI_API_KEY') {
+  if (!userKey || userKey === 'MY_GEMINI_API_KEY' || userKey.length < 16 || /\s/.test(userKey)) {
     return {
       status: 400,
       body: {
         error:
-          'বটের প্যানেলে Gemini API Key দিয়ে Confirm করুন অথবা সার্ভার এনভায়রনমেন্টে GEMINI_API_KEY সেট করুন।'
+          lang === 'en'
+            ? 'Please enter and confirm your own Gemini API Key in the bot panel.'
+            : 'বটের প্যানেলে আপনার নিজের সঠিক Gemini API Key দিয়ে Confirm করুন।'
       }
     };
   }
 
-  const lang: 'bn' | 'en' = payload?.lang === 'en' ? 'en' : 'bn';
   const history = Array.isArray(payload?.history) ? payload.history.slice(-6) : [];
   const contents = [
     ...history
@@ -249,7 +250,7 @@ export async function processTradingTalk(
   ];
 
   const ai = new GoogleGenAI({
-    apiKey,
+    apiKey: userKey,
     httpOptions: {
       headers: {
         'User-Agent': 'aistudio-build'

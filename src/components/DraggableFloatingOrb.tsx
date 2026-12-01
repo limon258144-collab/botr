@@ -619,8 +619,8 @@ export const DraggableFloatingOrb: React.FC<DraggableFloatingOrbProps> = ({
                   {!confirmedApiKey && (
                     <p className="text-[8.5px] leading-snug text-slate-300">
                       {lang === 'bn'
-                        ? 'কাজ শুরু করতে প্রথমে Gemini API Key দিন।'
-                        : 'Enter your Gemini API Key to unlock bot controls.'}
+                        ? 'কাজ শুরু করতে আপনার নিজের Gemini API Key দিন — শুধু আপনার ডিভাইসেই সেভ থাকবে।'
+                        : 'Enter your own Gemini API Key — saved only on your device.'}
                     </p>
                   )}
 

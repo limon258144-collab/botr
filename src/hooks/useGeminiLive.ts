@@ -315,6 +315,15 @@ export function useGeminiLive({
 
   const startLive = useCallback(() => {
     stopLive();
+    if (!apiKeyRef.current || !apiKeyRef.current.trim()) {
+      setLiveError(
+        langRef.current === 'bn'
+          ? 'বটের প্যানেলে আপনার নিজের Gemini API Key দিয়ে Confirm করুন।'
+          : 'Please confirm your own Gemini API Key in the bot panel.'
+      );
+      setLiveStatus('error');
+      return;
+    }
     activeRef.current = true;
     readyRef.current = false;
     setLiveError(null);
@@ -487,6 +496,12 @@ export function useGeminiLive({
       void startMicCapture();
     }
   }, [micActive, startMicCapture, stopMicCapture]);
+
+  useEffect(() => {
+    if (activeRef.current) {
+      stopLive();
+    }
+  }, [apiKey, stopLive]);
 
   useEffect(() => {
     return () => {

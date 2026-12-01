@@ -399,8 +399,8 @@ export const BotControlPanel: React.FC<BotControlPanelProps> = ({
                 <Sparkles className="h-3.5 w-3.5" />
                 <span>
                   {lang === 'bn'
-                    ? 'Gemini API Key দিন (Confirm করলে অটো Done হবে)'
-                    : 'Enter Gemini API Key (Confirm to activate AI analysis)'}
+                    ? 'আপনার নিজের Gemini API Key দিন (শুধু আপনার ব্রাউজারে সেভ থাকবে)'
+                    : 'Enter your own Gemini API Key (saved only in your browser)'}
                 </span>
               </div>
               {confirmedApiKey && (
@@ -472,8 +472,8 @@ export const BotControlPanel: React.FC<BotControlPanelProps> = ({
           <Lock className="h-4 w-4 shrink-0 text-[#fbbf24]" />
           <span>
             {lang === 'bn'
-              ? 'কাজ শুরু করতে উপরে আপনার Gemini API Key দিয়ে Confirm করুন — এরপর বটের সব ট্রেডিং অপশন চালু হবে।'
-              : 'Enter and confirm your Gemini API Key above to unlock all bot trading controls.'}
+              ? 'কাজ শুরু করতে উপরে আপনার নিজের Gemini API Key দিয়ে Confirm করুন — প্রতিটি ইউজার তার নিজের API দিয়েই চালাতে পারবেন।'
+              : 'Enter and confirm your own Gemini API Key above — each user runs with their own API key.'}
           </span>
         </div>
       ) : (

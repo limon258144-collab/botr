@@ -835,6 +835,12 @@ export function generateStandaloneBotCode(
   function askGeminiTrading(txt) {
     var clean = (txt || '').trim();
     if (!clean || state.talkThinking) return;
+    if (!state.apiKeyDone || !state.apiKey) {
+      state.settingsMode = true;
+      state.talkError = 'আপনার নিজের Gemini API Key দিয়ে Confirm করুন।';
+      renderPanel();
+      return;
+    }
     if (talkErrTimer) {
       clearTimeout(talkErrTimer);
       talkErrTimer = null;
@@ -1334,7 +1340,7 @@ export function generateStandaloneBotCode(
             '<span style="font-family:monospace;font-size:8px;font-weight:800;color:#22d3ee">' + (state.apiKeyDone ? '⚙ API সেটিংস' : '🔒 API KEY আবশ্যক') + '</span>' +
             (state.apiKeyDone ? '<button id="tl-settings-back" class="tl-pill-btn">← প্যানেল</button>' : '') +
           '</div>' +
-          (!state.apiKeyDone ? '<div style="font-size:7.5px;color:#cbd5e1;line-height:1.3">কাজ শুরু করতে প্রথমে Gemini API Key দিন।</div>' : '') +
+          (!state.apiKeyDone ? '<div style="font-size:7.5px;color:#cbd5e1;line-height:1.3">কাজ শুরু করতে আপনার নিজের Gemini API Key দিন — শুধু আপনার ডিভাইসেই সেভ থাকবে।</div>' : '') +
           apiLinkBoxHtml +
           settingsApiHtml +
         '</div>';
