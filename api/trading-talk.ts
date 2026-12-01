@@ -1,5 +1,5 @@
 import 'dotenv/config';
-import { FunctionDeclaration, GoogleGenAI, ThinkingLevel, Type } from '@google/genai';
+import { type FunctionDeclaration, GoogleGenAI, ThinkingLevel, Type } from '@google/genai';
 
 export interface TradingTalkHistoryItem {
   sender: 'user' | 'bot';

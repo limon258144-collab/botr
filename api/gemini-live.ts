@@ -1,6 +1,6 @@
 import type { IncomingMessage } from 'http';
 import type { Server as HttpServer } from 'http';
-import { GoogleGenAI, LiveServerMessage, Modality } from '@google/genai';
+import { GoogleGenAI, type LiveServerMessage, Modality } from '@google/genai';
 import { WebSocket, WebSocketServer } from 'ws';
 import {
   buildTradingSystemInstruction,
