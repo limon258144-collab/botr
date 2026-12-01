@@ -1269,33 +1269,57 @@ export default function App() {
       setIsBotThinking(true);
 
       try {
-        const res = await fetch('/api/trading-talk', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            message: clean,
-            apiKey: confirmedApiKey || undefined,
-            lang,
-            lastTrade: lastTradeContext,
-            currentState: {
-              asset: selectedAsset,
-              price: latestPriceRef.current,
-              timeframe: selectedTimeframe || '5s',
-              tradeCount: selectedTradeCount || 1,
-              autoTrade,
-              tradeAmount
-            },
-            history: recentHistory
-          })
+        const talkBody = JSON.stringify({
+          message: clean,
+          apiKey: confirmedApiKey || undefined,
+          lang,
+          lastTrade: lastTradeContext,
+          currentState: {
+            asset: selectedAsset,
+            price: latestPriceRef.current,
+            timeframe: selectedTimeframe || '5s',
+            tradeCount: selectedTradeCount || 1,
+            autoTrade,
+            tradeAmount
+          },
+          history: recentHistory
         });
-        const data = (await res.json().catch(() => ({}))) as {
+
+        const fetchTalk = async (attempt = 0): Promise<{
           reply?: string;
           toolCalls?: LiveToolCall[];
           error?: string;
+        }> => {
+          try {
+            const res = await fetch('/api/trading-talk', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: talkBody
+            });
+            const data = (await res.json().catch(() => ({}))) as {
+              reply?: string;
+              toolCalls?: LiveToolCall[];
+              error?: string;
+            };
+            if (!res.ok || (!data.reply && (!data.toolCalls || data.toolCalls.length === 0))) {
+              if ((res.status === 502 || res.status === 503 || res.status === 504) && attempt < 1) {
+                await new Promise((r) => window.setTimeout(r, 250));
+                return fetchTalk(attempt + 1);
+              }
+              throw new Error(data.error || `Request failed (${res.status})`);
+            }
+            return data;
+          } catch (err) {
+            const m = err instanceof Error ? err.message : String(err);
+            if (attempt < 1 && /abort|timeout|failed to fetch|network|load failed/i.test(m)) {
+              await new Promise((r) => window.setTimeout(r, 250));
+              return fetchTalk(attempt + 1);
+            }
+            throw err;
+          }
         };
-        if (!res.ok || (!data.reply && (!data.toolCalls || data.toolCalls.length === 0))) {
-          throw new Error(data.error || `Request failed (${res.status})`);
-        }
+
+        const data = await fetchTalk(0);
 
         let summaryReply = (data.reply || '').trim();
         if (data.toolCalls && data.toolCalls.length > 0) {
@@ -1350,8 +1374,31 @@ export default function App() {
           }
         }
       } catch (err) {
-        const msg = err instanceof Error ? err.message : String(err);
-        setTalkError(msg);
+        const rawMsg = err instanceof Error ? err.message : String(err);
+        let friendly = rawMsg;
+        if (/429|resource_exhausted|quota|rate-limit|exceeded/i.test(rawMsg)) {
+          friendly =
+            lang === 'bn'
+              ? 'এই API Key-এর ফ্রি কোটা (429) শেষ। সেটিংস (⚙) থেকে অন্য Key দিন।'
+              : 'Free quota exceeded (429). Please switch API Key in Settings.';
+        } else if (/api_key_invalid|api key not valid|invalid api key/i.test(rawMsg)) {
+          friendly =
+            lang === 'bn'
+              ? 'API Key সঠিক নয়। সেটিংস (⚙) থেকে সঠিক Key দিন।'
+              : 'Invalid API Key. Please check Settings.';
+        } else if (/abort|timeout|timed out|504|gateway/i.test(rawMsg)) {
+          friendly =
+            lang === 'bn'
+              ? 'সার্ভারে সাময়িক চাপ বেশি — অনুগ্রহ করে আবার বলুন।'
+              : 'Server busy — please try again.';
+        } else if (rawMsg.trim().startsWith('{')) {
+          friendly =
+            lang === 'bn'
+              ? 'Gemini সংযোগে সমস্যা হয়েছে — আবার চেষ্টা করুন।'
+              : 'Gemini connection error — please try again.';
+        }
+        setTalkError(friendly);
+        window.setTimeout(() => setTalkError(null), 7000);
       } finally {
         setIsBotThinking(false);
       }

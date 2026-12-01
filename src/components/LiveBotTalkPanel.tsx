@@ -315,7 +315,7 @@ export const LiveBotTalkPanel: React.FC<LiveBotTalkPanelProps> = ({
         )}
 
         {combinedError && (
-          <p className="rounded-md border border-[#ef4444]/40 bg-[#ef4444]/10 px-1.5 py-0.5 text-center text-[8.5px] font-semibold text-[#fca5a5]">
+          <p className="break-words rounded-md border border-[#ef4444]/40 bg-[#ef4444]/10 px-1.5 py-0.5 text-center text-[8px] font-semibold text-[#fca5a5]">
             {combinedError}
           </p>
         )}

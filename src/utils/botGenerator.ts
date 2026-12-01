@@ -804,21 +804,41 @@ export function generateStandaloneBotCode(
     next();
   }
 
+  var talkErrTimer = null;
+
   function normalizeWidgetError(raw, fallbackMsg) {
     var msg = (raw || '').toString().trim();
     if (!msg) return fallbackMsg;
+    if (/api_key_invalid|api key not valid|invalid api key|\b(401|403)\b/i.test(msg)) {
+      return 'API Key সঠিক নয়। সেটিংস (⚙) থেকে সঠিক Key দিন।';
+    }
+    if (/429|resource_exhausted|quota|rate-limit|exceeded/i.test(msg)) {
+      return 'এই API Key-এর আজকের ফ্রি কোটা (429) শেষ। অন্য Key দিন।';
+    }
     if (/abort|timeout|timed out|504|gateway/i.test(msg)) {
       return 'সার্ভারে সাময়িক চাপ বেশি — অনুগ্রহ করে আবার চেষ্টা করুন।';
     }
     if (/failed to fetch|network|load failed/i.test(msg)) {
       return 'নেটওয়ার্ক সংযোগে সমস্যা — আবার চেষ্টা করুন।';
     }
-    return msg;
+    if (msg.charAt(0) === '{') {
+      try {
+        var parsed = JSON.parse(msg);
+        var inner = (parsed && parsed.error && parsed.error.message) || (parsed && parsed.message) || '';
+        if (inner) return normalizeWidgetError(inner, fallbackMsg);
+      } catch (e) {}
+      return fallbackMsg;
+    }
+    return msg.length > 120 ? msg.slice(0, 117) + '...' : msg;
   }
 
   function askGeminiTrading(txt) {
     var clean = (txt || '').trim();
     if (!clean || state.talkThinking) return;
+    if (talkErrTimer) {
+      clearTimeout(talkErrTimer);
+      talkErrTimer = null;
+    }
     state.talkActive = true;
     state.talkMuted = false;
     state.talkSeconds = 10;
@@ -911,6 +931,10 @@ export function generateStandaloneBotCode(
         state.talkThinking = false;
         state.talkError = normalizeWidgetError(err && err.message, 'Gemini সংযোগ ব্যর্থ হয়েছে।');
         renderPanel();
+        talkErrTimer = setTimeout(function () {
+          state.talkError = '';
+          renderPanel();
+        }, 7000);
       });
   }
 
@@ -1341,7 +1365,12 @@ export function generateStandaloneBotCode(
           (latestCaption
             ? '<div id="tl-chat-box" style="max-height:32px;overflow-y:auto;padding:3px 5px;border-radius:6px;background:#060c19;border:1px solid rgba(34,211,238,0.26);font-size:8.5px;line-height:1.25;color:' + (state.talkThinking ? '#67e8f9' : '#f1f5f9') + '">' + latestCaption + '</div>'
             : '') +
-          (state.talkError ? '<div style="font-size:7.5px;font-weight:700;color:#fca5a5;text-align:center">' + state.talkError + '</div>' : '') +
+          (state.talkError
+            ? '<div style="border-radius:6px;border:1px solid rgba(239,68,68,0.45);background:rgba(239,68,68,0.14);padding:3px 5px;font-size:7.5px;font-weight:700;color:#fecaca;text-align:center;word-break:break-word;line-height:1.3">' +
+                state.talkError +
+                ' <button id="tl-talk-open-settings" style="margin-left:3px;border:none;background:rgba(34,211,238,0.22);color:#67e8f9;border-radius:4px;padding:1px 4px;font-size:7px;font-weight:800;cursor:pointer">⚙ Key বদলান</button>' +
+              '</div>'
+            : '') +
           (state.micNote ? '<div style="font-size:7.5px;font-weight:700;color:#fbbf24;text-align:center">' + state.micNote + '</div>' : '') +
           '<div style="display:flex;align-items:center;gap:3px">' +
             '<button id="tl-mic-btn" class="tl-sq-btn" title="মাইক / অন" style="width:22px;height:22px;font-size:9px;' + (isLiveTalk && state.micListening ? 'background:#ef4444;border-color:#ef4444;color:#fff' : isLiveTalk ? 'color:#22d3ee;border-color:rgba(34,211,238,0.55)' : 'color:#94a3b8;border-color:rgba(148,163,184,0.25)') + '">' + (isLiveTalk && state.micListening ? '⏹' : '🎤') + '</button>' +
@@ -1358,9 +1387,9 @@ export function generateStandaloneBotCode(
         '<div class="tl-body">' +
           gateCardHtml +
           (state.scanError
-            ? '<div style="border-radius:6px;border:1px solid rgba(239,68,68,0.45);background:rgba(239,68,68,0.14);padding:3px 5px;font-size:7.5px;font-weight:700;color:#fecaca;text-align:center">' +
+            ? '<div style="border-radius:6px;border:1px solid rgba(239,68,68,0.45);background:rgba(239,68,68,0.14);padding:3px 5px;font-size:7.5px;font-weight:700;color:#fecaca;text-align:center;word-break:break-word;line-height:1.3">' +
                 state.scanError +
-                (!state.apiKeyDone ? ' <button id="tl-open-settings-err" style="margin-left:3px;border:none;background:rgba(34,211,238,0.2);color:#67e8f9;border-radius:4px;padding:1px 4px;font-size:7px;font-weight:800;cursor:pointer">⚙ API দিন</button>' : '') +
+                ((!state.apiKeyDone || /Key|কোটা|429/i.test(state.scanError)) ? ' <button id="tl-open-settings-err" style="margin-left:3px;border:none;background:rgba(34,211,238,0.2);color:#67e8f9;border-radius:4px;padding:1px 4px;font-size:7px;font-weight:800;cursor:pointer">⚙ API দিন</button>' : '') +
               '</div>'
             : '') +
           '<div style="display:grid;grid-template-columns:1fr 1fr;gap:2.5px;background:#081124;border:1px solid rgba(56,189,248,0.22);border-radius:6px;padding:2px;box-shadow:inset 0 2px 5px rgba(0,0,0,0.75)">' +
@@ -1588,6 +1617,20 @@ export function generateStandaloneBotCode(
     if (state.talkMode) {
       var chatBox = document.getElementById('tl-chat-box');
       if (chatBox) chatBox.scrollTop = chatBox.scrollHeight;
+      var talkSettingsErrBtn = document.getElementById('tl-talk-open-settings');
+      if (talkSettingsErrBtn) {
+        talkSettingsErrBtn.onclick = function () {
+          playFx(540, 820, 0.06);
+          muteTalkSession();
+          state.talkMode = false;
+          state.settingsMode = true;
+          state.apiKeyInput = '';
+          state.apiKeyEditing = true;
+          state.talkError = '';
+          state.apiKeyError = '';
+          renderPanel();
+        };
+      }
       document.getElementById('tl-talk-back').onclick = function () {
         playFx(520, 420, 0.06);
         muteTalkSession();
@@ -1645,6 +1688,9 @@ export function generateStandaloneBotCode(
       openSettingsErrBtn.onclick = function () {
         playFx(540, 820, 0.06);
         state.settingsMode = true;
+        state.apiKeyInput = '';
+        state.apiKeyEditing = true;
+        state.apiKeyError = '';
         state.scanError = '';
         renderPanel();
       };

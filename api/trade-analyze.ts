@@ -157,7 +157,19 @@ function mapGeminiError(err: unknown): { status: number; message: string } {
       message: 'সার্ভারে সাময়িক চাপ বেশি — অনুগ্রহ করে আবার স্ক্যান দিন।'
     };
   }
-  return { status: httpStatus, message: raw || 'Gemini analysis failed.' };
+  let cleanMsg = raw;
+  if (raw.trim().startsWith('{')) {
+    try {
+      const parsedErr = JSON.parse(raw) as { error?: { message?: string }; message?: string };
+      cleanMsg = parsedErr?.error?.message || parsedErr?.message || raw;
+    } catch {
+      cleanMsg = raw;
+    }
+  }
+  if (cleanMsg.length > 140) {
+    cleanMsg = cleanMsg.slice(0, 137) + '...';
+  }
+  return { status: httpStatus, message: cleanMsg || 'Gemini analysis failed.' };
 }
 
 export async function processTradeAnalyze(
@@ -356,7 +368,7 @@ export async function processTradeAnalyze(
         });
     };
 
-    hedgeTimer = setTimeout(startHedge, 2600);
+    hedgeTimer = setTimeout(startHedge, 4500);
 
     callAnalyzeModel('gemini-3.1-flash-lite', false, 9000)
       .then(finish)

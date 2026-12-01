@@ -306,24 +306,88 @@ export async function processTradingTalk(
   };
 
   const mapTalkError = (err: unknown): TradingTalkResult => {
-    const errMsg = err instanceof Error ? err.message : String(err);
-    const statusMatch = /\b(400|401|403|404|429|500|502|503)\b/.exec(errMsg);
+    const raw = err instanceof Error ? err.message : String(err);
+    const statusMatch = /\b(400|401|403|404|429|500|502|503)\b/.exec(raw);
     const httpStatus = statusMatch ? Number(statusMatch[1]) : 500;
-    const isTimeout = err instanceof Error && /abort|timeout/i.test(err.name + ' ' + err.message);
-    if (isTimeout) {
+    const lower = raw.toLowerCase();
+
+    if (
+      lower.includes('api_key_invalid') ||
+      lower.includes('api key not valid') ||
+      lower.includes('invalid api key') ||
+      httpStatus === 401 ||
+      httpStatus === 403
+    ) {
       return {
-        status: 504,
+        status: httpStatus === 500 ? 400 : httpStatus,
         body: {
           error:
             lang === 'bn'
-              ? 'সার্ভার রেসপন্স সময়সীমা অতিক্রম করেছে — অনুগ্রহ করে আবার বলুন।'
-              : 'Request timed out — please try again.'
+              ? 'API Key সঠিক নয়। সেটিংস (⚙) থেকে সঠিক Gemini API Key দিন।'
+              : 'Invalid API Key. Please update your Gemini API Key in Settings.'
         }
       };
     }
+
+    if (
+      httpStatus === 429 ||
+      lower.includes('resource_exhausted') ||
+      lower.includes('quota') ||
+      lower.includes('rate-limit') ||
+      lower.includes('exceeded')
+    ) {
+      return {
+        status: 429,
+        body: {
+          error:
+            lang === 'bn'
+              ? 'এই API Key-এর আজকের ফ্রি কোটা (429) শেষ। সেটিংস (⚙) থেকে অন্য Key দিন।'
+              : 'Free quota exceeded (429) for this API Key. Switch key in Settings or try later.'
+        }
+      };
+    }
+
+    const isTimeout =
+      (err instanceof Error && /abort|timeout/i.test(err.name + ' ' + err.message)) ||
+      lower.includes('abort') ||
+      lower.includes('timeout') ||
+      httpStatus === 502 ||
+      httpStatus === 503 ||
+      httpStatus === 504 ||
+      lower.includes('unavailable');
+
+    if (isTimeout) {
+      return {
+        status: lower.includes('abort') || lower.includes('timeout') ? 504 : httpStatus === 502 ? 502 : 503,
+        body: {
+          error:
+            lang === 'bn'
+              ? 'সার্ভারে সাময়িক চাপ বেশি — অনুগ্রহ করে আবার বলুন।'
+              : 'Server busy — please try again.'
+        }
+      };
+    }
+
+    let cleanMsg = raw;
+    if (raw.trim().startsWith('{')) {
+      try {
+        const parsedErr = JSON.parse(raw) as { error?: { message?: string }; message?: string };
+        cleanMsg = parsedErr?.error?.message || parsedErr?.message || raw;
+      } catch {
+        cleanMsg = raw;
+      }
+    }
+    if (cleanMsg.length > 140) {
+      cleanMsg = cleanMsg.slice(0, 137) + '...';
+    }
+
     return {
       status: httpStatus,
-      body: { error: errMsg || 'Gemini API request failed.' }
+      body: {
+        error:
+          cleanMsg ||
+          (lang === 'bn' ? 'Gemini সংযোগে সমস্যা হয়েছে — আবার বলুন।' : 'Gemini API request failed.')
+      }
     };
   };
 
@@ -349,7 +413,7 @@ export async function processTradingTalk(
       if (settled || hedgeStarted) return;
       hedgeStarted = true;
       pendingCount += 1;
-      callTalkModel('gemini-4-hydrogen', true, 7000)
+      callTalkModel('gemini-4-hydrogen', true, 7500)
         .then(finish)
         .catch((err) => {
           lastErr = err;
@@ -360,7 +424,7 @@ export async function processTradingTalk(
         });
     };
 
-    hedgeTimer = setTimeout(startHedge, 2600);
+    hedgeTimer = setTimeout(startHedge, 4500);
 
     callTalkModel('gemini-3.1-flash-lite', false, 9000)
       .then(finish)
