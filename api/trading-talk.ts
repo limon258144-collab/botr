@@ -236,32 +236,32 @@ export async function processTradingTalk(
   }
 
   const history = Array.isArray(payload?.history) ? payload.history.slice(-6) : [];
+  const cleanedHistory = history.filter((h) => h && typeof h.text === 'string' && h.text.trim().length > 0);
+  const historyContents: Array<{ role: 'user' | 'model'; parts: Array<{ text: string }> }> = [];
+  for (let i = 0; i < cleanedHistory.length; i++) {
+    const h = cleanedHistory[i];
+    const hText = h.text.trim();
+    const hRole: 'user' | 'model' = h.sender === 'user' ? 'user' : 'model';
+    if (historyContents.length === 0 && hRole === 'model') continue;
+    if (i === cleanedHistory.length - 1 && hRole === 'user' && hText === message) continue;
+    historyContents.push({ role: hRole, parts: [{ text: hText }] });
+  }
   const contents = [
-    ...history
-      .filter((h) => h && typeof h.text === 'string' && h.text.trim().length > 0)
-      .map((h) => ({
-        role: h.sender === 'user' ? ('user' as const) : ('model' as const),
-        parts: [{ text: h.text.trim() }]
-      })),
+    ...historyContents,
     {
       role: 'user' as const,
       parts: [{ text: message }]
     }
   ];
 
-  const makeClient = (vertexai: boolean) =>
-    new GoogleGenAI({
-      apiKey: userKey,
-      ...(vertexai ? { vertexai: true } : {}),
-      httpOptions: {
-        headers: {
-          'User-Agent': 'aistudio-build'
-        }
+  const ai = new GoogleGenAI({
+    apiKey: userKey,
+    httpOptions: {
+      headers: {
+        'User-Agent': 'aistudio-build'
       }
-    });
-
-  const ai = makeClient(false);
-  const vertexAi = userKey.startsWith('AQ.') ? makeClient(true) : null;
+    }
+  });
 
   const isTransientError = (err: unknown): boolean => {
     const raw = err instanceof Error ? err.message : String(err);
@@ -272,17 +272,13 @@ export async function processTradingTalk(
     model: string,
     isHydrogen: boolean,
     timeoutMs: number,
-    maxRetries = 1
+    maxRetries = 2
   ): Promise<TradingTalkResult> => {
     const reqConfig = {
       abortSignal: AbortSignal.timeout(timeoutMs),
       ...(isHydrogen
         ? { thinkingConfig: { thinkingLevel: ThinkingLevel.LOW } }
-        : {
-            temperature: 0.25,
-            maxOutputTokens: 320,
-            thinkingConfig: { thinkingLevel: ThinkingLevel.MINIMAL }
-          }),
+        : { temperature: 0.25 }),
       systemInstruction: buildTradingSystemInstruction(
         lang,
         payload?.lastTrade,
@@ -291,25 +287,12 @@ export async function processTradingTalk(
       tools: [{ functionDeclarations: TRADING_TOOL_DECLARATIONS }]
     };
 
-    const runOnce = async () => {
-      try {
-        return await ai.models.generateContent({
-          model,
-          contents,
-          config: reqConfig
-        });
-      } catch (err) {
-        const raw = err instanceof Error ? err.message : String(err);
-        if (vertexAi && /\b(400|401|403|404)\b|api_key_invalid|api key not valid/i.test(raw)) {
-          return await vertexAi.models.generateContent({
-            model,
-            contents,
-            config: reqConfig
-          });
-        }
-        throw err;
-      }
-    };
+    const runOnce = async () =>
+      await ai.models.generateContent({
+        model,
+        contents,
+        config: reqConfig
+      });
 
     let response;
     let lastErr: unknown;
@@ -360,6 +343,8 @@ export async function processTradingTalk(
       lower.includes('api_key_invalid') ||
       lower.includes('api key not valid') ||
       lower.includes('invalid api key') ||
+      lower.includes('permission_denied') ||
+      lower.includes('agent platform api') ||
       httpStatus === 401 ||
       httpStatus === 403
     ) {
@@ -368,8 +353,8 @@ export async function processTradingTalk(
         body: {
           error:
             lang === 'bn'
-              ? 'API Key সঠিক নয়। সেটিংস (⚙) থেকে সঠিক Gemini API Key দিন।'
-              : 'Invalid API Key. Please update your Gemini API Key in Settings.'
+              ? 'API Key সঠিক নয় বা অনুমতি নেই। সেটিংস (⚙) থেকে সঠিক Gemini API Key দিন।'
+              : 'Invalid API Key or permission denied. Please update your Gemini API Key in Settings.'
         }
       };
     }

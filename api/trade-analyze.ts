@@ -130,12 +130,14 @@ function mapGeminiError(err: unknown): { status: number; message: string } {
     lower.includes('api_key_invalid') ||
     lower.includes('api key not valid') ||
     lower.includes('invalid api key') ||
+    lower.includes('permission_denied') ||
+    lower.includes('agent platform api') ||
     httpStatus === 401 ||
     httpStatus === 403
   ) {
     return {
       status: httpStatus === 500 ? 400 : httpStatus,
-      message: 'API Key সঠিক নয়। সঠিক Gemini API Key দিয়ে আবার Confirm করুন।'
+      message: 'API Key সঠিক নয় বা অনুমতি নেই। সঠিক Gemini API Key দিয়ে আবার Confirm করুন।'
     };
   }
   if (httpStatus === 429 || lower.includes('resource_exhausted') || lower.includes('quota')) {
@@ -193,19 +195,14 @@ export async function processTradeAnalyze(
     };
   }
 
-  const makeClient = (vertexai: boolean) =>
-    new GoogleGenAI({
-      apiKey: userKey,
-      ...(vertexai ? { vertexai: true } : {}),
-      httpOptions: {
-        headers: {
-          'User-Agent': 'aistudio-build'
-        }
+  const ai = new GoogleGenAI({
+    apiKey: userKey,
+    httpOptions: {
+      headers: {
+        'User-Agent': 'aistudio-build'
       }
-    });
-
-  const ai = makeClient(false);
-  const vertexAi = userKey.startsWith('AQ.') ? makeClient(true) : null;
+    }
+  });
 
   const mode = payload?.mode === 'verify' ? 'verify' : 'analyze';
   const looksLikeGeminiKey = /^(AIza[0-9A-Za-z_-]{20,}|AQ\.[0-9A-Za-z._-]{20,})$/.test(userKey);
@@ -215,26 +212,6 @@ export async function processTradeAnalyze(
       await ai.models.list({ config: { pageSize: 1 } });
       return { status: 200, body: { ok: true } };
     } catch (err) {
-      if (vertexAi) {
-        try {
-          await vertexAi.models.generateContent({
-            model: 'gemini-4-hydrogen',
-            contents: 'ok',
-            config: {
-              abortSignal: AbortSignal.timeout(6000),
-              maxOutputTokens: 2,
-              thinkingConfig: { thinkingLevel: ThinkingLevel.LOW }
-            }
-          });
-          return { status: 200, body: { ok: true } };
-        } catch (vErr) {
-          const vMapped = mapGeminiError(vErr);
-          const vBadKey = vMapped.status === 400 || vMapped.status === 401 || vMapped.status === 403;
-          if (!vBadKey && looksLikeGeminiKey) {
-            return { status: 200, body: { ok: true } };
-          }
-        }
-      }
       const mapped = mapGeminiError(err);
       const isBadKey = mapped.status === 400 || mapped.status === 401 || mapped.status === 403;
       if (!isBadKey && looksLikeGeminiKey) {
@@ -255,11 +232,7 @@ export async function processTradeAnalyze(
       abortSignal: AbortSignal.timeout(timeoutMs),
       ...(isHydrogen
         ? { thinkingConfig: { thinkingLevel: ThinkingLevel.LOW } }
-        : {
-            temperature: 0.2,
-            maxOutputTokens: 200,
-            thinkingConfig: { thinkingLevel: ThinkingLevel.MINIMAL }
-          }),
+        : { temperature: 0.2 }),
       systemInstruction:
         'You are TRADE LENS quantitative short-term trading signal analyzer. Analyze the market metrics fast and decide strictly UP or DOWN. Set reason3Words to a crisp 2-to-4 word Bengali trading reason (e.g. "বুলিশ ইএমএ ক্রস", "সাপোর্ট লেভেল রিবাউন্ড", "রেজিস্ট্যান্স লেভেল রিজেকশন", "আরএসআই ওভারবট রিভার্সাল", "ব্রেকআউট আপ মোমেন্টাম"). Set reason3WordsEn to the concise 2-to-4 word English equivalent. Return valid JSON matching the schema.',
       responseMimeType: 'application/json',
@@ -302,25 +275,12 @@ export async function processTradeAnalyze(
       }
     };
 
-    const runOnce = async () => {
-      try {
-        return await ai.models.generateContent({
-          model,
-          contents: marketPrompt,
-          config: reqConfig
-        });
-      } catch (err) {
-        const mapped = mapGeminiError(err);
-        if (vertexAi && (mapped.status === 400 || mapped.status === 401 || mapped.status === 403 || mapped.status === 404)) {
-          return await vertexAi.models.generateContent({
-            model,
-            contents: marketPrompt,
-            config: reqConfig
-          });
-        }
-        throw err;
-      }
-    };
+    const runOnce = async () =>
+      await ai.models.generateContent({
+        model,
+        contents: marketPrompt,
+        config: reqConfig
+      });
 
     let response;
     let lastAttemptErr: unknown;

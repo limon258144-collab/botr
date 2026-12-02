@@ -579,11 +579,11 @@ export function generateStandaloneBotCode(
   function restoreApiKey() {
     try {
       localStorage.removeItem('tradelens_gemini_api_key_v1');
+      localStorage.removeItem(API_MODE_STORAGE);
       var saved = (localStorage.getItem(API_KEY_STORAGE) || '').trim();
-      var savedMode = (localStorage.getItem(API_MODE_STORAGE) || 'gemini').trim();
       if (saved && saved.length >= 16 && !/\\s/.test(saved)) {
         state.apiKey = saved;
-        state.apiEndpoint = savedMode === 'vertex' ? 'vertex' : 'gemini';
+        state.apiEndpoint = 'gemini';
         state.apiKeyInput = saved;
         state.apiKeyDone = true;
         state.apiKeyEditing = false;
@@ -655,6 +655,12 @@ export function generateStandaloneBotCode(
     return st === 500 || st === 502 || st === 503 || st === 504 || /high demand|spikes in demand|unavailable|overloaded|try again later|abort|timeout|timed out/i.test(msg);
   }
 
+  function isFatalKeyErr(err) {
+    var st = err && err.httpStatus;
+    var msg = (err && err.message) ? err.message : '';
+    return st === 401 || st === 403 || st === 429 || /api_key_invalid|api key not valid|invalid api key|unauthenticated|permission_denied|resource_exhausted|quota/i.test(msg);
+  }
+
   function runGeminiSteps(steps) {
     var idx = 0;
     var lastErr = null;
@@ -665,8 +671,7 @@ export function generateStandaloneBotCode(
       var fn = steps[idx++];
       return fn().catch(function (err) {
         lastErr = err;
-        var st = err && err.httpStatus;
-        if (st === 429) {
+        if (isFatalKeyErr(err)) {
           return Promise.reject(err);
         }
         return next();
@@ -675,20 +680,18 @@ export function generateStandaloneBotCode(
     return next();
   }
 
-  function callGeminiEndpoint(apiKey, endpointMode, model, bodyObj, maxRetries) {
-    var retries = typeof maxRetries === 'number' ? maxRetries : 1;
-    var isVertex = endpointMode === 'vertex';
-    var url = isVertex
-      ? 'https://aiplatform.googleapis.com/v1/publishers/google/models/' + encodeURIComponent(model) + ':generateContent'
-      : 'https://generativelanguage.googleapis.com/v1beta/models/' + encodeURIComponent(model) + ':generateContent?key=' + encodeURIComponent(apiKey);
-    var headers = { 'Content-Type': 'application/json' };
-    if (isVertex) {
-      headers['x-goog-api-key'] = apiKey;
-    }
+  function callGeminiEndpoint(apiKey, model, bodyObj, maxRetries, timeoutMs) {
+    var retries = typeof maxRetries === 'number' ? maxRetries : 2;
+    var waitMs = typeof timeoutMs === 'number' ? timeoutMs : 11000;
+    var url = 'https://generativelanguage.googleapis.com/v1beta/models/' + encodeURIComponent(model) + ':generateContent';
+    var headers = {
+      'Content-Type': 'application/json',
+      'x-goog-api-key': apiKey
+    };
 
     function doAttempt(attempt) {
       var ctrl = typeof AbortController === 'function' ? new AbortController() : null;
-      var timer = ctrl ? setTimeout(function () { try { ctrl.abort(); } catch (e) {} }, 8500) : null;
+      var timer = ctrl ? setTimeout(function () { try { ctrl.abort(); } catch (e) {} }, waitMs) : null;
       var fetchOpts = {
         method: 'POST',
         headers: headers,
@@ -710,7 +713,7 @@ export function generateStandaloneBotCode(
         if (timer) clearTimeout(timer);
         if (attempt < retries && isTransientApiErr(err)) {
           return new Promise(function (resolve) {
-            setTimeout(resolve, 450 * (attempt + 1));
+            setTimeout(resolve, 600 * (attempt + 1));
           }).then(function () {
             return doAttempt(attempt + 1);
           });
@@ -724,52 +727,49 @@ export function generateStandaloneBotCode(
 
   function verifyDirectGeminiKey(trimmed) {
     var looksLikeGeminiKey = /^(AIza[0-9A-Za-z_-]{20,}|AQ\\.[0-9A-Za-z._-]{20,})$/.test(trimmed);
-    var isAqKey = trimmed.indexOf('AQ.') === 0;
     return fetch(
       'https://generativelanguage.googleapis.com/v1beta/models?pageSize=1&key=' + encodeURIComponent(trimmed),
       { method: 'GET' }
     )
       .then(function (res) {
         if (res.ok) return 'gemini';
+        if (res.status === 400 || res.status === 401 || res.status === 403) {
+          return fetch(
+            'https://generativelanguage.googleapis.com/v1beta/models?pageSize=1',
+            {
+              method: 'GET',
+              headers: { 'x-goog-api-key': trimmed }
+            }
+          ).then(function (hRes) {
+            if (hRes.ok) return 'gemini';
+            return hRes.json().catch(function () { return {}; }).then(function (hData) {
+              var hMsg = extractRestErrorMessage(hData, 'HTTP ' + hRes.status);
+              if (hRes.status === 400 || hRes.status === 401 || hRes.status === 403) {
+                var authErr = new Error(normalizeWidgetError({ message: hMsg, httpStatus: hRes.status }, 'API Key সঠিক নয়। সঠিক Gemini API Key দিন।'));
+                authErr.httpStatus = hRes.status;
+                throw authErr;
+              }
+              if (looksLikeGeminiKey) return 'gemini';
+              var otherErr = new Error(normalizeWidgetError({ message: hMsg, httpStatus: hRes.status }, 'API Key সঠিক নয়। সঠিক Gemini API Key দিন।'));
+              otherErr.httpStatus = hRes.status;
+              throw otherErr;
+            });
+          });
+        }
         return res.json().catch(function () { return {}; }).then(function (data) {
           var msg = extractRestErrorMessage(data, 'HTTP ' + res.status);
-          var isAuthErr = res.status === 400 || res.status === 401 || res.status === 403 || res.status === 404;
-          if (isAqKey && isAuthErr) {
-            return fetch(
-              'https://aiplatform.googleapis.com/v1/publishers/google/models/gemini-4-hydrogen:generateContent',
-              {
-                method: 'POST',
-                headers: {
-                  'Content-Type': 'application/json',
-                  'x-goog-api-key': trimmed
-                },
-                body: JSON.stringify({
-                  contents: [{ role: 'user', parts: [{ text: 'ok' }] }],
-                  generationConfig: { maxOutputTokens: 2 }
-                })
-              }
-            ).then(function (vRes) {
-              if (vRes.ok || vRes.status === 429) return 'vertex';
-              return vRes.json().catch(function () { return {}; }).then(function (vData) {
-                var vMsg = extractRestErrorMessage(vData, 'HTTP ' + vRes.status);
-                if (vRes.status === 400 || vRes.status === 401 || vRes.status === 403) {
-                  throw new Error(normalizeWidgetError(vMsg, 'API Key সঠিক নয়। সঠিক Gemini API Key দিন।'));
-                }
-                if (looksLikeGeminiKey) return 'vertex';
-                throw new Error(normalizeWidgetError(vMsg, 'API Key সঠিক নয়।'));
-              });
-            });
-          }
-          if (!isAuthErr && looksLikeGeminiKey) {
+          if (looksLikeGeminiKey) {
             return 'gemini';
           }
-          throw new Error(normalizeWidgetError(msg, 'API Key সঠিক নয়। সঠিক Gemini API Key দিন।'));
+          var otherErr = new Error(normalizeWidgetError({ message: msg, httpStatus: res.status }, 'API Key সঠিক নয়। সঠিক Gemini API Key দিন।'));
+          otherErr.httpStatus = res.status;
+          throw otherErr;
         });
       })
       .catch(function (err) {
         var em = (err && err.message) ? err.message : '';
         if (/failed to fetch|network|load failed/i.test(em) && looksLikeGeminiKey) {
-          return isAqKey ? 'gemini' : 'gemini';
+          return 'gemini';
         }
         throw err;
       });
@@ -816,17 +816,15 @@ export function generateStandaloneBotCode(
             }
           : {
               temperature: 0.2,
-              maxOutputTokens: 220,
-              thinkingConfig: { thinkingLevel: 'MINIMAL' },
               responseMimeType: 'application/json',
               responseSchema: analyzeSchema
             }
       };
     }
 
-    function runModel(modelName, modeToUse) {
+    function runModel(modelName) {
       var isHydrogen = modelName.indexOf('hydrogen') !== -1;
-      return callGeminiEndpoint(apiKey, modeToUse, modelName, buildAnalyzeBody(isHydrogen), 1).then(function (data) {
+      return callGeminiEndpoint(apiKey, modelName, buildAnalyzeBody(isHydrogen), 2, 11000).then(function (data) {
         var parts = (data && data.candidates && data.candidates[0] && data.candidates[0].content && data.candidates[0].content.parts) || [];
         var rawText = '';
         for (var i = 0; i < parts.length; i++) {
@@ -838,10 +836,6 @@ export function generateStandaloneBotCode(
         var dir = String(parsed.direction || '').toUpperCase().indexOf('DOWN') !== -1 ? 'DOWN' : 'UP';
         var conf = Number(parsed.confidence);
         var rsiNum = Number(parsed.rsi);
-        if (modeToUse !== state.apiEndpoint) {
-          state.apiEndpoint = modeToUse;
-          try { localStorage.setItem(API_MODE_STORAGE, modeToUse); } catch (e) {}
-        }
         return {
           direction: dir,
           confidence: isFinite(conf) ? Math.min(97, Math.max(75, Math.round(conf))) : 88,
@@ -853,18 +847,10 @@ export function generateStandaloneBotCode(
       });
     }
 
-    var primaryMode = endpointMode === 'vertex' ? 'vertex' : 'gemini';
-    var altMode = primaryMode === 'vertex' ? 'gemini' : 'vertex';
-    var isAq = apiKey.indexOf('AQ.') === 0;
-    var analyzeSteps = [
-      function () { return runModel('gemini-3.1-flash-lite', primaryMode); },
-      function () { return runModel('gemini-4-hydrogen', primaryMode); }
-    ];
-    if (isAq) {
-      analyzeSteps.push(function () { return runModel('gemini-4-hydrogen', altMode); });
-      analyzeSteps.push(function () { return runModel('gemini-3.1-flash-lite', altMode); });
-    }
-    return runGeminiSteps(analyzeSteps);
+    return runGeminiSteps([
+      function () { return runModel('gemini-3.1-flash-lite'); },
+      function () { return runModel('gemini-4-hydrogen'); }
+    ]);
   }
 
   function directGeminiTalk(apiKey, endpointMode, message, history, lastTrade, currentState) {
@@ -881,9 +867,13 @@ export function generateStandaloneBotCode(
       for (var i = 0; i < history.length; i++) {
         var h = history[i];
         if (h && typeof h.text === 'string' && h.text.trim()) {
+          var hText = h.text.trim();
+          var hRole = h.sender === 'user' ? 'user' : 'model';
+          if (contents.length === 0 && hRole === 'model') continue;
+          if (i === history.length - 1 && hRole === 'user' && hText === message.trim()) continue;
           contents.push({
-            role: h.sender === 'user' ? 'user' : 'model',
-            parts: [{ text: h.text.trim() }]
+            role: hRole,
+            parts: [{ text: hText }]
           });
         }
       }
@@ -950,14 +940,14 @@ export function generateStandaloneBotCode(
         contents: contents,
         generationConfig: isHydrogen
           ? { thinkingConfig: { thinkingLevel: 'LOW' } }
-          : { temperature: 0.25, maxOutputTokens: 320, thinkingConfig: { thinkingLevel: 'MINIMAL' } },
+          : { temperature: 0.25 },
         tools: talkTools
       };
     }
 
-    function runTalk(modelName, modeToUse) {
+    function runTalk(modelName) {
       var isHydrogen = modelName.indexOf('hydrogen') !== -1;
-      return callGeminiEndpoint(apiKey, modeToUse, modelName, buildTalkBody(isHydrogen), 1).then(function (data) {
+      return callGeminiEndpoint(apiKey, modelName, buildTalkBody(isHydrogen), 2, 11000).then(function (data) {
         var parts = (data && data.candidates && data.candidates[0] && data.candidates[0].content && data.candidates[0].content.parts) || [];
         var toolCalls = [];
         var replyParts = [];
@@ -971,26 +961,14 @@ export function generateStandaloneBotCode(
         }
         var reply = replyParts.join(' ').trim();
         if (!reply && toolCalls.length === 0) throw new Error('Empty response received from Gemini API.');
-        if (modeToUse !== state.apiEndpoint) {
-          state.apiEndpoint = modeToUse;
-          try { localStorage.setItem(API_MODE_STORAGE, modeToUse); } catch (e) {}
-        }
         return { reply: reply, toolCalls: toolCalls };
       });
     }
 
-    var primaryMode = endpointMode === 'vertex' ? 'vertex' : 'gemini';
-    var altMode = primaryMode === 'vertex' ? 'gemini' : 'vertex';
-    var isAq = apiKey.indexOf('AQ.') === 0;
-    var talkSteps = [
-      function () { return runTalk('gemini-3.1-flash-lite', primaryMode); },
-      function () { return runTalk('gemini-4-hydrogen', primaryMode); }
-    ];
-    if (isAq) {
-      talkSteps.push(function () { return runTalk('gemini-4-hydrogen', altMode); });
-      talkSteps.push(function () { return runTalk('gemini-3.1-flash-lite', altMode); });
-    }
-    return runGeminiSteps(talkSteps);
+    return runGeminiSteps([
+      function () { return runTalk('gemini-3.1-flash-lite'); },
+      function () { return runTalk('gemini-4-hydrogen'); }
+    ]);
   }
 
   function verifyAndSaveApiKey(rawKey) {
@@ -1067,7 +1045,7 @@ export function generateStandaloneBotCode(
           return;
         }
         state.apiKeyVerifying = false;
-        state.apiKeyError = normalizeWidgetError(msg, msg);
+        state.apiKeyError = normalizeWidgetError(err, msg);
         playFx(240, 160, 0.12);
         renderPanel();
       });
@@ -1218,18 +1196,19 @@ export function generateStandaloneBotCode(
   var talkErrTimer = null;
 
   function normalizeWidgetError(raw, fallbackMsg) {
-    var msg = (raw || '').toString().trim();
+    var st = raw && typeof raw === 'object' ? raw.httpStatus : 0;
+    var msg = (raw && typeof raw === 'object' ? (raw.message || '') : (raw || '')).toString().trim();
     if (!msg) return fallbackMsg;
-    if (/api_key_invalid|api key not valid|invalid api key|unauthenticated|invalid authentication|permission_denied|\b(401|403)\b/i.test(msg)) {
-      return 'API Key সঠিক নয়। সেটিংস (⚙) থেকে সঠিক Key দিন।';
+    if (st === 401 || st === 403 || /api_key_invalid|api key not valid|invalid api key|unauthenticated|invalid authentication|permission_denied|agent platform api|has not been used in project|\b(401|403)\b/i.test(msg)) {
+      return 'API Key সঠিক নয় বা অনুমতি নেই। সেটিংস (⚙) থেকে সঠিক Gemini API Key দিন।';
     }
-    if (/429|resource_exhausted|quota|rate-limit|rate_limit/i.test(msg)) {
+    if (st === 429 || /429|resource_exhausted|quota|rate-limit|rate_limit/i.test(msg)) {
       return 'আপনার দেওয়া API Key-এর কোটা/লিমিট (429) শেষ। সেটিংস (⚙) থেকে নতুন Key দিন।';
     }
-    if (/\b(500|502|503|504)\b|high demand|spikes in demand|unavailable|overloaded|try again later|temporarily|abort|timeout|timed out|gateway/i.test(msg)) {
+    if (st === 500 || st === 502 || st === 503 || st === 504 || /\b(500|502|503|504)\b|high demand|spikes in demand|unavailable|overloaded|try again later|temporarily|abort|timeout|timed out|gateway/i.test(msg)) {
       return 'সার্ভারে সাময়িক চাপ বেশি — ২ সেকেন্ড পর আবার চেষ্টা করুন।';
     }
-    if (/404|not found|unsupported/i.test(msg)) {
+    if (st === 404 || /404|not found|unsupported/i.test(msg)) {
       return 'সার্ভার মডেল সাময়িকভাবে পাওয়া যায়নি — আবার চেষ্টা করুন।';
     }
     if (/failed to fetch|network|load failed/i.test(msg)) {
@@ -1239,7 +1218,7 @@ export function generateStandaloneBotCode(
       try {
         var parsed = JSON.parse(msg);
         var inner = (parsed && parsed.error && parsed.error.message) || (parsed && parsed.message) || '';
-        if (inner) return normalizeWidgetError(inner, fallbackMsg);
+        if (inner) return normalizeWidgetError({ message: inner, httpStatus: st }, fallbackMsg);
       } catch (e) {}
       return fallbackMsg;
     }
@@ -1359,7 +1338,7 @@ export function generateStandaloneBotCode(
       })
       .catch(function (err) {
         state.talkThinking = false;
-        state.talkError = normalizeWidgetError(err && err.message, 'Gemini সংযোগ ব্যর্থ হয়েছে।');
+        state.talkError = normalizeWidgetError(err, 'Gemini সংযোগ ব্যর্থ হয়েছে।');
         renderPanel();
         talkErrTimer = setTimeout(function () {
           state.talkError = '';
@@ -2333,7 +2312,7 @@ export function generateStandaloneBotCode(
       .catch(function (err) {
         state.scanning = false;
         laser.classList.remove('run');
-        state.scanError = normalizeWidgetError(err && err.message, 'অ্যানালাইসিস ব্যর্থ হয়েছে।');
+        state.scanError = normalizeWidgetError(err, 'অ্যানালাইসিস ব্যর্থ হয়েছে।');
         state.expanded = wasExpandedBeforeScan ? true : state.expanded;
         playFx(240, 160, 0.12);
         if (!silentVoice) {
