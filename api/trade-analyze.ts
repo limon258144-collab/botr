@@ -190,23 +190,48 @@ export async function processTradeAnalyze(
     };
   }
 
-  const ai = new GoogleGenAI({
-    apiKey: userKey,
-    httpOptions: {
-      headers: {
-        'User-Agent': 'aistudio-build'
+  const makeClient = (vertexai: boolean) =>
+    new GoogleGenAI({
+      apiKey: userKey,
+      ...(vertexai ? { vertexai: true } : {}),
+      httpOptions: {
+        headers: {
+          'User-Agent': 'aistudio-build'
+        }
       }
-    }
-  });
+    });
+
+  const ai = makeClient(false);
+  const vertexAi = userKey.startsWith('AQ.') ? makeClient(true) : null;
 
   const mode = payload?.mode === 'verify' ? 'verify' : 'analyze';
-  const looksLikeGeminiKey = /^AIza[0-9A-Za-z_-]{20,}$/.test(userKey);
+  const looksLikeGeminiKey = /^(AIza[0-9A-Za-z_-]{20,}|AQ\.[0-9A-Za-z._-]{20,})$/.test(userKey);
 
   if (mode === 'verify') {
     try {
       await ai.models.list({ config: { pageSize: 1 } });
       return { status: 200, body: { ok: true } };
     } catch (err) {
+      if (vertexAi) {
+        try {
+          await vertexAi.models.generateContent({
+            model: 'gemini-4-hydrogen',
+            contents: 'ok',
+            config: {
+              abortSignal: AbortSignal.timeout(6000),
+              maxOutputTokens: 2,
+              thinkingConfig: { thinkingLevel: ThinkingLevel.LOW }
+            }
+          });
+          return { status: 200, body: { ok: true } };
+        } catch (vErr) {
+          const vMapped = mapGeminiError(vErr);
+          const vBadKey = vMapped.status === 400 || vMapped.status === 401 || vMapped.status === 403;
+          if (!vBadKey && looksLikeGeminiKey) {
+            return { status: 200, body: { ok: true } };
+          }
+        }
+      }
       const mapped = mapGeminiError(err);
       const isBadKey = mapped.status === 400 || mapped.status === 401 || mapped.status === 403;
       if (!isBadKey && looksLikeGeminiKey) {
@@ -223,60 +248,76 @@ export async function processTradeAnalyze(
     isHydrogen: boolean,
     timeoutMs: number
   ): Promise<TradeAnalyzeResult> => {
-    const response = await ai.models.generateContent({
-      model,
-      contents: marketPrompt,
-      config: {
-        abortSignal: AbortSignal.timeout(timeoutMs),
-        ...(isHydrogen
-          ? { thinkingConfig: { thinkingLevel: ThinkingLevel.LOW } }
-          : {
-              temperature: 0.2,
-              maxOutputTokens: 200,
-              thinkingConfig: { thinkingLevel: ThinkingLevel.MINIMAL }
-            }),
-        systemInstruction:
-          'You are TRADE LENS quantitative short-term trading signal analyzer. Analyze the market metrics fast and decide strictly UP or DOWN. Set reason3Words to a crisp 2-to-4 word Bengali trading reason (e.g. "বুলিশ ইএমএ ক্রস", "সাপোর্ট লেভেল রিবাউন্ড", "রেজিস্ট্যান্স লেভেল রিজেকশন", "আরএসআই ওভারবট রিভার্সাল", "ব্রেকআউট আপ মোমেন্টাম"). Set reason3WordsEn to the concise 2-to-4 word English equivalent. Return valid JSON matching the schema.',
-        responseMimeType: 'application/json',
-        responseSchema: {
-          type: Type.OBJECT,
-          properties: {
-            direction: {
-              type: Type.STRING,
-              description: 'Strictly UP or DOWN'
-            },
-            confidence: {
-              type: Type.INTEGER,
-              description: 'Confidence score integer between 78 and 97'
-            },
-            reason3Words: {
-              type: Type.STRING,
-              description: 'Concise 2 to 4 word Bengali technical reason'
-            },
-            reason3WordsEn: {
-              type: Type.STRING,
-              description: 'Concise 2 to 4 word English technical reason'
-            },
-            rsi: {
-              type: Type.INTEGER,
-              description: 'RSI integer between 15 and 85'
-            },
-            emaTrend: {
-              type: Type.STRING,
-              description: 'Strictly BULLISH or BEARISH'
-            }
+    const reqConfig = {
+      abortSignal: AbortSignal.timeout(timeoutMs),
+      ...(isHydrogen
+        ? { thinkingConfig: { thinkingLevel: ThinkingLevel.LOW } }
+        : {
+            temperature: 0.2,
+            maxOutputTokens: 200,
+            thinkingConfig: { thinkingLevel: ThinkingLevel.MINIMAL }
+          }),
+      systemInstruction:
+        'You are TRADE LENS quantitative short-term trading signal analyzer. Analyze the market metrics fast and decide strictly UP or DOWN. Set reason3Words to a crisp 2-to-4 word Bengali trading reason (e.g. "বুলিশ ইএমএ ক্রস", "সাপোর্ট লেভেল রিবাউন্ড", "রেজিস্ট্যান্স লেভেল রিজেকশন", "আরএসআই ওভারবট রিভার্সাল", "ব্রেকআউট আপ মোমেন্টাম"). Set reason3WordsEn to the concise 2-to-4 word English equivalent. Return valid JSON matching the schema.',
+      responseMimeType: 'application/json',
+      responseSchema: {
+        type: Type.OBJECT,
+        properties: {
+          direction: {
+            type: Type.STRING,
+            description: 'Strictly UP or DOWN'
           },
-          required: [
-            'direction',
-            'confidence',
-            'reason3Words',
-            'reason3WordsEn',
-            'rsi',
-            'emaTrend'
-          ]
-        }
+          confidence: {
+            type: Type.INTEGER,
+            description: 'Confidence score integer between 78 and 97'
+          },
+          reason3Words: {
+            type: Type.STRING,
+            description: 'Concise 2 to 4 word Bengali technical reason'
+          },
+          reason3WordsEn: {
+            type: Type.STRING,
+            description: 'Concise 2 to 4 word English technical reason'
+          },
+          rsi: {
+            type: Type.INTEGER,
+            description: 'RSI integer between 15 and 85'
+          },
+          emaTrend: {
+            type: Type.STRING,
+            description: 'Strictly BULLISH or BEARISH'
+          }
+        },
+        required: [
+          'direction',
+          'confidence',
+          'reason3Words',
+          'reason3WordsEn',
+          'rsi',
+          'emaTrend'
+        ]
       }
-    });
+    };
+
+    let response;
+    try {
+      response = await ai.models.generateContent({
+        model,
+        contents: marketPrompt,
+        config: reqConfig
+      });
+    } catch (err) {
+      const mapped = mapGeminiError(err);
+      if (vertexAi && (mapped.status === 400 || mapped.status === 401 || mapped.status === 403 || mapped.status === 404)) {
+        response = await vertexAi.models.generateContent({
+          model,
+          contents: marketPrompt,
+          config: reqConfig
+        });
+      } else {
+        throw err;
+      }
+    }
 
     const rawText = (response.text ?? '').trim();
     if (!rawText) {

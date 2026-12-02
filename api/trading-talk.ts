@@ -249,40 +249,61 @@ export async function processTradingTalk(
     }
   ];
 
-  const ai = new GoogleGenAI({
-    apiKey: userKey,
-    httpOptions: {
-      headers: {
-        'User-Agent': 'aistudio-build'
+  const makeClient = (vertexai: boolean) =>
+    new GoogleGenAI({
+      apiKey: userKey,
+      ...(vertexai ? { vertexai: true } : {}),
+      httpOptions: {
+        headers: {
+          'User-Agent': 'aistudio-build'
+        }
       }
-    }
-  });
+    });
+
+  const ai = makeClient(false);
+  const vertexAi = userKey.startsWith('AQ.') ? makeClient(true) : null;
 
   const callTalkModel = async (
     model: string,
     isHydrogen: boolean,
     timeoutMs: number
   ): Promise<TradingTalkResult> => {
-    const response = await ai.models.generateContent({
-      model,
-      contents,
-      config: {
-        abortSignal: AbortSignal.timeout(timeoutMs),
-        ...(isHydrogen
-          ? { thinkingConfig: { thinkingLevel: ThinkingLevel.LOW } }
-          : {
-              temperature: 0.25,
-              maxOutputTokens: 320,
-              thinkingConfig: { thinkingLevel: ThinkingLevel.MINIMAL }
-            }),
-        systemInstruction: buildTradingSystemInstruction(
-          lang,
-          payload?.lastTrade,
-          payload?.currentState
-        ),
-        tools: [{ functionDeclarations: TRADING_TOOL_DECLARATIONS }]
+    const reqConfig = {
+      abortSignal: AbortSignal.timeout(timeoutMs),
+      ...(isHydrogen
+        ? { thinkingConfig: { thinkingLevel: ThinkingLevel.LOW } }
+        : {
+            temperature: 0.25,
+            maxOutputTokens: 320,
+            thinkingConfig: { thinkingLevel: ThinkingLevel.MINIMAL }
+          }),
+      systemInstruction: buildTradingSystemInstruction(
+        lang,
+        payload?.lastTrade,
+        payload?.currentState
+      ),
+      tools: [{ functionDeclarations: TRADING_TOOL_DECLARATIONS }]
+    };
+
+    let response;
+    try {
+      response = await ai.models.generateContent({
+        model,
+        contents,
+        config: reqConfig
+      });
+    } catch (err) {
+      const raw = err instanceof Error ? err.message : String(err);
+      if (vertexAi && /\b(400|401|403|404)\b|api_key_invalid|api key not valid/i.test(raw)) {
+        response = await vertexAi.models.generateContent({
+          model,
+          contents,
+          config: reqConfig
+        });
+      } else {
+        throw err;
       }
-    });
+    }
 
     const calls = (response.functionCalls ?? [])
       .filter((c) => c && typeof c.name === 'string')

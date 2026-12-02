@@ -45,6 +45,7 @@ export function generateStandaloneBotCode(
   var DEVICE_ID_KEY = 'tradelens_device_id_v1';
   var USED_KEYS_KEY = 'tradelens_used_keys_v1';
   var API_KEY_STORAGE = 'tradelens_user_gemini_api_key_v2';
+  var API_MODE_STORAGE = 'tradelens_user_gemini_mode_v2';
   var TIMEFRAMES = ['5s', '10s', '15s', '20s', '30s', '1m'];
   var COUNTS = [1, 2, 3, 4, 5];
 
@@ -82,6 +83,7 @@ export function generateStandaloneBotCode(
     keyInput: '',
     errorMsg: '',
     apiKey: '',
+    apiEndpoint: 'gemini',
     apiKeyInput: '',
     apiKeyDone: false,
     apiKeyEditing: false,
@@ -578,8 +580,10 @@ export function generateStandaloneBotCode(
     try {
       localStorage.removeItem('tradelens_gemini_api_key_v1');
       var saved = (localStorage.getItem(API_KEY_STORAGE) || '').trim();
+      var savedMode = (localStorage.getItem(API_MODE_STORAGE) || 'gemini').trim();
       if (saved && saved.length >= 16 && !/\\s/.test(saved)) {
         state.apiKey = saved;
+        state.apiEndpoint = savedMode === 'vertex' ? 'vertex' : 'gemini';
         state.apiKeyInput = saved;
         state.apiKeyDone = true;
         state.apiKeyEditing = false;
@@ -591,12 +595,300 @@ export function generateStandaloneBotCode(
   restoreApiKey();
   state.expanded = !state.unlocked;
 
+  var IS_SAME_ORIGIN = (typeof window !== 'undefined' && window.location && window.location.origin === '${appOrigin}');
   var TALK_API_URL = '${appOrigin}/api/trading-talk';
   var ANALYZE_API_URL = '${appOrigin}/api/trade-analyze';
-  var LOGO_URL = '${appOrigin}/assets/aistudio/image_6afebafa.png';
+  var LOGO_URL = 'data:image/webp;base64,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';
   var FALLBACK_SVG = '<svg width="26" height="26" viewBox="0 0 32 32" fill="none"><line x1="9" y1="6" x2="9" y2="26" stroke="#22d3ee" stroke-width="2"/><rect x="6.5" y="10" width="5" height="10" rx="1" fill="#22d3ee"/><line x1="16" y1="4" x2="16" y2="28" stroke="#a855f7" stroke-width="2"/><rect x="13.5" y="9" width="5" height="13" rx="1" fill="#a855f7"/><line x1="23" y1="8" x2="23" y2="24" stroke="#10b981" stroke-width="2"/><rect x="20.5" y="12" width="5" height="7" rx="1" fill="#10b981"/></svg>';
   var ORB_IMG_HTML = '<img src="' + LOGO_URL + '" alt="TRADE LENS" draggable="false" style="position:relative;z-index:2;width:54px;height:54px;border-radius:9999px;object-fit:cover;pointer-events:none"/>';
   var HEADER_LOGO_HTML = '<img src="' + LOGO_URL + '" alt="TL" draggable="false" style="position:relative;z-index:2;width:34px;height:34px;border-radius:8px;object-fit:cover;pointer-events:none"/>';
+
+  function extractRestErrorMessage(data, fallbackMsg) {
+    if (data && data.error) {
+      if (typeof data.error === 'string') return data.error;
+      if (data.error.message) return data.error.message;
+    }
+    if (data && typeof data.message === 'string') return data.message;
+    return fallbackMsg || 'Request failed';
+  }
+
+  function callGeminiEndpoint(apiKey, endpointMode, model, bodyObj) {
+    var isVertex = endpointMode === 'vertex';
+    var url = isVertex
+      ? 'https://aiplatform.googleapis.com/v1/publishers/google/models/' + encodeURIComponent(model) + ':generateContent'
+      : 'https://generativelanguage.googleapis.com/v1beta/models/' + encodeURIComponent(model) + ':generateContent?key=' + encodeURIComponent(apiKey);
+    var headers = { 'Content-Type': 'application/json' };
+    if (isVertex) {
+      headers['x-goog-api-key'] = apiKey;
+    }
+    return fetch(url, {
+      method: 'POST',
+      headers: headers,
+      body: JSON.stringify(bodyObj)
+    }).then(function (res) {
+      return res.json().catch(function () { return {}; }).then(function (data) {
+        if (!res.ok) {
+          var err = new Error(extractRestErrorMessage(data, 'HTTP ' + res.status));
+          err.httpStatus = res.status;
+          throw err;
+        }
+        return data;
+      });
+    });
+  }
+
+  function verifyDirectGeminiKey(trimmed) {
+    var looksLikeGeminiKey = /^(AIza[0-9A-Za-z_-]{20,}|AQ\\.[0-9A-Za-z._-]{20,})$/.test(trimmed);
+    var isAqKey = trimmed.indexOf('AQ.') === 0;
+    return fetch(
+      'https://generativelanguage.googleapis.com/v1beta/models?pageSize=1&key=' + encodeURIComponent(trimmed),
+      { method: 'GET' }
+    )
+      .then(function (res) {
+        if (res.ok) return 'gemini';
+        return res.json().catch(function () { return {}; }).then(function (data) {
+          var msg = extractRestErrorMessage(data, 'HTTP ' + res.status);
+          var isAuthErr = res.status === 400 || res.status === 401 || res.status === 403 || res.status === 404;
+          if (isAqKey && isAuthErr) {
+            return fetch(
+              'https://aiplatform.googleapis.com/v1/publishers/google/models/gemini-4-hydrogen:generateContent',
+              {
+                method: 'POST',
+                headers: {
+                  'Content-Type': 'application/json',
+                  'x-goog-api-key': trimmed
+                },
+                body: JSON.stringify({
+                  contents: [{ role: 'user', parts: [{ text: 'ok' }] }],
+                  generationConfig: { maxOutputTokens: 2 }
+                })
+              }
+            ).then(function (vRes) {
+              if (vRes.ok || vRes.status === 429) return 'vertex';
+              return vRes.json().catch(function () { return {}; }).then(function (vData) {
+                var vMsg = extractRestErrorMessage(vData, 'HTTP ' + vRes.status);
+                if (vRes.status === 400 || vRes.status === 401 || vRes.status === 403) {
+                  throw new Error(normalizeWidgetError(vMsg, 'API Key সঠিক নয়। সঠিক Gemini API Key দিন।'));
+                }
+                if (looksLikeGeminiKey) return 'vertex';
+                throw new Error(normalizeWidgetError(vMsg, 'API Key সঠিক নয়।'));
+              });
+            });
+          }
+          if (!isAuthErr && looksLikeGeminiKey) {
+            return 'gemini';
+          }
+          throw new Error(normalizeWidgetError(msg, 'API Key সঠিক নয়। সঠিক Gemini API Key দিন।'));
+        });
+      })
+      .catch(function (err) {
+        var em = (err && err.message) ? err.message : '';
+        if (/failed to fetch|network|load failed/i.test(em) && looksLikeGeminiKey) {
+          return isAqKey ? 'gemini' : 'gemini';
+        }
+        throw err;
+      });
+  }
+
+  function directGeminiAnalyze(apiKey, endpointMode, assetName, tf, count, canvasBias, priceText) {
+    var biasDesc = canvasBias > 0.12
+      ? 'Strong Green Candle Dominance'
+      : canvasBias < -0.12
+      ? 'Strong Red Candle Dominance'
+      : 'Balanced / Consolidation Candles';
+    var promptText =
+      'Live Chart Snapshot:\\n' +
+      '- Asset: ' + assetName + '\\n' +
+      '- Timeframe: ' + tf + '\\n' +
+      '- Trade Count: ' + count + '\\n' +
+      '- Visible Price: ' + (priceText || 'N/A') + '\\n' +
+      '- Chart Visual Candle Bias (-1 bear to +1 bull): ' + Number(canvasBias || 0).toFixed(3) + ' (' + biasDesc + ')\\n' +
+      '- Scan Timestamp: ' + new Date().toISOString();
+
+    var reqBody = {
+      systemInstruction: {
+        parts: [{
+          text: 'You are TRADE LENS quantitative short-term trading signal analyzer. Analyze the market metrics fast and decide strictly UP or DOWN. Set reason3Words to a crisp 2-to-4 word Bengali trading reason (e.g. "বুলিশ ইএমএ ক্রস", "সাপোর্ট লেভেল রিবাউন্ড", "রেজিস্ট্যান্স লেভেল রিজেকশন", "আরএসআই ওভারবট রিভার্সাল", "ব্রেকআউট আপ মোমেন্টাম"). Set reason3WordsEn to the concise 2-to-4 word English equivalent. Return valid JSON matching the schema.'
+        }]
+      },
+      contents: [{ role: 'user', parts: [{ text: promptText }] }],
+      generationConfig: {
+        temperature: 0.2,
+        maxOutputTokens: 220,
+        responseMimeType: 'application/json',
+        responseSchema: {
+          type: 'OBJECT',
+          properties: {
+            direction: { type: 'STRING' },
+            confidence: { type: 'INTEGER' },
+            reason3Words: { type: 'STRING' },
+            reason3WordsEn: { type: 'STRING' },
+            rsi: { type: 'INTEGER' },
+            emaTrend: { type: 'STRING' }
+          },
+          required: ['direction', 'confidence', 'reason3Words', 'reason3WordsEn', 'rsi', 'emaTrend']
+        }
+      }
+    };
+
+    function runModel(modelName, modeToUse) {
+      return callGeminiEndpoint(apiKey, modeToUse, modelName, reqBody).then(function (data) {
+        var parts = (data && data.candidates && data.candidates[0] && data.candidates[0].content && data.candidates[0].content.parts) || [];
+        var rawText = '';
+        for (var i = 0; i < parts.length; i++) {
+          if (parts[i] && typeof parts[i].text === 'string') rawText += parts[i].text;
+        }
+        rawText = rawText.trim();
+        if (!rawText) throw new Error('Empty signal response');
+        var parsed = JSON.parse(rawText);
+        var dir = String(parsed.direction || '').toUpperCase().indexOf('DOWN') !== -1 ? 'DOWN' : 'UP';
+        var conf = Number(parsed.confidence);
+        var rsiNum = Number(parsed.rsi);
+        return {
+          direction: dir,
+          confidence: isFinite(conf) ? Math.min(97, Math.max(75, Math.round(conf))) : 88,
+          reason3Words: (parsed.reason3Words && String(parsed.reason3Words).trim()) || (dir === 'UP' ? 'বুলিশ ইএমএ ক্রস' : 'বেয়ারিশ ইএমএ ক্রস'),
+          reason3WordsEn: (parsed.reason3WordsEn && String(parsed.reason3WordsEn).trim()) || (dir === 'UP' ? 'Bullish EMA Cross' : 'Bearish EMA Cross'),
+          rsi: isFinite(rsiNum) ? Math.min(88, Math.max(15, Math.round(rsiNum))) : (dir === 'UP' ? 42 : 61),
+          emaTrend: String(parsed.emaTrend || '').toUpperCase().indexOf('BEAR') !== -1 ? 'BEARISH' : (dir === 'DOWN' ? 'BEARISH' : 'BULLISH')
+        };
+      });
+    }
+
+    var primaryMode = endpointMode === 'vertex' ? 'vertex' : 'gemini';
+    return runModel('gemini-3.1-flash-lite', primaryMode).catch(function (err) {
+      var st = err && err.httpStatus;
+      if ((st === 400 || st === 401 || st === 403 || st === 404) && apiKey.indexOf('AQ.') === 0 && primaryMode === 'gemini') {
+        return runModel('gemini-3.1-flash-lite', 'vertex').then(function (sig) {
+          state.apiEndpoint = 'vertex';
+          try { localStorage.setItem(API_MODE_STORAGE, 'vertex'); } catch (e) {}
+          return sig;
+        }).catch(function () {
+          return runModel('gemini-4-hydrogen', 'vertex');
+        });
+      }
+      if (st === 401 || st === 403) throw err;
+      return runModel('gemini-4-hydrogen', primaryMode);
+    });
+  }
+
+  function directGeminiTalk(apiKey, endpointMode, message, history, lastTrade, currentState) {
+    var sysText =
+      'You are TRADE LENS (ট্রেড লেন্স), a live bilingual voice & text trading controller embedded directly inside Quotex.\\n' +
+      'SCOPE: Respond ONLY to trading, technical indicators, market direction, timeframes, risk control, and bot commands.\\n' +
+      'LANGUAGE: Reply concisely in natural Bengali (1 to 2 crisp sentences).\\n' +
+      'ACTION RULE: When the user asks to scan, switch pair, change timeframe/count/auto-trade, place a trade, or check market status, ALWAYS invoke the matching tool function.\\n' +
+      'Current State: Asset=' + (currentState.asset || 'Quotex Pair') + ', Timeframe=' + (currentState.timeframe || '5s') + ', TradeCount=' + (currentState.tradeCount || 1) + 'x, AutoTrade=' + (currentState.autoTrade ? 'ON' : 'OFF') +
+      (lastTrade ? ('. Last Signal: ' + lastTrade.direction + ' on ' + lastTrade.asset + ' (' + lastTrade.reason3Words + ', ' + lastTrade.confidence + '%)') : '.');
+
+    var contents = [];
+    if (Array.isArray(history)) {
+      for (var i = 0; i < history.length; i++) {
+        var h = history[i];
+        if (h && typeof h.text === 'string' && h.text.trim()) {
+          contents.push({
+            role: h.sender === 'user' ? 'user' : 'model',
+            parts: [{ text: h.text.trim() }]
+          });
+        }
+      }
+    }
+    contents.push({ role: 'user', parts: [{ text: message }] });
+
+    var reqBody = {
+      systemInstruction: { parts: [{ text: sysText }] },
+      contents: contents,
+      generationConfig: { temperature: 0.25, maxOutputTokens: 320 },
+      tools: [{
+        functionDeclarations: [
+          {
+            name: 'scan_market',
+            description: 'Run laser scan signal analysis and auto-trade if enabled.',
+            parameters: {
+              type: 'OBJECT',
+              properties: {
+                timeframe: { type: 'STRING' },
+                tradeCount: { type: 'INTEGER' },
+                autoTrade: { type: 'BOOLEAN' }
+              }
+            }
+          },
+          {
+            name: 'change_market',
+            description: 'Switch the active trading asset pair.',
+            parameters: {
+              type: 'OBJECT',
+              properties: { asset: { type: 'STRING' } }
+            }
+          },
+          {
+            name: 'set_trade_settings',
+            description: 'Update timeframe, trade count, or auto-trade.',
+            parameters: {
+              type: 'OBJECT',
+              properties: {
+                timeframe: { type: 'STRING' },
+                tradeCount: { type: 'INTEGER' },
+                autoTrade: { type: 'BOOLEAN' }
+              }
+            }
+          },
+          {
+            name: 'place_manual_trade',
+            description: 'Execute an immediate UP or DOWN trade.',
+            parameters: {
+              type: 'OBJECT',
+              properties: {
+                direction: { type: 'STRING' },
+                tradeCount: { type: 'INTEGER' }
+              },
+              required: ['direction']
+            }
+          },
+          {
+            name: 'get_market_status',
+            description: 'Read the current asset, timeframe, and auto-trade status.',
+            parameters: { type: 'OBJECT', properties: {} }
+          }
+        ]
+      }]
+    };
+
+    function runTalk(modelName, modeToUse) {
+      return callGeminiEndpoint(apiKey, modeToUse, modelName, reqBody).then(function (data) {
+        var parts = (data && data.candidates && data.candidates[0] && data.candidates[0].content && data.candidates[0].content.parts) || [];
+        var toolCalls = [];
+        var replyParts = [];
+        for (var p = 0; p < parts.length; p++) {
+          var part = parts[p];
+          if (part && part.functionCall && part.functionCall.name) {
+            toolCalls.push({ name: part.functionCall.name, args: part.functionCall.args || {} });
+          } else if (part && typeof part.text === 'string' && part.text.trim()) {
+            replyParts.push(part.text.trim());
+          }
+        }
+        var reply = replyParts.join(' ').trim();
+        if (!reply && toolCalls.length === 0) throw new Error('Empty response received from Gemini API.');
+        return { reply: reply, toolCalls: toolCalls };
+      });
+    }
+
+    var primaryMode = endpointMode === 'vertex' ? 'vertex' : 'gemini';
+    return runTalk('gemini-3.1-flash-lite', primaryMode).catch(function (err) {
+      var st = err && err.httpStatus;
+      if ((st === 400 || st === 401 || st === 403 || st === 404) && apiKey.indexOf('AQ.') === 0 && primaryMode === 'gemini') {
+        return runTalk('gemini-3.1-flash-lite', 'vertex').then(function (out) {
+          state.apiEndpoint = 'vertex';
+          try { localStorage.setItem(API_MODE_STORAGE, 'vertex'); } catch (e) {}
+          return out;
+        }).catch(function () {
+          return runTalk('gemini-4-hydrogen', 'vertex');
+        });
+      }
+      if (st === 401 || st === 403) throw err;
+      return runTalk('gemini-4-hydrogen', primaryMode);
+    });
+  }
 
   function verifyAndSaveApiKey(rawKey) {
     var trimmed = (rawKey || '').trim();
@@ -612,13 +904,16 @@ export function generateStandaloneBotCode(
       return;
     }
     if (state.apiKeyVerifying) return;
-    var looksLikeGeminiKey = /^AIza[0-9A-Za-z_-]{20,}$/.test(trimmed);
+    var looksLikeGeminiKey = /^(AIza[0-9A-Za-z_-]{20,}|AQ\\.[0-9A-Za-z._-]{20,})$/.test(trimmed);
 
-    function commitApiKey() {
+    function commitApiKey(endpointMode) {
+      var finalMode = endpointMode === 'vertex' ? 'vertex' : 'gemini';
       try {
         localStorage.setItem(API_KEY_STORAGE, trimmed);
+        localStorage.setItem(API_MODE_STORAGE, finalMode);
       } catch (e) {}
       state.apiKey = trimmed;
+      state.apiEndpoint = finalMode;
       state.apiKeyInput = trimmed;
       state.apiKeyDone = true;
       state.apiKeyEditing = false;
@@ -635,29 +930,41 @@ export function generateStandaloneBotCode(
     state.scanError = '';
     renderPanel();
 
-    fetch(ANALYZE_API_URL, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ mode: 'verify', apiKey: trimmed })
-    })
-      .then(function (res) {
-        return res.json().catch(function () { return {}; }).then(function (data) {
-          var isExplicitBadKey = res.status === 400 || res.status === 401 || res.status === 403;
-          if ((!res.ok || !data.ok) && (isExplicitBadKey || !looksLikeGeminiKey)) {
-            throw new Error(data.error || 'API Key সঠিক নয়।');
+    var verifyPromise = IS_SAME_ORIGIN
+      ? fetch(ANALYZE_API_URL, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ mode: 'verify', apiKey: trimmed })
+        }).then(function (res) {
+          return res.json().catch(function () { return {}; }).then(function (data) {
+            var isExplicitBadKey = res.status === 400 || res.status === 401 || res.status === 403;
+            if ((!res.ok || !data.ok) && (isExplicitBadKey || !looksLikeGeminiKey)) {
+              throw new Error(data.error || 'API Key সঠিক নয়।');
+            }
+            return trimmed.indexOf('AQ.') === 0 ? 'gemini' : 'gemini';
+          });
+        }).catch(function (err) {
+          var m = (err && err.message) ? err.message : '';
+          if (/failed to fetch|network|load failed|404/i.test(m)) {
+            return verifyDirectGeminiKey(trimmed);
           }
-          commitApiKey();
-        });
+          throw err;
+        })
+      : verifyDirectGeminiKey(trimmed);
+
+    verifyPromise
+      .then(function (modeUsed) {
+        commitApiKey(modeUsed);
       })
       .catch(function (err) {
         var msg = (err && err.message) ? err.message : 'API Key যাচাই করা যায়নি।';
         var isNetworkErr = /failed to fetch|network|load failed/i.test(msg);
         if (isNetworkErr && looksLikeGeminiKey) {
-          commitApiKey();
+          commitApiKey('gemini');
           return;
         }
         state.apiKeyVerifying = false;
-        state.apiKeyError = msg;
+        state.apiKeyError = normalizeWidgetError(msg, msg);
         playFx(240, 160, 0.12);
         renderPanel();
       });
@@ -810,7 +1117,7 @@ export function generateStandaloneBotCode(
   function normalizeWidgetError(raw, fallbackMsg) {
     var msg = (raw || '').toString().trim();
     if (!msg) return fallbackMsg;
-    if (/api_key_invalid|api key not valid|invalid api key|\b(401|403)\b/i.test(msg)) {
+    if (/api_key_invalid|api key not valid|invalid api key|unauthenticated|invalid authentication|permission_denied|\b(401|403)\b/i.test(msg)) {
       return 'API Key সঠিক নয়। সেটিংস (⚙) থেকে সঠিক Key দিন।';
     }
     if (/429|resource_exhausted|quota|rate-limit|rate_limit/i.test(msg)) {
@@ -860,21 +1167,25 @@ export function generateStandaloneBotCode(
     var historyPayload = state.chatMessages.slice(-6).map(function (m) {
       return { sender: m.sender, text: m.text };
     });
+    var curStatePayload = {
+      asset: detectQuotexAssetName(),
+      timeframe: state.timeframe,
+      tradeCount: state.tradeCount,
+      autoTrade: state.autoTrade
+    };
     var payloadStr = JSON.stringify({
       message: clean,
       apiKey: state.apiKey || undefined,
       lang: 'bn',
       lastTrade: state.lastTrade,
-      currentState: {
-        asset: detectQuotexAssetName(),
-        timeframe: state.timeframe,
-        tradeCount: state.tradeCount,
-        autoTrade: state.autoTrade
-      },
+      currentState: curStatePayload,
       history: historyPayload
     });
 
     function postTalk(attempt) {
+      if (!IS_SAME_ORIGIN) {
+        return directGeminiTalk(state.apiKey, state.apiEndpoint, clean, historyPayload, state.lastTrade, curStatePayload);
+      }
       return fetch(TALK_API_URL, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -884,6 +1195,9 @@ export function generateStandaloneBotCode(
           return res.json().catch(function () { return {}; }).then(function (data) {
             var hasCalls = Array.isArray(data.toolCalls) && data.toolCalls.length > 0;
             if (!res.ok || (!data.reply && !hasCalls)) {
+              if (res.status === 404) {
+                return directGeminiTalk(state.apiKey, state.apiEndpoint, clean, historyPayload, state.lastTrade, curStatePayload);
+              }
               var retryable = res.status === 502 || res.status === 503 || res.status === 504;
               if (retryable && attempt < 1) {
                 return new Promise(function (resolve) { setTimeout(resolve, 250); }).then(function () {
@@ -897,7 +1211,10 @@ export function generateStandaloneBotCode(
         })
         .catch(function (err) {
           var em = (err && err.message) ? err.message : '';
-          if (attempt < 1 && /abort|timeout|failed to fetch|network|load failed/i.test(em)) {
+          if (/failed to fetch|network|load failed/i.test(em)) {
+            return directGeminiTalk(state.apiKey, state.apiEndpoint, clean, historyPayload, state.lastTrade, curStatePayload);
+          }
+          if (attempt < 1 && /abort|timeout/i.test(em)) {
             return new Promise(function (resolve) { setTimeout(resolve, 250); }).then(function () {
               return postTalk(attempt + 1);
             });
@@ -1564,8 +1881,12 @@ export function generateStandaloneBotCode(
       if (apiClearBtn) {
         apiClearBtn.onclick = function () {
           playFx(480, 360, 0.06);
-          try { localStorage.removeItem(API_KEY_STORAGE); } catch (e) {}
+          try {
+            localStorage.removeItem(API_KEY_STORAGE);
+            localStorage.removeItem(API_MODE_STORAGE);
+          } catch (e) {}
           state.apiKey = '';
+          state.apiEndpoint = 'gemini';
           state.apiKeyInput = '';
           state.apiKeyDone = false;
           state.apiKeyEditing = true;
@@ -1766,6 +2087,9 @@ export function generateStandaloneBotCode(
     });
 
     function postAnalyze(attempt) {
+      if (!IS_SAME_ORIGIN) {
+        return directGeminiAnalyze(state.apiKey, state.apiEndpoint, assetName, tf, count, canvasBias, priceText);
+      }
       return fetch(ANALYZE_API_URL, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -1774,6 +2098,9 @@ export function generateStandaloneBotCode(
         .then(function (res) {
           return res.json().catch(function () { return {}; }).then(function (data) {
             if (!res.ok || !data.signal) {
+              if (res.status === 404) {
+                return directGeminiAnalyze(state.apiKey, state.apiEndpoint, assetName, tf, count, canvasBias, priceText);
+              }
               var retryable = res.status === 502 || res.status === 503 || res.status === 504;
               if (retryable && attempt < 1) {
                 return new Promise(function (resolve) { setTimeout(resolve, 250); }).then(function () {
@@ -1787,7 +2114,10 @@ export function generateStandaloneBotCode(
         })
         .catch(function (err) {
           var em = (err && err.message) ? err.message : '';
-          if (attempt < 1 && /abort|timeout|failed to fetch|network|load failed/i.test(em)) {
+          if (/failed to fetch|network|load failed/i.test(em)) {
+            return directGeminiAnalyze(state.apiKey, state.apiEndpoint, assetName, tf, count, canvasBias, priceText);
+          }
+          if (attempt < 1 && /abort|timeout/i.test(em)) {
             return new Promise(function (resolve) { setTimeout(resolve, 250); }).then(function () {
               return postAnalyze(attempt + 1);
             });

@@ -600,7 +600,7 @@ export default function App() {
         return false;
       }
 
-      const looksLikeGeminiKey = /^AIza[0-9A-Za-z_-]{20,}$/.test(trimmed);
+      const looksLikeGeminiKey = /^(AIza[0-9A-Za-z_-]{20,}|AQ\.[0-9A-Za-z._-]{20,})$/.test(trimmed);
       setIsConfirmingApiKey(true);
       setApiKeyError(null);
       setScanError(null);
