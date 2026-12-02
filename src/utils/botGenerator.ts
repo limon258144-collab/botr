@@ -24,8 +24,8 @@ export function generateStandaloneBotCode(
     window.location &&
     window.location.origin &&
     window.location.origin.indexOf('http') === 0
-      ? window.location.origin
-      : 'https://botr-wrys.vercel.app';
+      ? window.location.origin.replace('://ais-dev-', '://ais-pre-')
+      : 'https://ais-pre-e6tjtgjchuhceufh5ffprz-179064301585.asia-southeast1.run.app';
 
   return `(function () {
   'use strict';
@@ -44,7 +44,7 @@ export function generateStandaloneBotCode(
   var SESSION_KEY = 'tradelens_injected_session_v1';
   var DEVICE_ID_KEY = 'tradelens_device_id_v1';
   var USED_KEYS_KEY = 'tradelens_used_keys_v1';
-  var API_KEY_STORAGE = 'tradelens_gemini_api_key_v1';
+  var API_KEY_STORAGE = 'tradelens_user_gemini_api_key_v2';
   var TIMEFRAMES = ['5s', '10s', '15s', '20s', '30s', '1m'];
   var COUNTS = [1, 2, 3, 4, 5];
 
@@ -576,8 +576,9 @@ export function generateStandaloneBotCode(
 
   function restoreApiKey() {
     try {
+      localStorage.removeItem('tradelens_gemini_api_key_v1');
       var saved = (localStorage.getItem(API_KEY_STORAGE) || '').trim();
-      if (saved) {
+      if (saved && saved.length >= 16 && !/\\s/.test(saved)) {
         state.apiKey = saved;
         state.apiKeyInput = saved;
         state.apiKeyDone = true;
@@ -812,8 +813,8 @@ export function generateStandaloneBotCode(
     if (/api_key_invalid|api key not valid|invalid api key|\b(401|403)\b/i.test(msg)) {
       return 'API Key সঠিক নয়। সেটিংস (⚙) থেকে সঠিক Key দিন।';
     }
-    if (/429|resource_exhausted|quota|rate-limit|exceeded/i.test(msg)) {
-      return 'এই API Key-এর আজকের ফ্রি কোটা (429) শেষ। অন্য Key দিন।';
+    if (/429|resource_exhausted|quota|rate-limit|rate_limit/i.test(msg)) {
+      return 'আপনার দেওয়া API Key-এর কোটা/লিমিট (429) শেষ। সেটিংস (⚙) থেকে নতুন Key দিন।';
     }
     if (/abort|timeout|timed out|504|gateway/i.test(msg)) {
       return 'সার্ভারে সাময়িক চাপ বেশি — অনুগ্রহ করে আবার চেষ্টা করুন।';
@@ -1395,7 +1396,7 @@ export function generateStandaloneBotCode(
           (state.scanError
             ? '<div style="border-radius:6px;border:1px solid rgba(239,68,68,0.45);background:rgba(239,68,68,0.14);padding:3px 5px;font-size:7.5px;font-weight:700;color:#fecaca;text-align:center;word-break:break-word;line-height:1.3">' +
                 state.scanError +
-                ((!state.apiKeyDone || /Key|কোটা|429/i.test(state.scanError)) ? ' <button id="tl-open-settings-err" style="margin-left:3px;border:none;background:rgba(34,211,238,0.2);color:#67e8f9;border-radius:4px;padding:1px 4px;font-size:7px;font-weight:800;cursor:pointer">⚙ API দিন</button>' : '') +
+                ((!state.apiKeyDone || /Key|কোটা|লিমিট|429|quota/i.test(state.scanError)) ? ' <button id="tl-open-settings-err" style="margin-left:3px;border:none;background:rgba(34,211,238,0.2);color:#67e8f9;border-radius:4px;padding:1px 4px;font-size:7px;font-weight:800;cursor:pointer">⚙ Key বদলান</button>' : '') +
               '</div>'
             : '') +
           '<div style="display:grid;grid-template-columns:1fr 1fr;gap:2.5px;background:#081124;border:1px solid rgba(56,189,248,0.22);border-radius:6px;padding:2px;box-shadow:inset 0 2px 5px rgba(0,0,0,0.75)">' +

@@ -207,9 +207,10 @@ export default function App() {
     idx: number;
   } | null>(null);
 
-  const GEMINI_API_STORAGE_KEY = 'tradelens_gemini_api_key_v1';
+  const GEMINI_API_STORAGE_KEY = 'tradelens_user_gemini_api_key_v2';
   const [confirmedApiKey, setConfirmedApiKey] = useState<string>(() => {
     try {
+      localStorage.removeItem('tradelens_gemini_api_key_v1');
       return localStorage.getItem(GEMINI_API_STORAGE_KEY) || '';
     } catch {
       return '';
@@ -1384,11 +1385,11 @@ export default function App() {
       } catch (err) {
         const rawMsg = err instanceof Error ? err.message : String(err);
         let friendly = rawMsg;
-        if (/429|resource_exhausted|quota|rate-limit|exceeded/i.test(rawMsg)) {
+        if (/429|resource_exhausted|quota|rate-limit|rate_limit/i.test(rawMsg)) {
           friendly =
             lang === 'bn'
-              ? 'এই API Key-এর ফ্রি কোটা (429) শেষ। সেটিংস (⚙) থেকে অন্য Key দিন।'
-              : 'Free quota exceeded (429). Please switch API Key in Settings.';
+              ? 'আপনার দেওয়া API Key-এর কোটা/লিমিট (429) শেষ। সেটিংস (⚙) থেকে নতুন Key দিন।'
+              : 'Your API Key quota (429) is exhausted. Please switch API Key in Settings.';
         } else if (/api_key_invalid|api key not valid|invalid api key/i.test(rawMsg)) {
           friendly =
             lang === 'bn'

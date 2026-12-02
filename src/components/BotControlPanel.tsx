@@ -323,7 +323,9 @@ export const BotControlPanel: React.FC<BotControlPanelProps> = ({
               }`}
             >
               <Settings className="h-3.5 w-3.5" />
-              <span>API</span>
+              <span className="font-mono-tabular">
+                API •••{confirmedApiKey.slice(-4)}
+              </span>
               <span className="h-1.5 w-1.5 rounded-full bg-[#10b981]" />
             </button>
           )}
@@ -461,9 +463,22 @@ export const BotControlPanel: React.FC<BotControlPanelProps> = ({
       )}
 
       {scanError && (
-        <div className="mt-3 flex items-center gap-2 rounded-xl border border-[#ef4444]/40 bg-[#ef4444]/10 px-3.5 py-2.5 text-xs font-medium text-red-200">
-          <ShieldAlert className="h-4 w-4 shrink-0 text-[#ef4444]" />
-          <span>{scanError}</span>
+        <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#ef4444]/40 bg-[#ef4444]/10 px-3.5 py-2.5 text-xs font-medium text-red-200">
+          <div className="flex items-center gap-2">
+            <ShieldAlert className="h-4 w-4 shrink-0 text-[#ef4444]" />
+            <span>{scanError}</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => {
+              setGeminiKeyDraft('');
+              setEditingApiKey(true);
+              setShowApiSettings(true);
+            }}
+            className="shrink-0 rounded-lg border border-[#22d3ee]/40 bg-[#0d2a3d] px-2.5 py-1 text-[11px] font-bold text-[#67e8f9] hover:bg-[#123852]"
+          >
+            {lang === 'bn' ? 'API Key পরিবর্তন' : 'Change API Key'}
+          </button>
         </div>
       )}
 

@@ -837,13 +837,17 @@ export const DraggableFloatingOrb: React.FC<DraggableFloatingOrbProps> = ({
                   {scanError && (
                     <div className="rounded-[5px] border border-[#ef4444]/40 bg-[#ef4444]/15 px-1.5 py-0.5 text-[7.5px] font-semibold text-red-200">
                       <span>{scanError}</span>
-                      {!confirmedApiKey && (
+                      {(!confirmedApiKey || /Key|কোটা|লিমিট|429|quota/i.test(scanError)) && (
                         <button
                           type="button"
-                          onClick={() => setSettingsMode(true)}
+                          onClick={() => {
+                            setApiKeyDraft('');
+                            setEditingApiKey(true);
+                            setSettingsMode(true);
+                          }}
                           className="ml-1 rounded bg-[#22d3ee]/20 px-1 py-0.5 text-[7px] font-extrabold text-[#67e8f9]"
                         >
-                          ⚙ API দিন
+                          {confirmedApiKey ? '⚙ API পরিবর্তন' : '⚙ API দিন'}
                         </button>
                       )}
                     </div>

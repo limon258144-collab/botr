@@ -335,7 +335,7 @@ export async function processTradingTalk(
       lower.includes('resource_exhausted') ||
       lower.includes('quota') ||
       lower.includes('rate-limit') ||
-      lower.includes('exceeded')
+      lower.includes('rate_limit')
     ) {
       return {
         status: 429,
