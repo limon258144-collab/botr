@@ -867,7 +867,7 @@ export default function App() {
 
             if (!res.ok || !data.signal) {
               if ((res.status === 502 || res.status === 503 || res.status === 504) && attempt < 1) {
-                await new Promise((r) => window.setTimeout(r, 250));
+                await new Promise((r) => window.setTimeout(r, 400));
                 return fetchSignal(attempt + 1);
               }
               throw new Error(
@@ -989,7 +989,7 @@ export default function App() {
         };
       } catch (err) {
         const rawMsg = err instanceof Error ? err.message : String(err);
-        const msg = /abort|timeout|timed out|504|gateway/i.test(rawMsg)
+        const msg = /502|503|high demand|spikes in demand|unavailable|overloaded|try again later|abort|timeout|timed out|504|gateway/i.test(rawMsg)
           ? langSnapshot === 'bn'
             ? 'সার্ভারে সাময়িক চাপ বেশি — অনুগ্রহ করে আবার স্ক্যান দিন।'
             : 'Server busy — please scan again.'
@@ -1312,7 +1312,7 @@ export default function App() {
             };
             if (!res.ok || (!data.reply && (!data.toolCalls || data.toolCalls.length === 0))) {
               if ((res.status === 502 || res.status === 503 || res.status === 504) && attempt < 1) {
-                await new Promise((r) => window.setTimeout(r, 250));
+                await new Promise((r) => window.setTimeout(r, 400));
                 return fetchTalk(attempt + 1);
               }
               throw new Error(data.error || `Request failed (${res.status})`);
@@ -1395,7 +1395,7 @@ export default function App() {
             lang === 'bn'
               ? 'API Key সঠিক নয়। সেটিংস (⚙) থেকে সঠিক Key দিন।'
               : 'Invalid API Key. Please check Settings.';
-        } else if (/abort|timeout|timed out|504|gateway/i.test(rawMsg)) {
+        } else if (/502|503|high demand|spikes in demand|unavailable|overloaded|try again later|abort|timeout|timed out|504|gateway/i.test(rawMsg)) {
           friendly =
             lang === 'bn'
               ? 'সার্ভারে সাময়িক চাপ বেশি — অনুগ্রহ করে আবার বলুন।'

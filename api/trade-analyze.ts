@@ -150,7 +150,10 @@ function mapGeminiError(err: unknown): { status: number; message: string } {
     httpStatus === 502 ||
     httpStatus === 503 ||
     httpStatus === 504 ||
-    lower.includes('unavailable')
+    lower.includes('unavailable') ||
+    lower.includes('high demand') ||
+    lower.includes('overloaded') ||
+    lower.includes('try again later')
   ) {
     return {
       status: lower.includes('abort') || lower.includes('timeout') ? 504 : httpStatus === 502 ? 502 : 503,
@@ -299,25 +302,43 @@ export async function processTradeAnalyze(
       }
     };
 
-    let response;
-    try {
-      response = await ai.models.generateContent({
-        model,
-        contents: marketPrompt,
-        config: reqConfig
-      });
-    } catch (err) {
-      const mapped = mapGeminiError(err);
-      if (vertexAi && (mapped.status === 400 || mapped.status === 401 || mapped.status === 403 || mapped.status === 404)) {
-        response = await vertexAi.models.generateContent({
+    const runOnce = async () => {
+      try {
+        return await ai.models.generateContent({
           model,
           contents: marketPrompt,
           config: reqConfig
         });
-      } else {
+      } catch (err) {
+        const mapped = mapGeminiError(err);
+        if (vertexAi && (mapped.status === 400 || mapped.status === 401 || mapped.status === 403 || mapped.status === 404)) {
+          return await vertexAi.models.generateContent({
+            model,
+            contents: marketPrompt,
+            config: reqConfig
+          });
+        }
+        throw err;
+      }
+    };
+
+    let response;
+    let lastAttemptErr: unknown;
+    for (let attempt = 0; attempt <= 1; attempt++) {
+      try {
+        response = await runOnce();
+        break;
+      } catch (err) {
+        lastAttemptErr = err;
+        const m = mapGeminiError(err);
+        if (attempt === 0 && (m.status === 500 || m.status === 502 || m.status === 503 || m.status === 504)) {
+          await new Promise((r) => setTimeout(r, 380));
+          continue;
+        }
         throw err;
       }
     }
+    if (!response) throw lastAttemptErr;
 
     const rawText = (response.text ?? '').trim();
     if (!rawText) {

@@ -202,7 +202,7 @@ ${tradeSummary}`;
 - ইউজার ট্রেডিংয়ের বাইরে অন্য কিছু বললে (গান, গল্প, ব্যক্তিগত কথা, খেলাধুলা, আবহাওয়া, সাধারণ জ্ঞান ইত্যাদি) কোনো উত্তর দেবেন না—সরাসরি বলুন:
   "আমি শুধুমাত্র ট্রেডিং নিয়েই কথা বলি ও কাজ করি—অনুগ্রহ করে ট্রেডিং সংক্রান্ত কমান্ড বা প্রশ্ন দিন।"
 - সাথে সাথে টুল চালান (A-to-Z কমান্ড):
-  - ইউজার "মার্কেট স্ক্যান করো", "অ্যানালাইজ করে ট্রেড নাও", "দুইটা/তিনটা/চারটা/পাঁচটা ট্রেড নাও", "সিগন্যাল দাও" বা "ট্রেড করো" বললে সাথে সাথে scan_market কল করুন এবং autoTrade: true দিন।
+  - ইউজার "মার্কেট স্ক্যান করো", "অ্যানালাইজ করে ট্রেড নাও", "দুইটা/তিনটা/চারটা/পাঁচটা ট্রেড নাও", "সিগন্যাল দাও" বা "ট্রেড করো" বললে (অথবা ভয়েস টাইপিংয়ে সামান্য ভুল বানান যেমন "টানো বাস", "এনালাইজ", "স্কেন", "টেড" এলেও) সাথে সাথে scan_market কল করুন এবং autoTrade: true দিন।
   - ইউজার নির্দিষ্ট সংখ্যা বললে (একটা=1, দুইটা/২টা=2, তিনটা/৩টা=3, চারটা/৪টা=4, পাঁচটা/৫টা=5) অবশ্যই scan_market বা place_manual_trade-এর tradeCount প্যারামিটারে সেই সঠিক সংখ্যা (১-৫) পাঠান।
   - ইউজার "মার্কেট চেঞ্জ করো", "BTC তে যাও", "গোল্ড/XAU দাও", "EUR/USD বা GBP/JPY তে যাও" বা "পরের মার্কেট" বললে সাথে সাথে change_market কল করুন।
   - ইউজার টাইমফ্রেম, ট্রেড সংখ্যা (১-৫), ট্রেড অ্যামাউন্ট বা অটো-ট্রেড অন/অফ করতে বললে সাথে সাথে set_trade_settings কল করুন।
@@ -263,10 +263,16 @@ export async function processTradingTalk(
   const ai = makeClient(false);
   const vertexAi = userKey.startsWith('AQ.') ? makeClient(true) : null;
 
+  const isTransientError = (err: unknown): boolean => {
+    const raw = err instanceof Error ? err.message : String(err);
+    return /\b(500|502|503|504)\b|unavailable|high demand|overloaded|try again later|abort|timeout/i.test(raw);
+  };
+
   const callTalkModel = async (
     model: string,
     isHydrogen: boolean,
-    timeoutMs: number
+    timeoutMs: number,
+    maxRetries = 1
   ): Promise<TradingTalkResult> => {
     const reqConfig = {
       abortSignal: AbortSignal.timeout(timeoutMs),
@@ -285,25 +291,42 @@ export async function processTradingTalk(
       tools: [{ functionDeclarations: TRADING_TOOL_DECLARATIONS }]
     };
 
-    let response;
-    try {
-      response = await ai.models.generateContent({
-        model,
-        contents,
-        config: reqConfig
-      });
-    } catch (err) {
-      const raw = err instanceof Error ? err.message : String(err);
-      if (vertexAi && /\b(400|401|403|404)\b|api_key_invalid|api key not valid/i.test(raw)) {
-        response = await vertexAi.models.generateContent({
+    const runOnce = async () => {
+      try {
+        return await ai.models.generateContent({
           model,
           contents,
           config: reqConfig
         });
-      } else {
+      } catch (err) {
+        const raw = err instanceof Error ? err.message : String(err);
+        if (vertexAi && /\b(400|401|403|404)\b|api_key_invalid|api key not valid/i.test(raw)) {
+          return await vertexAi.models.generateContent({
+            model,
+            contents,
+            config: reqConfig
+          });
+        }
+        throw err;
+      }
+    };
+
+    let response;
+    let lastErr: unknown;
+    for (let attempt = 0; attempt <= maxRetries; attempt++) {
+      try {
+        response = await runOnce();
+        break;
+      } catch (err) {
+        lastErr = err;
+        if (attempt < maxRetries && isTransientError(err)) {
+          await new Promise((r) => setTimeout(r, 380 * (attempt + 1)));
+          continue;
+        }
         throw err;
       }
     }
+    if (!response) throw lastErr;
 
     const calls = (response.functionCalls ?? [])
       .filter((c) => c && typeof c.name === 'string')
@@ -376,7 +399,10 @@ export async function processTradingTalk(
       httpStatus === 502 ||
       httpStatus === 503 ||
       httpStatus === 504 ||
-      lower.includes('unavailable');
+      lower.includes('unavailable') ||
+      lower.includes('high demand') ||
+      lower.includes('overloaded') ||
+      lower.includes('try again later');
 
     if (isTimeout) {
       return {

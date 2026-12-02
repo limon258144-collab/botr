@@ -649,7 +649,34 @@ export function generateStandaloneBotCode(
     return fallbackMsg || 'Request failed';
   }
 
-  function callGeminiEndpoint(apiKey, endpointMode, model, bodyObj) {
+  function isTransientApiErr(err) {
+    var st = err && err.httpStatus;
+    var msg = (err && err.message) ? err.message : '';
+    return st === 500 || st === 502 || st === 503 || st === 504 || /high demand|spikes in demand|unavailable|overloaded|try again later|abort|timeout|timed out/i.test(msg);
+  }
+
+  function runGeminiSteps(steps) {
+    var idx = 0;
+    var lastErr = null;
+    function next() {
+      if (idx >= steps.length) {
+        return Promise.reject(lastErr || new Error('Request failed'));
+      }
+      var fn = steps[idx++];
+      return fn().catch(function (err) {
+        lastErr = err;
+        var st = err && err.httpStatus;
+        if (st === 429) {
+          return Promise.reject(err);
+        }
+        return next();
+      });
+    }
+    return next();
+  }
+
+  function callGeminiEndpoint(apiKey, endpointMode, model, bodyObj, maxRetries) {
+    var retries = typeof maxRetries === 'number' ? maxRetries : 1;
     var isVertex = endpointMode === 'vertex';
     var url = isVertex
       ? 'https://aiplatform.googleapis.com/v1/publishers/google/models/' + encodeURIComponent(model) + ':generateContent'
@@ -658,20 +685,41 @@ export function generateStandaloneBotCode(
     if (isVertex) {
       headers['x-goog-api-key'] = apiKey;
     }
-    return fetch(url, {
-      method: 'POST',
-      headers: headers,
-      body: JSON.stringify(bodyObj)
-    }).then(function (res) {
-      return res.json().catch(function () { return {}; }).then(function (data) {
-        if (!res.ok) {
-          var err = new Error(extractRestErrorMessage(data, 'HTTP ' + res.status));
-          err.httpStatus = res.status;
-          throw err;
+
+    function doAttempt(attempt) {
+      var ctrl = typeof AbortController === 'function' ? new AbortController() : null;
+      var timer = ctrl ? setTimeout(function () { try { ctrl.abort(); } catch (e) {} }, 8500) : null;
+      var fetchOpts = {
+        method: 'POST',
+        headers: headers,
+        body: JSON.stringify(bodyObj)
+      };
+      if (ctrl) fetchOpts.signal = ctrl.signal;
+
+      return fetch(url, fetchOpts).then(function (res) {
+        if (timer) clearTimeout(timer);
+        return res.json().catch(function () { return {}; }).then(function (data) {
+          if (!res.ok) {
+            var err = new Error(extractRestErrorMessage(data, 'HTTP ' + res.status));
+            err.httpStatus = res.status;
+            throw err;
+          }
+          return data;
+        });
+      }).catch(function (err) {
+        if (timer) clearTimeout(timer);
+        if (attempt < retries && isTransientApiErr(err)) {
+          return new Promise(function (resolve) {
+            setTimeout(resolve, 450 * (attempt + 1));
+          }).then(function () {
+            return doAttempt(attempt + 1);
+          });
         }
-        return data;
+        throw err;
       });
-    });
+    }
+
+    return doAttempt(0);
   }
 
   function verifyDirectGeminiKey(trimmed) {
@@ -742,34 +790,43 @@ export function generateStandaloneBotCode(
       '- Chart Visual Candle Bias (-1 bear to +1 bull): ' + Number(canvasBias || 0).toFixed(3) + ' (' + biasDesc + ')\\n' +
       '- Scan Timestamp: ' + new Date().toISOString();
 
-    var reqBody = {
-      systemInstruction: {
-        parts: [{
-          text: 'You are TRADE LENS quantitative short-term trading signal analyzer. Analyze the market metrics fast and decide strictly UP or DOWN. Set reason3Words to a crisp 2-to-4 word Bengali trading reason (e.g. "বুলিশ ইএমএ ক্রস", "সাপোর্ট লেভেল রিবাউন্ড", "রেজিস্ট্যান্স লেভেল রিজেকশন", "আরএসআই ওভারবট রিভার্সাল", "ব্রেকআউট আপ মোমেন্টাম"). Set reason3WordsEn to the concise 2-to-4 word English equivalent. Return valid JSON matching the schema.'
-        }]
+    var sysAnalyzeText = 'You are TRADE LENS quantitative short-term trading signal analyzer. Analyze the market metrics fast and decide strictly UP or DOWN. Set reason3Words to a crisp 2-to-4 word Bengali trading reason (e.g. "বুলিশ ইএমএ ক্রস", "সাপোর্ট লেভেল রিবাউন্ড", "রেজিস্ট্যান্স লেভেল রিজেকশন", "আরএসআই ওভারবট রিভার্সাল", "ব্রেকআউট আপ মোমেন্টাম"). Set reason3WordsEn to the concise 2-to-4 word English equivalent. Return valid JSON matching the schema.';
+    var analyzeSchema = {
+      type: 'OBJECT',
+      properties: {
+        direction: { type: 'STRING' },
+        confidence: { type: 'INTEGER' },
+        reason3Words: { type: 'STRING' },
+        reason3WordsEn: { type: 'STRING' },
+        rsi: { type: 'INTEGER' },
+        emaTrend: { type: 'STRING' }
       },
-      contents: [{ role: 'user', parts: [{ text: promptText }] }],
-      generationConfig: {
-        temperature: 0.2,
-        maxOutputTokens: 220,
-        responseMimeType: 'application/json',
-        responseSchema: {
-          type: 'OBJECT',
-          properties: {
-            direction: { type: 'STRING' },
-            confidence: { type: 'INTEGER' },
-            reason3Words: { type: 'STRING' },
-            reason3WordsEn: { type: 'STRING' },
-            rsi: { type: 'INTEGER' },
-            emaTrend: { type: 'STRING' }
-          },
-          required: ['direction', 'confidence', 'reason3Words', 'reason3WordsEn', 'rsi', 'emaTrend']
-        }
-      }
+      required: ['direction', 'confidence', 'reason3Words', 'reason3WordsEn', 'rsi', 'emaTrend']
     };
 
+    function buildAnalyzeBody(isHydrogen) {
+      return {
+        systemInstruction: { parts: [{ text: sysAnalyzeText }] },
+        contents: [{ role: 'user', parts: [{ text: promptText }] }],
+        generationConfig: isHydrogen
+          ? {
+              thinkingConfig: { thinkingLevel: 'LOW' },
+              responseMimeType: 'application/json',
+              responseSchema: analyzeSchema
+            }
+          : {
+              temperature: 0.2,
+              maxOutputTokens: 220,
+              thinkingConfig: { thinkingLevel: 'MINIMAL' },
+              responseMimeType: 'application/json',
+              responseSchema: analyzeSchema
+            }
+      };
+    }
+
     function runModel(modelName, modeToUse) {
-      return callGeminiEndpoint(apiKey, modeToUse, modelName, reqBody).then(function (data) {
+      var isHydrogen = modelName.indexOf('hydrogen') !== -1;
+      return callGeminiEndpoint(apiKey, modeToUse, modelName, buildAnalyzeBody(isHydrogen), 1).then(function (data) {
         var parts = (data && data.candidates && data.candidates[0] && data.candidates[0].content && data.candidates[0].content.parts) || [];
         var rawText = '';
         for (var i = 0; i < parts.length; i++) {
@@ -781,6 +838,10 @@ export function generateStandaloneBotCode(
         var dir = String(parsed.direction || '').toUpperCase().indexOf('DOWN') !== -1 ? 'DOWN' : 'UP';
         var conf = Number(parsed.confidence);
         var rsiNum = Number(parsed.rsi);
+        if (modeToUse !== state.apiEndpoint) {
+          state.apiEndpoint = modeToUse;
+          try { localStorage.setItem(API_MODE_STORAGE, modeToUse); } catch (e) {}
+        }
         return {
           direction: dir,
           confidence: isFinite(conf) ? Math.min(97, Math.max(75, Math.round(conf))) : 88,
@@ -793,20 +854,17 @@ export function generateStandaloneBotCode(
     }
 
     var primaryMode = endpointMode === 'vertex' ? 'vertex' : 'gemini';
-    return runModel('gemini-3.1-flash-lite', primaryMode).catch(function (err) {
-      var st = err && err.httpStatus;
-      if ((st === 400 || st === 401 || st === 403 || st === 404) && apiKey.indexOf('AQ.') === 0 && primaryMode === 'gemini') {
-        return runModel('gemini-3.1-flash-lite', 'vertex').then(function (sig) {
-          state.apiEndpoint = 'vertex';
-          try { localStorage.setItem(API_MODE_STORAGE, 'vertex'); } catch (e) {}
-          return sig;
-        }).catch(function () {
-          return runModel('gemini-4-hydrogen', 'vertex');
-        });
-      }
-      if (st === 401 || st === 403) throw err;
-      return runModel('gemini-4-hydrogen', primaryMode);
-    });
+    var altMode = primaryMode === 'vertex' ? 'gemini' : 'vertex';
+    var isAq = apiKey.indexOf('AQ.') === 0;
+    var analyzeSteps = [
+      function () { return runModel('gemini-3.1-flash-lite', primaryMode); },
+      function () { return runModel('gemini-4-hydrogen', primaryMode); }
+    ];
+    if (isAq) {
+      analyzeSteps.push(function () { return runModel('gemini-4-hydrogen', altMode); });
+      analyzeSteps.push(function () { return runModel('gemini-3.1-flash-lite', altMode); });
+    }
+    return runGeminiSteps(analyzeSteps);
   }
 
   function directGeminiTalk(apiKey, endpointMode, message, history, lastTrade, currentState) {
@@ -814,7 +872,7 @@ export function generateStandaloneBotCode(
       'You are TRADE LENS (ট্রেড লেন্স), a live bilingual voice & text trading controller embedded directly inside Quotex.\\n' +
       'SCOPE: Respond ONLY to trading, technical indicators, market direction, timeframes, risk control, and bot commands.\\n' +
       'LANGUAGE: Reply concisely in natural Bengali (1 to 2 crisp sentences).\\n' +
-      'ACTION RULE: When the user asks to scan, switch pair, change timeframe/count/auto-trade, place a trade, or check market status, ALWAYS invoke the matching tool function.\\n' +
+      'ACTION RULE: When the user asks to scan, analyze, check market, or take trades (even if Bengali voice-to-text slightly misspells words, e.g. "মার্কেট টানো বাস করে দুইটা ট্রেড নাও" / "এনালাইজ" / "স্কেন" / "টেড নাও"), ALWAYS invoke scan_market with the requested tradeCount (একটা=1, দুইটা=2, তিনটা=3, চারটা=4, পাঁচটা=5) and autoTrade: true. When asked to switch pair, change settings, place direct UP/DOWN trade, or check status, ALWAYS call the matching tool.\\n' +
       'Current State: Asset=' + (currentState.asset || 'Quotex Pair') + ', Timeframe=' + (currentState.timeframe || '5s') + ', TradeCount=' + (currentState.tradeCount || 1) + 'x, AutoTrade=' + (currentState.autoTrade ? 'ON' : 'OFF') +
       (lastTrade ? ('. Last Signal: ' + lastTrade.direction + ' on ' + lastTrade.asset + ' (' + lastTrade.reason3Words + ', ' + lastTrade.confidence + '%)') : '.');
 
@@ -832,67 +890,74 @@ export function generateStandaloneBotCode(
     }
     contents.push({ role: 'user', parts: [{ text: message }] });
 
-    var reqBody = {
-      systemInstruction: { parts: [{ text: sysText }] },
-      contents: contents,
-      generationConfig: { temperature: 0.25, maxOutputTokens: 320 },
-      tools: [{
-        functionDeclarations: [
-          {
-            name: 'scan_market',
-            description: 'Run laser scan signal analysis and auto-trade if enabled.',
-            parameters: {
-              type: 'OBJECT',
-              properties: {
-                timeframe: { type: 'STRING' },
-                tradeCount: { type: 'INTEGER' },
-                autoTrade: { type: 'BOOLEAN' }
-              }
+    var talkTools = [{
+      functionDeclarations: [
+        {
+          name: 'scan_market',
+          description: 'Run laser scan signal analysis and auto-trade if enabled.',
+          parameters: {
+            type: 'OBJECT',
+            properties: {
+              timeframe: { type: 'STRING' },
+              tradeCount: { type: 'INTEGER' },
+              autoTrade: { type: 'BOOLEAN' }
             }
-          },
-          {
-            name: 'change_market',
-            description: 'Switch the active trading asset pair.',
-            parameters: {
-              type: 'OBJECT',
-              properties: { asset: { type: 'STRING' } }
-            }
-          },
-          {
-            name: 'set_trade_settings',
-            description: 'Update timeframe, trade count, or auto-trade.',
-            parameters: {
-              type: 'OBJECT',
-              properties: {
-                timeframe: { type: 'STRING' },
-                tradeCount: { type: 'INTEGER' },
-                autoTrade: { type: 'BOOLEAN' }
-              }
-            }
-          },
-          {
-            name: 'place_manual_trade',
-            description: 'Execute an immediate UP or DOWN trade.',
-            parameters: {
-              type: 'OBJECT',
-              properties: {
-                direction: { type: 'STRING' },
-                tradeCount: { type: 'INTEGER' }
-              },
-              required: ['direction']
-            }
-          },
-          {
-            name: 'get_market_status',
-            description: 'Read the current asset, timeframe, and auto-trade status.',
-            parameters: { type: 'OBJECT', properties: {} }
           }
-        ]
-      }]
-    };
+        },
+        {
+          name: 'change_market',
+          description: 'Switch the active trading asset pair.',
+          parameters: {
+            type: 'OBJECT',
+            properties: { asset: { type: 'STRING' } }
+          }
+        },
+        {
+          name: 'set_trade_settings',
+          description: 'Update timeframe, trade count, or auto-trade.',
+          parameters: {
+            type: 'OBJECT',
+            properties: {
+              timeframe: { type: 'STRING' },
+              tradeCount: { type: 'INTEGER' },
+              autoTrade: { type: 'BOOLEAN' }
+            }
+          }
+        },
+        {
+          name: 'place_manual_trade',
+          description: 'Execute an immediate UP or DOWN trade.',
+          parameters: {
+            type: 'OBJECT',
+            properties: {
+              direction: { type: 'STRING' },
+              tradeCount: { type: 'INTEGER' }
+            },
+            required: ['direction']
+          }
+        },
+        {
+          name: 'get_market_status',
+          description: 'Read the current asset, timeframe, and auto-trade status.',
+          parameters: { type: 'OBJECT', properties: {} }
+        }
+      ]
+    }];
+
+    function buildTalkBody(isHydrogen) {
+      return {
+        systemInstruction: { parts: [{ text: sysText }] },
+        contents: contents,
+        generationConfig: isHydrogen
+          ? { thinkingConfig: { thinkingLevel: 'LOW' } }
+          : { temperature: 0.25, maxOutputTokens: 320, thinkingConfig: { thinkingLevel: 'MINIMAL' } },
+        tools: talkTools
+      };
+    }
 
     function runTalk(modelName, modeToUse) {
-      return callGeminiEndpoint(apiKey, modeToUse, modelName, reqBody).then(function (data) {
+      var isHydrogen = modelName.indexOf('hydrogen') !== -1;
+      return callGeminiEndpoint(apiKey, modeToUse, modelName, buildTalkBody(isHydrogen), 1).then(function (data) {
         var parts = (data && data.candidates && data.candidates[0] && data.candidates[0].content && data.candidates[0].content.parts) || [];
         var toolCalls = [];
         var replyParts = [];
@@ -906,25 +971,26 @@ export function generateStandaloneBotCode(
         }
         var reply = replyParts.join(' ').trim();
         if (!reply && toolCalls.length === 0) throw new Error('Empty response received from Gemini API.');
+        if (modeToUse !== state.apiEndpoint) {
+          state.apiEndpoint = modeToUse;
+          try { localStorage.setItem(API_MODE_STORAGE, modeToUse); } catch (e) {}
+        }
         return { reply: reply, toolCalls: toolCalls };
       });
     }
 
     var primaryMode = endpointMode === 'vertex' ? 'vertex' : 'gemini';
-    return runTalk('gemini-3.1-flash-lite', primaryMode).catch(function (err) {
-      var st = err && err.httpStatus;
-      if ((st === 400 || st === 401 || st === 403 || st === 404) && apiKey.indexOf('AQ.') === 0 && primaryMode === 'gemini') {
-        return runTalk('gemini-3.1-flash-lite', 'vertex').then(function (out) {
-          state.apiEndpoint = 'vertex';
-          try { localStorage.setItem(API_MODE_STORAGE, 'vertex'); } catch (e) {}
-          return out;
-        }).catch(function () {
-          return runTalk('gemini-4-hydrogen', 'vertex');
-        });
-      }
-      if (st === 401 || st === 403) throw err;
-      return runTalk('gemini-4-hydrogen', primaryMode);
-    });
+    var altMode = primaryMode === 'vertex' ? 'gemini' : 'vertex';
+    var isAq = apiKey.indexOf('AQ.') === 0;
+    var talkSteps = [
+      function () { return runTalk('gemini-3.1-flash-lite', primaryMode); },
+      function () { return runTalk('gemini-4-hydrogen', primaryMode); }
+    ];
+    if (isAq) {
+      talkSteps.push(function () { return runTalk('gemini-4-hydrogen', altMode); });
+      talkSteps.push(function () { return runTalk('gemini-3.1-flash-lite', altMode); });
+    }
+    return runGeminiSteps(talkSteps);
   }
 
   function verifyAndSaveApiKey(rawKey) {
@@ -1160,8 +1226,11 @@ export function generateStandaloneBotCode(
     if (/429|resource_exhausted|quota|rate-limit|rate_limit/i.test(msg)) {
       return 'আপনার দেওয়া API Key-এর কোটা/লিমিট (429) শেষ। সেটিংস (⚙) থেকে নতুন Key দিন।';
     }
-    if (/abort|timeout|timed out|504|gateway/i.test(msg)) {
-      return 'সার্ভারে সাময়িক চাপ বেশি — অনুগ্রহ করে আবার চেষ্টা করুন।';
+    if (/\b(500|502|503|504)\b|high demand|spikes in demand|unavailable|overloaded|try again later|temporarily|abort|timeout|timed out|gateway/i.test(msg)) {
+      return 'সার্ভারে সাময়িক চাপ বেশি — ২ সেকেন্ড পর আবার চেষ্টা করুন।';
+    }
+    if (/404|not found|unsupported/i.test(msg)) {
+      return 'সার্ভার মডেল সাময়িকভাবে পাওয়া যায়নি — আবার চেষ্টা করুন।';
     }
     if (/failed to fetch|network|load failed/i.test(msg)) {
       return 'নেটওয়ার্ক সংযোগে সমস্যা — আবার চেষ্টা করুন।';
@@ -1743,7 +1812,9 @@ export function generateStandaloneBotCode(
           (state.talkError
             ? '<div style="border-radius:6px;border:1px solid rgba(239,68,68,0.45);background:rgba(239,68,68,0.14);padding:3px 5px;font-size:7.5px;font-weight:700;color:#fecaca;text-align:center;word-break:break-word;line-height:1.3">' +
                 state.talkError +
-                ' <button id="tl-talk-open-settings" style="margin-left:3px;border:none;background:rgba(34,211,238,0.22);color:#67e8f9;border-radius:4px;padding:1px 4px;font-size:7px;font-weight:800;cursor:pointer">⚙ Key বদলান</button>' +
+                ((!state.apiKeyDone || /Key|কোটা|লিমিট|429|401|403|quota|invalid/i.test(state.talkError))
+                  ? ' <button id="tl-talk-open-settings" style="margin-left:3px;border:none;background:rgba(34,211,238,0.22);color:#67e8f9;border-radius:4px;padding:1px 4px;font-size:7px;font-weight:800;cursor:pointer">⚙ Key বদলান</button>'
+                  : '') +
               '</div>'
             : '') +
           (state.micNote ? '<div style="font-size:7.5px;font-weight:700;color:#fbbf24;text-align:center">' + state.micNote + '</div>' : '') +

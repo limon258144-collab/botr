@@ -444,7 +444,27 @@ export function useGeminiLive({
       if (msg.type === 'error') {
         clearConnectTimer();
         const errText = msg.error || 'Gemini Live error';
-        setLiveError(errText);
+        const isAuthOrQuota =
+          /api_key_invalid|api key not valid|invalid api key|401|403|429|resource_exhausted|quota/i.test(errText);
+        if (isAuthOrQuota) {
+          setLiveError(
+            /429|resource_exhausted|quota/i.test(errText)
+              ? langRef.current === 'bn'
+                ? 'এই API Key-এর কোটা/লিমিট শেষ। সেটিংস (⚙) থেকে অন্য Key দিন।'
+                : 'API Key quota exceeded. Switch key in Settings.'
+              : langRef.current === 'bn'
+              ? 'API Key সঠিক নয়। সেটিংস (⚙) থেকে সঠিক Key দিন।'
+              : 'Invalid API Key. Please check Settings.'
+          );
+        } else if (readyRef.current) {
+          setLiveError(
+            langRef.current === 'bn'
+              ? 'সার্ভারে সাময়িক চাপ বেশি — টেক্সট বা মাইক মোডে চালিয়ে যান।'
+              : 'Temporary high demand — continuing in standard voice mode.'
+          );
+        } else {
+          setLiveError(null);
+        }
         if (!readyRef.current) {
           setLiveStatus('fallback');
         }
