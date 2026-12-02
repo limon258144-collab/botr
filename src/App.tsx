@@ -581,7 +581,11 @@ export default function App() {
 
   const handleConfirmApiKey = useCallback(
     async (rawKey: string): Promise<boolean> => {
-      const trimmed = rawKey.trim();
+      const trimmed = rawKey
+        .replace(/[\u200B-\u200D\uFEFF]/g, '')
+        .trim()
+        .replace(/^['"`]+|['"`]+$/g, '')
+        .trim();
       if (!trimmed) {
         setApiKeyError(
           lang === 'bn'
@@ -873,8 +877,8 @@ export default function App() {
               throw new Error(
                 data.error ||
                   (langSnapshot === 'bn'
-                    ? 'অ্যানালাইসিস ব্যর্থ হয়েছে। আপনার Gemini API Key পরীক্ষা করুন।'
-                    : 'AI analysis failed. Please check your Gemini API Key.')
+                    ? 'অ্যানালাইসিস ব্যর্থ হয়েছে — অনুগ্রহ করে আবার স্ক্যান দিন।'
+                    : 'AI analysis failed — please scan again.')
               );
             }
             return data.signal;
@@ -1390,12 +1394,17 @@ export default function App() {
             lang === 'bn'
               ? 'আপনার দেওয়া API Key-এর কোটা/লিমিট (429) শেষ। সেটিংস (⚙) থেকে নতুন Key দিন।'
               : 'Your API Key quota (429) is exhausted. Please switch API Key in Settings.';
-        } else if (/api_key_invalid|api key not valid|invalid api key/i.test(rawMsg)) {
+        } else if (/access_token_type_unsupported/i.test(rawMsg)) {
           friendly =
             lang === 'bn'
-              ? 'API Key সঠিক নয়। সেটিংস (⚙) থেকে সঠিক Key দিন।'
+              ? 'এই Key-টি Gemini API-তে কাজ করছে না। AI Studio থেকে AIza দিয়ে শুরু নতুন Key দিন।'
+              : 'This key type is not supported on Gemini API. Create an AIza... API key in Google AI Studio.';
+        } else if (/api_key_invalid|api key not valid|invalid api key|unauthenticated|\b401\b/i.test(rawMsg)) {
+          friendly =
+            lang === 'bn'
+              ? 'আপনার দেওয়া API Key-টি সঠিক নয়। সেটিংস (⚙) থেকে সঠিক Key দিন।'
               : 'Invalid API Key. Please check Settings.';
-        } else if (/502|503|high demand|spikes in demand|unavailable|overloaded|try again later|abort|timeout|timed out|504|gateway/i.test(rawMsg)) {
+        } else if (/500|502|503|high demand|spikes in demand|unavailable|overloaded|try again later|abort|timeout|timed out|504|gateway/i.test(rawMsg)) {
           friendly =
             lang === 'bn'
               ? 'সার্ভারে সাময়িক চাপ বেশি — অনুগ্রহ করে আবার বলুন।'

@@ -141,11 +141,7 @@ export const TRADING_TOOL_DECLARATIONS: FunctionDeclaration[] = [
   {
     name: 'get_market_status',
     description:
-      'Fetch the current active market pair, live price, timeframe, trade count, auto-trade mode, and last trade analysis.',
-    parameters: {
-      type: Type.OBJECT,
-      properties: {}
-    }
+      'Fetch the current active market pair, live price, timeframe, trade count, auto-trade mode, and last trade analysis.'
   }
 ];
 
@@ -222,7 +218,12 @@ export async function processTradingTalk(
   }
 
   const lang: 'bn' | 'en' = payload?.lang === 'en' ? 'en' : 'bn';
-  const userKey = typeof payload?.apiKey === 'string' ? payload.apiKey.trim() : '';
+  const rawKeyInput = typeof payload?.apiKey === 'string' ? payload.apiKey : '';
+  const userKey = rawKeyInput
+    .replace(/[\u200B-\u200D\uFEFF]/g, '')
+    .trim()
+    .replace(/^['"`]+|['"`]+$/g, '')
+    .trim();
   if (!userKey || userKey === 'MY_GEMINI_API_KEY' || userKey.length < 16 || /\s/.test(userKey)) {
     return {
       status: 400,
@@ -333,28 +334,61 @@ export async function processTradingTalk(
     };
   };
 
-  const mapTalkError = (err: unknown): TradingTalkResult => {
+  const mapTalkError = (err: unknown): TradingTalkResult & { isFatalAuth?: boolean } => {
     const raw = err instanceof Error ? err.message : String(err);
-    const statusMatch = /\b(400|401|403|404|429|500|502|503)\b/.exec(raw);
+    const statusMatch = /\b(400|401|403|404|429|500|502|503|504)\b/.exec(raw);
     const httpStatus = statusMatch ? Number(statusMatch[1]) : 500;
     const lower = raw.toLowerCase();
 
-    if (
+    const isUnsupportedAuthToken = lower.includes('access_token_type_unsupported');
+    const isInvalidKey =
       lower.includes('api_key_invalid') ||
       lower.includes('api key not valid') ||
       lower.includes('invalid api key') ||
+      lower.includes('unauthenticated') ||
+      httpStatus === 401;
+    const isServiceOrPermissionDenied =
+      lower.includes('api_key_service_blocked') ||
+      lower.includes('service_disabled') ||
+      lower.includes('has not been used in project') ||
       lower.includes('permission_denied') ||
-      lower.includes('agent platform api') ||
-      httpStatus === 401 ||
-      httpStatus === 403
-    ) {
+      httpStatus === 403;
+
+    if (isUnsupportedAuthToken) {
       return {
-        status: httpStatus === 500 ? 400 : httpStatus,
+        status: 401,
+        isFatalAuth: true,
         body: {
           error:
             lang === 'bn'
-              ? 'API Key সঠিক নয় বা অনুমতি নেই। সেটিংস (⚙) থেকে সঠিক Gemini API Key দিন।'
-              : 'Invalid API Key or permission denied. Please update your Gemini API Key in Settings.'
+              ? 'এই Key-টি Gemini API-তে কাজ করছে না। AI Studio (aistudio.google.com/api-keys) থেকে AIza দিয়ে শুরু নতুন Key দিন।'
+              : 'This key type is not supported on Gemini API. Create an AIza... API key in Google AI Studio.'
+        }
+      };
+    }
+
+    if (isInvalidKey) {
+      return {
+        status: httpStatus === 500 ? 401 : httpStatus,
+        isFatalAuth: true,
+        body: {
+          error:
+            lang === 'bn'
+              ? 'আপনার দেওয়া API Key-টি সঠিক নয়। Google AI Studio থেকে সঠিক Gemini API Key দিন।'
+              : 'Invalid Gemini API Key. Please enter a valid key from Google AI Studio.'
+        }
+      };
+    }
+
+    if (isServiceOrPermissionDenied) {
+      return {
+        status: 403,
+        isFatalAuth: !lower.includes('http_referrer_blocked'),
+        body: {
+          error:
+            lang === 'bn'
+              ? 'এই API Key-এর প্রজেক্টে Gemini API চালু বা অনুমোদিত নয়। AI Studio থেকে নতুন একটি Key দিন।'
+              : 'Gemini API is disabled or restricted for this key. Please create a new key in AI Studio.'
         }
       };
     }
@@ -368,10 +402,11 @@ export async function processTradingTalk(
     ) {
       return {
         status: 429,
+        isFatalAuth: true,
         body: {
           error:
             lang === 'bn'
-              ? 'এই API Key-এর আজকের ফ্রি কোটা (429) শেষ। সেটিংস (⚙) থেকে অন্য Key দিন।'
+              ? 'এই API Key-এর আজকের ফ্রি কোটা (429) শেষ। একটু পরে বা অন্য Key দিন।'
               : 'Free quota exceeded (429) for this API Key. Switch key in Settings or try later.'
         }
       };
@@ -381,6 +416,7 @@ export async function processTradingTalk(
       (err instanceof Error && /abort|timeout/i.test(err.name + ' ' + err.message)) ||
       lower.includes('abort') ||
       lower.includes('timeout') ||
+      httpStatus === 500 ||
       httpStatus === 502 ||
       httpStatus === 503 ||
       httpStatus === 504 ||
@@ -439,14 +475,14 @@ export async function processTradingTalk(
         clearTimeout(hedgeTimer);
         hedgeTimer = null;
       }
-      resolve(res);
+      resolve({ status: res.status, body: res.body });
     };
 
     const startHedge = () => {
       if (settled || hedgeStarted) return;
       hedgeStarted = true;
       pendingCount += 1;
-      callTalkModel('gemini-4-hydrogen', true, 7500)
+      callTalkModel('gemini-4-hydrogen', true, 9000, 2)
         .then(finish)
         .catch((err) => {
           lastErr = err;
@@ -457,16 +493,15 @@ export async function processTradingTalk(
         });
     };
 
-    hedgeTimer = setTimeout(startHedge, 4500);
+    hedgeTimer = setTimeout(startHedge, 3500);
 
-    callTalkModel('gemini-3.1-flash-lite', false, 9000)
+    callTalkModel('gemini-3.1-flash-lite', false, 9500, 2)
       .then(finish)
       .catch((err) => {
         lastErr = err;
         pendingCount -= 1;
         const mapped = mapTalkError(err);
-        const isAuthErr = mapped.status === 400 || mapped.status === 401 || mapped.status === 403;
-        if (isAuthErr) {
+        if (mapped.isFatalAuth) {
           finish(mapped);
           return;
         }

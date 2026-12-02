@@ -468,17 +468,19 @@ export const BotControlPanel: React.FC<BotControlPanelProps> = ({
             <ShieldAlert className="h-4 w-4 shrink-0 text-[#ef4444]" />
             <span>{scanError}</span>
           </div>
-          <button
-            type="button"
-            onClick={() => {
-              setGeminiKeyDraft('');
-              setEditingApiKey(true);
-              setShowApiSettings(true);
-            }}
-            className="shrink-0 rounded-lg border border-[#22d3ee]/40 bg-[#0d2a3d] px-2.5 py-1 text-[11px] font-bold text-[#67e8f9] hover:bg-[#123852]"
-          >
-            {lang === 'bn' ? 'API Key পরিবর্তন' : 'Change API Key'}
-          </button>
+          {(!confirmedApiKey || /key|কোটা|লিমিট|429|401|403|quota|invalid|permission|সঠিক নয়|অনুমতি|সাপোর্ট/i.test(scanError)) && (
+            <button
+              type="button"
+              onClick={() => {
+                setGeminiKeyDraft('');
+                setEditingApiKey(true);
+                setShowApiSettings(true);
+              }}
+              className="shrink-0 rounded-lg border border-[#22d3ee]/40 bg-[#0d2a3d] px-2.5 py-1 text-[11px] font-bold text-[#67e8f9] hover:bg-[#123852]"
+            >
+              {lang === 'bn' ? 'API Key পরিবর্তন' : 'Change API Key'}
+            </button>
+          )}
         </div>
       )}
 

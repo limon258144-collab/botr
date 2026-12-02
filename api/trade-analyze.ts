@@ -120,35 +120,73 @@ function summarizeMarketInput(payload: TradeAnalyzeRequestBody): string {
 - Scan Timestamp: ${new Date().toISOString()}`;
 }
 
-function mapGeminiError(err: unknown): { status: number; message: string } {
+function mapGeminiError(
+  err: unknown,
+  lang: 'bn' | 'en' = 'bn'
+): { status: number; message: string; isFatalAuth?: boolean } {
   const raw = err instanceof Error ? err.message : String(err);
-  const statusMatch = /\b(400|401|403|404|429|500|502|503)\b/.exec(raw);
+  const statusMatch = /\b(400|401|403|404|429|500|502|503|504)\b/.exec(raw);
   const httpStatus = statusMatch ? Number(statusMatch[1]) : 500;
   const lower = raw.toLowerCase();
 
-  if (
+  const isUnsupportedAuthToken = lower.includes('access_token_type_unsupported');
+  const isInvalidKey =
     lower.includes('api_key_invalid') ||
     lower.includes('api key not valid') ||
     lower.includes('invalid api key') ||
+    lower.includes('unauthenticated') ||
+    httpStatus === 401;
+  const isServiceOrPermissionDenied =
+    lower.includes('api_key_service_blocked') ||
+    lower.includes('service_disabled') ||
+    lower.includes('has not been used in project') ||
     lower.includes('permission_denied') ||
-    lower.includes('agent platform api') ||
-    httpStatus === 401 ||
-    httpStatus === 403
-  ) {
+    httpStatus === 403;
+
+  if (isUnsupportedAuthToken) {
     return {
-      status: httpStatus === 500 ? 400 : httpStatus,
-      message: 'API Key সঠিক নয় বা অনুমতি নেই। সঠিক Gemini API Key দিয়ে আবার Confirm করুন।'
+      status: 401,
+      isFatalAuth: true,
+      message:
+        lang === 'bn'
+          ? 'এই Key-টি Gemini API-তে কাজ করছে না। AI Studio (aistudio.google.com/api-keys) থেকে AIza দিয়ে শুরু নতুন Key দিন।'
+          : 'This key type is not supported on Gemini API. Create an AIza... API key in Google AI Studio.'
+    };
+  }
+  if (isInvalidKey) {
+    return {
+      status: httpStatus === 500 ? 401 : httpStatus,
+      isFatalAuth: true,
+      message:
+        lang === 'bn'
+          ? 'আপনার দেওয়া API Key-টি সঠিক নয়। Google AI Studio থেকে সঠিক Gemini API Key দিন।'
+          : 'Invalid Gemini API Key. Please enter a valid key from Google AI Studio.'
+    };
+  }
+  if (isServiceOrPermissionDenied) {
+    return {
+      status: 403,
+      isFatalAuth: !lower.includes('http_referrer_blocked'),
+      message:
+        lang === 'bn'
+          ? 'এই API Key-এর প্রজেক্টে Gemini API চালু বা অনুমোদিত নয়। AI Studio থেকে নতুন একটি Key দিন।'
+          : 'Gemini API is disabled or restricted for this key. Please create a new key in AI Studio.'
     };
   }
   if (httpStatus === 429 || lower.includes('resource_exhausted') || lower.includes('quota')) {
     return {
       status: 429,
-      message: 'এই API Key-এর কোটা/লিমিট শেষ হয়েছে। একটু পরে বা অন্য Key দিয়ে চেষ্টা করুন।'
+      isFatalAuth: true,
+      message:
+        lang === 'bn'
+          ? 'এই API Key-এর কোটা/লিমিট (429) শেষ হয়েছে। একটু পরে বা অন্য Key দিয়ে চেষ্টা করুন।'
+          : 'API Key quota exceeded (429). Try again later or switch key.'
     };
   }
   if (
     lower.includes('abort') ||
     lower.includes('timeout') ||
+    httpStatus === 500 ||
     httpStatus === 502 ||
     httpStatus === 503 ||
     httpStatus === 504 ||
@@ -159,7 +197,10 @@ function mapGeminiError(err: unknown): { status: number; message: string } {
   ) {
     return {
       status: lower.includes('abort') || lower.includes('timeout') ? 504 : httpStatus === 502 ? 502 : 503,
-      message: 'সার্ভারে সাময়িক চাপ বেশি — অনুগ্রহ করে আবার স্ক্যান দিন।'
+      message:
+        lang === 'bn'
+          ? 'সার্ভারে সাময়িক চাপ বেশি — অনুগ্রহ করে আবার স্ক্যান দিন।'
+          : 'Server busy — please scan again.'
     };
   }
   let cleanMsg = raw;
@@ -180,7 +221,12 @@ function mapGeminiError(err: unknown): { status: number; message: string } {
 export async function processTradeAnalyze(
   payload: TradeAnalyzeRequestBody
 ): Promise<TradeAnalyzeResult> {
-  const userKey = typeof payload?.apiKey === 'string' ? payload.apiKey.trim() : '';
+  const rawKeyInput = typeof payload?.apiKey === 'string' ? payload.apiKey : '';
+  const userKey = rawKeyInput
+    .replace(/[\u200B-\u200D\uFEFF]/g, '')
+    .trim()
+    .replace(/^['"`]+|['"`]+$/g, '')
+    .trim();
   const lang: 'bn' | 'en' = payload?.lang === 'en' ? 'en' : 'bn';
 
   if (!userKey || userKey === 'MY_GEMINI_API_KEY' || userKey.length < 16 || /\s/.test(userKey)) {
@@ -211,13 +257,40 @@ export async function processTradeAnalyze(
     try {
       await ai.models.list({ config: { pageSize: 1 } });
       return { status: 200, body: { ok: true } };
-    } catch (err) {
-      const mapped = mapGeminiError(err);
-      const isBadKey = mapped.status === 400 || mapped.status === 401 || mapped.status === 403;
-      if (!isBadKey && looksLikeGeminiKey) {
+    } catch (listErr) {
+      // Some restricted or AQ keys disallow ListModels but allow generateContent; probe models before rejecting.
+      const listMapped = mapGeminiError(listErr, lang);
+      try {
+        await ai.models.generateContent({
+          model: 'gemini-3.1-flash-lite',
+          contents: 'ping',
+          config: { abortSignal: AbortSignal.timeout(7000) }
+        });
         return { status: 200, body: { ok: true } };
+      } catch (probeErr) {
+        const probeMapped = mapGeminiError(probeErr, lang);
+        if (!probeMapped.isFatalAuth && looksLikeGeminiKey) {
+          return { status: 200, body: { ok: true } };
+        }
+        try {
+          await ai.models.generateContent({
+            model: 'gemini-4-hydrogen',
+            contents: 'ping',
+            config: {
+              abortSignal: AbortSignal.timeout(7000),
+              thinkingConfig: { thinkingLevel: ThinkingLevel.LOW }
+            }
+          });
+          return { status: 200, body: { ok: true } };
+        } catch (probe2Err) {
+          const probe2Mapped = mapGeminiError(probe2Err, lang);
+          if (!probe2Mapped.isFatalAuth && looksLikeGeminiKey) {
+            return { status: 200, body: { ok: true } };
+          }
+          const finalErr = probe2Mapped.isFatalAuth ? probe2Mapped : listMapped;
+          return { status: finalErr.status, body: { error: finalErr.message } };
+        }
       }
-      return { status: mapped.status, body: { error: mapped.message } };
     }
   }
 
@@ -284,15 +357,15 @@ export async function processTradeAnalyze(
 
     let response;
     let lastAttemptErr: unknown;
-    for (let attempt = 0; attempt <= 1; attempt++) {
+    for (let attempt = 0; attempt <= 2; attempt++) {
       try {
         response = await runOnce();
         break;
       } catch (err) {
         lastAttemptErr = err;
-        const m = mapGeminiError(err);
-        if (attempt === 0 && (m.status === 500 || m.status === 502 || m.status === 503 || m.status === 504)) {
-          await new Promise((r) => setTimeout(r, 380));
+        const m = mapGeminiError(err, lang);
+        if (attempt < 2 && (m.status === 500 || m.status === 502 || m.status === 503 || m.status === 504)) {
+          await new Promise((r) => setTimeout(r, 400 * (attempt + 1)));
           continue;
         }
         throw err;
@@ -300,7 +373,10 @@ export async function processTradeAnalyze(
     }
     if (!response) throw lastAttemptErr;
 
-    const rawText = (response.text ?? '').trim();
+    let rawText = (response.text ?? '').trim();
+    if (rawText.startsWith('```')) {
+      rawText = rawText.replace(/^```(?:json)?\s*/i, '').replace(/```\s*$/, '').trim();
+    }
     if (!rawText) {
       throw new Error('Empty signal response');
     }
@@ -375,28 +451,27 @@ export async function processTradeAnalyze(
       if (settled || hedgeStarted) return;
       hedgeStarted = true;
       pendingCount += 1;
-      callAnalyzeModel('gemini-4-hydrogen', true, 7000)
+      callAnalyzeModel('gemini-4-hydrogen', true, 9000)
         .then(finish)
         .catch((err) => {
           lastErr = err;
           pendingCount -= 1;
           if (pendingCount <= 0 && !settled) {
-            const mapped = mapGeminiError(lastErr);
+            const mapped = mapGeminiError(lastErr, lang);
             finish({ status: mapped.status, body: { error: mapped.message } });
           }
         });
     };
 
-    hedgeTimer = setTimeout(startHedge, 4500);
+    hedgeTimer = setTimeout(startHedge, 3500);
 
-    callAnalyzeModel('gemini-3.1-flash-lite', false, 9000)
+    callAnalyzeModel('gemini-3.1-flash-lite', false, 9500)
       .then(finish)
       .catch((err) => {
         lastErr = err;
         pendingCount -= 1;
-        const mapped = mapGeminiError(err);
-        const isAuthErr = mapped.status === 400 || mapped.status === 401 || mapped.status === 403;
-        if (isAuthErr) {
+        const mapped = mapGeminiError(err, lang);
+        if (mapped.isFatalAuth) {
           finish({ status: mapped.status, body: { error: mapped.message } });
           return;
         }

@@ -444,17 +444,22 @@ export function useGeminiLive({
       if (msg.type === 'error') {
         clearConnectTimer();
         const errText = msg.error || 'Gemini Live error';
-        const isAuthOrQuota =
-          /api_key_invalid|api key not valid|invalid api key|401|403|429|resource_exhausted|quota/i.test(errText);
-        if (isAuthOrQuota) {
+        const isQuotaErr = /429|resource_exhausted|quota/i.test(errText);
+        const isExplicitBadKey =
+          /api_key_invalid|api key not valid|invalid api key|unauthenticated|access_token_type_unsupported|\b401\b/i.test(
+            errText
+          );
+        if (isQuotaErr) {
           setLiveError(
-            /429|resource_exhausted|quota/i.test(errText)
-              ? langRef.current === 'bn'
-                ? 'এই API Key-এর কোটা/লিমিট শেষ। সেটিংস (⚙) থেকে অন্য Key দিন।'
-                : 'API Key quota exceeded. Switch key in Settings.'
-              : langRef.current === 'bn'
-              ? 'API Key সঠিক নয়। সেটিংস (⚙) থেকে সঠিক Key দিন।'
-              : 'Invalid API Key. Please check Settings.'
+            langRef.current === 'bn'
+              ? 'এই API Key-এর কোটা/লিমিট শেষ। সেটিংস (⚙) থেকে অন্য Key দিন।'
+              : 'API Key quota exceeded. Switch key in Settings.'
+          );
+        } else if (isExplicitBadKey) {
+          setLiveError(
+            langRef.current === 'bn'
+              ? 'API Key সঠিক নয় বা Gemini Live-এ সাপোর্ট করছে না। সেটিংস (⚙) থেকে সঠিক AIza... Key দিন।'
+              : 'Invalid or unsupported API Key. Please check Settings.'
           );
         } else if (readyRef.current) {
           setLiveError(

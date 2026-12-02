@@ -94,7 +94,12 @@ export function setupGeminiLiveWs(httpServer: HttpServer): void {
         }
 
         const lang: 'bn' | 'en' = msg.lang === 'en' ? 'en' : 'bn';
-        const userKey = typeof msg.apiKey === 'string' ? msg.apiKey.trim() : '';
+        const rawKeyInput = typeof msg.apiKey === 'string' ? msg.apiKey : '';
+        const userKey = rawKeyInput
+          .replace(/[\u200B-\u200D\uFEFF]/g, '')
+          .trim()
+          .replace(/^['"`]+|['"`]+$/g, '')
+          .trim();
         if (!userKey || userKey === 'MY_GEMINI_API_KEY' || userKey.length < 16 || /\s/.test(userKey)) {
           sendJson({
             type: 'error',

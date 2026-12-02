@@ -576,11 +576,20 @@ export function generateStandaloneBotCode(
     return '';
   }
 
+  function sanitizeApiKeyInput(raw) {
+    return (raw || '')
+      .toString()
+      .replace(/[\\u200B-\\u200D\\uFEFF]/g, '')
+      .trim()
+      .replace(/^['"\`]+|['"\`]+$/g, '')
+      .trim();
+  }
+
   function restoreApiKey() {
     try {
       localStorage.removeItem('tradelens_gemini_api_key_v1');
       localStorage.removeItem(API_MODE_STORAGE);
-      var saved = (localStorage.getItem(API_KEY_STORAGE) || '').trim();
+      var saved = sanitizeApiKeyInput(localStorage.getItem(API_KEY_STORAGE) || '');
       if (saved && saved.length >= 16 && !/\\s/.test(saved)) {
         state.apiKey = saved;
         state.apiEndpoint = 'gemini';
@@ -658,7 +667,13 @@ export function generateStandaloneBotCode(
   function isFatalKeyErr(err) {
     var st = err && err.httpStatus;
     var msg = (err && err.message) ? err.message : '';
-    return st === 401 || st === 403 || st === 429 || /api_key_invalid|api key not valid|invalid api key|unauthenticated|permission_denied|resource_exhausted|quota/i.test(msg);
+    var lower = msg.toLowerCase();
+    if (lower.indexOf('http_referrer_blocked') !== -1) return false;
+    return (
+      st === 401 ||
+      st === 429 ||
+      /access_token_type_unsupported|api_key_invalid|api key not valid|invalid api key|unauthenticated|api_key_service_blocked|service_disabled|resource_exhausted|quota/i.test(msg)
+    );
   }
 
   function runGeminiSteps(steps) {
@@ -683,13 +698,13 @@ export function generateStandaloneBotCode(
   function callGeminiEndpoint(apiKey, model, bodyObj, maxRetries, timeoutMs) {
     var retries = typeof maxRetries === 'number' ? maxRetries : 2;
     var waitMs = typeof timeoutMs === 'number' ? timeoutMs : 11000;
-    var url = 'https://generativelanguage.googleapis.com/v1beta/models/' + encodeURIComponent(model) + ':generateContent';
-    var headers = {
-      'Content-Type': 'application/json',
-      'x-goog-api-key': apiKey
-    };
+    var baseUrl = 'https://generativelanguage.googleapis.com/v1beta/models/' + encodeURIComponent(model) + ':generateContent';
 
-    function doAttempt(attempt) {
+    function singleFetch(useQueryKey) {
+      var targetUrl = useQueryKey ? (baseUrl + '?key=' + encodeURIComponent(apiKey)) : baseUrl;
+      var headers = useQueryKey
+        ? { 'Content-Type': 'application/json' }
+        : { 'Content-Type': 'application/json', 'x-goog-api-key': apiKey };
       var ctrl = typeof AbortController === 'function' ? new AbortController() : null;
       var timer = ctrl ? setTimeout(function () { try { ctrl.abort(); } catch (e) {} }, waitMs) : null;
       var fetchOpts = {
@@ -699,7 +714,7 @@ export function generateStandaloneBotCode(
       };
       if (ctrl) fetchOpts.signal = ctrl.signal;
 
-      return fetch(url, fetchOpts).then(function (res) {
+      return fetch(targetUrl, fetchOpts).then(function (res) {
         if (timer) clearTimeout(timer);
         return res.json().catch(function () { return {}; }).then(function (data) {
           if (!res.ok) {
@@ -711,9 +726,23 @@ export function generateStandaloneBotCode(
         });
       }).catch(function (err) {
         if (timer) clearTimeout(timer);
+        throw err;
+      });
+    }
+
+    function doAttempt(attempt) {
+      return singleFetch(false).catch(function (err) {
+        var st = err && err.httpStatus;
+        var em = (err && err.message) ? err.message : '';
+        var tryQueryFallback = st === 400 || st === 401 || st === 403 || /failed to fetch|network|load failed/i.test(em);
+        if (tryQueryFallback) {
+          return singleFetch(true);
+        }
+        throw err;
+      }).catch(function (err) {
         if (attempt < retries && isTransientApiErr(err)) {
           return new Promise(function (resolve) {
-            setTimeout(resolve, 600 * (attempt + 1));
+            setTimeout(resolve, 500 * (attempt + 1));
           }).then(function () {
             return doAttempt(attempt + 1);
           });
@@ -733,37 +762,53 @@ export function generateStandaloneBotCode(
     )
       .then(function (res) {
         if (res.ok) return 'gemini';
-        if (res.status === 400 || res.status === 401 || res.status === 403) {
-          return fetch(
-            'https://generativelanguage.googleapis.com/v1beta/models?pageSize=1',
-            {
-              method: 'GET',
-              headers: { 'x-goog-api-key': trimmed }
-            }
-          ).then(function (hRes) {
-            if (hRes.ok) return 'gemini';
-            return hRes.json().catch(function () { return {}; }).then(function (hData) {
-              var hMsg = extractRestErrorMessage(hData, 'HTTP ' + hRes.status);
-              if (hRes.status === 400 || hRes.status === 401 || hRes.status === 403) {
-                var authErr = new Error(normalizeWidgetError({ message: hMsg, httpStatus: hRes.status }, 'API Key সঠিক নয়। সঠিক Gemini API Key দিন।'));
-                authErr.httpStatus = hRes.status;
-                throw authErr;
-              }
-              if (looksLikeGeminiKey) return 'gemini';
-              var otherErr = new Error(normalizeWidgetError({ message: hMsg, httpStatus: hRes.status }, 'API Key সঠিক নয়। সঠিক Gemini API Key দিন।'));
-              otherErr.httpStatus = hRes.status;
-              throw otherErr;
-            });
-          });
-        }
-        return res.json().catch(function () { return {}; }).then(function (data) {
-          var msg = extractRestErrorMessage(data, 'HTTP ' + res.status);
-          if (looksLikeGeminiKey) {
-            return 'gemini';
+        return fetch(
+          'https://generativelanguage.googleapis.com/v1beta/models?pageSize=1',
+          {
+            method: 'GET',
+            headers: { 'x-goog-api-key': trimmed }
           }
-          var otherErr = new Error(normalizeWidgetError({ message: msg, httpStatus: res.status }, 'API Key সঠিক নয়। সঠিক Gemini API Key দিন।'));
-          otherErr.httpStatus = res.status;
-          throw otherErr;
+        ).then(function (hRes) {
+          if (hRes.ok) return 'gemini';
+          return hRes.json().catch(function () { return {}; }).then(function (hData) {
+            var hMsg = extractRestErrorMessage(hData, 'HTTP ' + hRes.status);
+            if (hRes.status === 400 || hRes.status === 401 || hRes.status === 403) {
+              // Some restricted or AQ keys disallow ListModels but work on generateContent; probe models first.
+              return callGeminiEndpoint(
+                trimmed,
+                'gemini-3.1-flash-lite',
+                { contents: [{ role: 'user', parts: [{ text: 'ping' }] }] },
+                0,
+                7000
+              ).then(function () {
+                return 'gemini';
+              }).catch(function (probeErr) {
+                if (isTransientApiErr(probeErr) && looksLikeGeminiKey) return 'gemini';
+                return callGeminiEndpoint(
+                  trimmed,
+                  'gemini-4-hydrogen',
+                  {
+                    contents: [{ role: 'user', parts: [{ text: 'ping' }] }],
+                    generationConfig: { thinkingConfig: { thinkingLevel: 'LOW' } }
+                  },
+                  0,
+                  7000
+                ).then(function () {
+                  return 'gemini';
+                }).catch(function (probe2Err) {
+                  if (!isFatalKeyErr(probe2Err) && looksLikeGeminiKey) return 'gemini';
+                  var rawErr = probe2Err || probeErr || { message: hMsg, httpStatus: hRes.status };
+                  var outErr = new Error(normalizeWidgetError(rawErr, 'API Key সঠিক নয়। সঠিক Gemini API Key দিন।'));
+                  outErr.httpStatus = (rawErr && rawErr.httpStatus) || hRes.status;
+                  throw outErr;
+                });
+              });
+            }
+            if (looksLikeGeminiKey) return 'gemini';
+            var otherErr = new Error(normalizeWidgetError({ message: hMsg, httpStatus: hRes.status }, 'API Key সঠিক নয়। সঠিক Gemini API Key দিন।'));
+            otherErr.httpStatus = hRes.status;
+            throw otherErr;
+          });
         });
       })
       .catch(function (err) {
@@ -831,6 +876,9 @@ export function generateStandaloneBotCode(
           if (parts[i] && typeof parts[i].text === 'string') rawText += parts[i].text;
         }
         rawText = rawText.trim();
+        if (rawText.indexOf('\`\`\`') === 0) {
+          rawText = rawText.replace(/^\`\`\`(?:json)?\\s*/i, '').replace(/\`\`\`\\s*$/, '').trim();
+        }
         if (!rawText) throw new Error('Empty signal response');
         var parsed = JSON.parse(rawText);
         var dir = String(parsed.direction || '').toUpperCase().indexOf('DOWN') !== -1 ? 'DOWN' : 'UP';
@@ -928,8 +976,7 @@ export function generateStandaloneBotCode(
         },
         {
           name: 'get_market_status',
-          description: 'Read the current asset, timeframe, and auto-trade status.',
-          parameters: { type: 'OBJECT', properties: {} }
+          description: 'Read the current asset, timeframe, and auto-trade status.'
         }
       ]
     }];
@@ -972,7 +1019,7 @@ export function generateStandaloneBotCode(
   }
 
   function verifyAndSaveApiKey(rawKey) {
-    var trimmed = (rawKey || '').trim();
+    var trimmed = sanitizeApiKeyInput(rawKey);
     state.apiKeyInput = trimmed;
     if (!trimmed) {
       state.apiKeyError = 'Gemini API Key দিন।';
@@ -1011,27 +1058,40 @@ export function generateStandaloneBotCode(
     state.scanError = '';
     renderPanel();
 
+    function verifyViaServerProxy() {
+      return fetch(ANALYZE_API_URL, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ mode: 'verify', apiKey: trimmed })
+      }).then(function (res) {
+        return res.json().catch(function () { return {}; }).then(function (data) {
+          var isExplicitBadKey = res.status === 400 || res.status === 401 || res.status === 403;
+          if ((!res.ok || !data.ok) && (isExplicitBadKey || !looksLikeGeminiKey)) {
+            var proxyErr = new Error(data.error || 'API Key সঠিক নয়।');
+            proxyErr.httpStatus = res.status;
+            throw proxyErr;
+          }
+          return 'gemini';
+        });
+      });
+    }
+
     var verifyPromise = IS_SAME_ORIGIN
-      ? fetch(ANALYZE_API_URL, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ mode: 'verify', apiKey: trimmed })
-        }).then(function (res) {
-          return res.json().catch(function () { return {}; }).then(function (data) {
-            var isExplicitBadKey = res.status === 400 || res.status === 401 || res.status === 403;
-            if ((!res.ok || !data.ok) && (isExplicitBadKey || !looksLikeGeminiKey)) {
-              throw new Error(data.error || 'API Key সঠিক নয়।');
-            }
-            return trimmed.indexOf('AQ.') === 0 ? 'gemini' : 'gemini';
-          });
-        }).catch(function (err) {
+      ? verifyViaServerProxy().catch(function (err) {
           var m = (err && err.message) ? err.message : '';
           if (/failed to fetch|network|load failed|404/i.test(m)) {
             return verifyDirectGeminiKey(trimmed);
           }
           throw err;
         })
-      : verifyDirectGeminiKey(trimmed);
+      : verifyDirectGeminiKey(trimmed).catch(function (err) {
+          var m = (err && err.message) ? err.message : '';
+          var st = err && err.httpStatus;
+          if (st === 403 || /failed to fetch|network|load failed|referrer/i.test(m)) {
+            return verifyViaServerProxy().catch(function () { throw err; });
+          }
+          throw err;
+        });
 
     verifyPromise
       .then(function (modeUsed) {
@@ -1199,11 +1259,17 @@ export function generateStandaloneBotCode(
     var st = raw && typeof raw === 'object' ? raw.httpStatus : 0;
     var msg = (raw && typeof raw === 'object' ? (raw.message || '') : (raw || '')).toString().trim();
     if (!msg) return fallbackMsg;
-    if (st === 401 || st === 403 || /api_key_invalid|api key not valid|invalid api key|unauthenticated|invalid authentication|permission_denied|agent platform api|has not been used in project|\b(401|403)\b/i.test(msg)) {
-      return 'API Key সঠিক নয় বা অনুমতি নেই। সেটিংস (⚙) থেকে সঠিক Gemini API Key দিন।';
+    if (/access_token_type_unsupported/i.test(msg)) {
+      return 'এই Key-টি Gemini API-তে কাজ করছে না। AI Studio থেকে AIza দিয়ে শুরু নতুন Key দিন।';
+    }
+    if (st === 401 || /api_key_invalid|api key not valid|invalid api key|unauthenticated|invalid authentication|\b401\b/i.test(msg)) {
+      return 'আপনার দেওয়া API Key-টি সঠিক নয়। সেটিংস (⚙) থেকে সঠিক Gemini API Key দিন।';
+    }
+    if (st === 403 || /api_key_service_blocked|service_disabled|permission_denied|agent platform api|has not been used in project|\b403\b/i.test(msg)) {
+      return 'এই API Key-এর প্রজেক্টে Gemini API চালু বা অনুমোদিত নয়। AI Studio থেকে নতুন Key দিন।';
     }
     if (st === 429 || /429|resource_exhausted|quota|rate-limit|rate_limit/i.test(msg)) {
-      return 'আপনার দেওয়া API Key-এর কোটা/লিমিট (429) শেষ। সেটিংস (⚙) থেকে নতুন Key দিন।';
+      return 'আপনার দেওয়া API Key-এর কোটা/লিমিট (429) শেষ। একটু পরে বা অন্য Key দিন।';
     }
     if (st === 500 || st === 502 || st === 503 || st === 504 || /\b(500|502|503|504)\b|high demand|spikes in demand|unavailable|overloaded|try again later|temporarily|abort|timeout|timed out|gateway/i.test(msg)) {
       return 'সার্ভারে সাময়িক চাপ বেশি — ২ সেকেন্ড পর আবার চেষ্টা করুন।';
@@ -1267,10 +1333,7 @@ export function generateStandaloneBotCode(
       history: historyPayload
     });
 
-    function postTalk(attempt) {
-      if (!IS_SAME_ORIGIN) {
-        return directGeminiTalk(state.apiKey, state.apiEndpoint, clean, historyPayload, state.lastTrade, curStatePayload);
-      }
+    function fetchServerTalk(attempt) {
       return fetch(TALK_API_URL, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -1280,32 +1343,48 @@ export function generateStandaloneBotCode(
           return res.json().catch(function () { return {}; }).then(function (data) {
             var hasCalls = Array.isArray(data.toolCalls) && data.toolCalls.length > 0;
             if (!res.ok || (!data.reply && !hasCalls)) {
-              if (res.status === 404) {
+              if (res.status === 404 && IS_SAME_ORIGIN) {
                 return directGeminiTalk(state.apiKey, state.apiEndpoint, clean, historyPayload, state.lastTrade, curStatePayload);
               }
               var retryable = res.status === 502 || res.status === 503 || res.status === 504;
               if (retryable && attempt < 1) {
-                return new Promise(function (resolve) { setTimeout(resolve, 250); }).then(function () {
-                  return postTalk(attempt + 1);
+                return new Promise(function (resolve) { setTimeout(resolve, 350); }).then(function () {
+                  return fetchServerTalk(attempt + 1);
                 });
               }
-              throw new Error(normalizeWidgetError(data.error, 'Request failed (' + res.status + ')'));
+              var errObj = new Error(normalizeWidgetError({ message: data.error, httpStatus: res.status }, 'Request failed (' + res.status + ')'));
+              errObj.httpStatus = res.status;
+              throw errObj;
             }
             return data;
           });
-        })
-        .catch(function (err) {
-          var em = (err && err.message) ? err.message : '';
-          if (/failed to fetch|network|load failed/i.test(em)) {
-            return directGeminiTalk(state.apiKey, state.apiEndpoint, clean, historyPayload, state.lastTrade, curStatePayload);
-          }
-          if (attempt < 1 && /abort|timeout/i.test(em)) {
-            return new Promise(function (resolve) { setTimeout(resolve, 250); }).then(function () {
-              return postTalk(attempt + 1);
-            });
-          }
-          throw err;
         });
+    }
+
+    function postTalk(attempt) {
+      if (!IS_SAME_ORIGIN) {
+        return directGeminiTalk(state.apiKey, state.apiEndpoint, clean, historyPayload, state.lastTrade, curStatePayload)
+          .catch(function (err) {
+            var st = err && err.httpStatus;
+            var em = (err && err.message) ? err.message : '';
+            if (st === 403 || /failed to fetch|network|load failed|referrer/i.test(em)) {
+              return fetchServerTalk(0).catch(function () { throw err; });
+            }
+            throw err;
+          });
+      }
+      return fetchServerTalk(attempt).catch(function (err) {
+        var em = (err && err.message) ? err.message : '';
+        if (/failed to fetch|network|load failed/i.test(em)) {
+          return directGeminiTalk(state.apiKey, state.apiEndpoint, clean, historyPayload, state.lastTrade, curStatePayload);
+        }
+        if (attempt < 1 && /abort|timeout/i.test(em)) {
+          return new Promise(function (resolve) { setTimeout(resolve, 250); }).then(function () {
+            return postTalk(attempt + 1);
+          });
+        }
+        throw err;
+      });
     }
 
     postTalk(0)
@@ -1791,7 +1870,7 @@ export function generateStandaloneBotCode(
           (state.talkError
             ? '<div style="border-radius:6px;border:1px solid rgba(239,68,68,0.45);background:rgba(239,68,68,0.14);padding:3px 5px;font-size:7.5px;font-weight:700;color:#fecaca;text-align:center;word-break:break-word;line-height:1.3">' +
                 state.talkError +
-                ((!state.apiKeyDone || /Key|কোটা|লিমিট|429|401|403|quota|invalid/i.test(state.talkError))
+                ((!state.apiKeyDone || /Key|কোটা|লিমিট|429|401|403|quota|invalid|permission|সঠিক নয়|অনুমতি|সাপোর্ট/i.test(state.talkError))
                   ? ' <button id="tl-talk-open-settings" style="margin-left:3px;border:none;background:rgba(34,211,238,0.22);color:#67e8f9;border-radius:4px;padding:1px 4px;font-size:7px;font-weight:800;cursor:pointer">⚙ Key বদলান</button>'
                   : '') +
               '</div>'
@@ -1814,7 +1893,7 @@ export function generateStandaloneBotCode(
           (state.scanError
             ? '<div style="border-radius:6px;border:1px solid rgba(239,68,68,0.45);background:rgba(239,68,68,0.14);padding:3px 5px;font-size:7.5px;font-weight:700;color:#fecaca;text-align:center;word-break:break-word;line-height:1.3">' +
                 state.scanError +
-                ((!state.apiKeyDone || /Key|কোটা|লিমিট|429|quota/i.test(state.scanError)) ? ' <button id="tl-open-settings-err" style="margin-left:3px;border:none;background:rgba(34,211,238,0.2);color:#67e8f9;border-radius:4px;padding:1px 4px;font-size:7px;font-weight:800;cursor:pointer">⚙ Key বদলান</button>' : '') +
+                ((!state.apiKeyDone || /Key|কোটা|লিমিট|429|401|403|quota|invalid|permission|সঠিক নয়|অনুমতি|সাপোর্ট/i.test(state.scanError)) ? ' <button id="tl-open-settings-err" style="margin-left:3px;border:none;background:rgba(34,211,238,0.2);color:#67e8f9;border-radius:4px;padding:1px 4px;font-size:7px;font-weight:800;cursor:pointer">⚙ Key বদলান</button>' : '') +
               '</div>'
             : '') +
           '<div style="display:grid;grid-template-columns:1fr 1fr;gap:2.5px;background:#081124;border:1px solid rgba(56,189,248,0.22);border-radius:6px;padding:2px;box-shadow:inset 0 2px 5px rgba(0,0,0,0.75)">' +
@@ -2187,10 +2266,7 @@ export function generateStandaloneBotCode(
       priceText: priceText
     });
 
-    function postAnalyze(attempt) {
-      if (!IS_SAME_ORIGIN) {
-        return directGeminiAnalyze(state.apiKey, state.apiEndpoint, assetName, tf, count, canvasBias, priceText);
-      }
+    function fetchServerAnalyze(attempt) {
       return fetch(ANALYZE_API_URL, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -2199,32 +2275,48 @@ export function generateStandaloneBotCode(
         .then(function (res) {
           return res.json().catch(function () { return {}; }).then(function (data) {
             if (!res.ok || !data.signal) {
-              if (res.status === 404) {
+              if (res.status === 404 && IS_SAME_ORIGIN) {
                 return directGeminiAnalyze(state.apiKey, state.apiEndpoint, assetName, tf, count, canvasBias, priceText);
               }
               var retryable = res.status === 502 || res.status === 503 || res.status === 504;
               if (retryable && attempt < 1) {
-                return new Promise(function (resolve) { setTimeout(resolve, 250); }).then(function () {
-                  return postAnalyze(attempt + 1);
+                return new Promise(function (resolve) { setTimeout(resolve, 350); }).then(function () {
+                  return fetchServerAnalyze(attempt + 1);
                 });
               }
-              throw new Error(normalizeWidgetError(data.error, 'অ্যানালাইসিস ব্যর্থ হয়েছে। Gemini API Key পরীক্ষা করুন।'));
+              var errObj = new Error(normalizeWidgetError({ message: data.error, httpStatus: res.status }, 'অ্যানালাইসিস ব্যর্থ হয়েছে — আবার স্ক্যান দিন।'));
+              errObj.httpStatus = res.status;
+              throw errObj;
             }
             return data.signal;
           });
-        })
-        .catch(function (err) {
-          var em = (err && err.message) ? err.message : '';
-          if (/failed to fetch|network|load failed/i.test(em)) {
-            return directGeminiAnalyze(state.apiKey, state.apiEndpoint, assetName, tf, count, canvasBias, priceText);
-          }
-          if (attempt < 1 && /abort|timeout/i.test(em)) {
-            return new Promise(function (resolve) { setTimeout(resolve, 250); }).then(function () {
-              return postAnalyze(attempt + 1);
-            });
-          }
-          throw err;
         });
+    }
+
+    function postAnalyze(attempt) {
+      if (!IS_SAME_ORIGIN) {
+        return directGeminiAnalyze(state.apiKey, state.apiEndpoint, assetName, tf, count, canvasBias, priceText)
+          .catch(function (err) {
+            var st = err && err.httpStatus;
+            var em = (err && err.message) ? err.message : '';
+            if (st === 403 || /failed to fetch|network|load failed|referrer/i.test(em)) {
+              return fetchServerAnalyze(0).catch(function () { throw err; });
+            }
+            throw err;
+          });
+      }
+      return fetchServerAnalyze(attempt).catch(function (err) {
+        var em = (err && err.message) ? err.message : '';
+        if (/failed to fetch|network|load failed/i.test(em)) {
+          return directGeminiAnalyze(state.apiKey, state.apiEndpoint, assetName, tf, count, canvasBias, priceText);
+        }
+        if (attempt < 1 && /abort|timeout/i.test(em)) {
+          return new Promise(function (resolve) { setTimeout(resolve, 250); }).then(function () {
+            return postAnalyze(attempt + 1);
+          });
+        }
+        throw err;
+      });
     }
 
     postAnalyze(0)

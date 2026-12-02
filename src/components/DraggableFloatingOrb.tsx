@@ -836,7 +836,7 @@ export const DraggableFloatingOrb: React.FC<DraggableFloatingOrbProps> = ({
                   {scanError && (
                     <div className="rounded-[5px] border border-[#ef4444]/40 bg-[#ef4444]/15 px-1.5 py-0.5 text-[7.5px] font-semibold text-red-200">
                       <span>{scanError}</span>
-                      {(!confirmedApiKey || /Key|কোটা|লিমিট|429|quota/i.test(scanError)) && (
+                      {(!confirmedApiKey || /key|কোটা|লিমিট|429|401|403|quota|invalid|permission|সঠিক নয়|অনুমতি|সাপোর্ট/i.test(scanError)) && (
                         <button
                           type="button"
                           onClick={() => {
