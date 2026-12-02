@@ -207,10 +207,9 @@ export default function App() {
     idx: number;
   } | null>(null);
 
-  const GEMINI_API_STORAGE_KEY = 'tradelens_user_gemini_api_key_v2';
+  const GEMINI_API_STORAGE_KEY = 'tradelens_gemini_api_key_v1';
   const [confirmedApiKey, setConfirmedApiKey] = useState<string>(() => {
     try {
-      localStorage.removeItem('tradelens_gemini_api_key_v1');
       return localStorage.getItem(GEMINI_API_STORAGE_KEY) || '';
     } catch {
       return '';
@@ -581,11 +580,7 @@ export default function App() {
 
   const handleConfirmApiKey = useCallback(
     async (rawKey: string): Promise<boolean> => {
-      const trimmed = rawKey
-        .replace(/[\u200B-\u200D\uFEFF]/g, '')
-        .trim()
-        .replace(/^['"`]+|['"`]+$/g, '')
-        .trim();
+      const trimmed = rawKey.trim();
       if (!trimmed) {
         setApiKeyError(
           lang === 'bn'
@@ -604,7 +599,7 @@ export default function App() {
         return false;
       }
 
-      const looksLikeGeminiKey = /^(AIza[0-9A-Za-z_-]{20,}|AQ\.[0-9A-Za-z._-]{20,})$/.test(trimmed);
+      const looksLikeGeminiKey = /^AIza[0-9A-Za-z_-]{20,}$/.test(trimmed);
       setIsConfirmingApiKey(true);
       setApiKeyError(null);
       setScanError(null);
@@ -613,7 +608,7 @@ export default function App() {
         const res = await fetch('/api/trade-analyze', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ mode: 'verify', apiKey: trimmed, lang })
+          body: JSON.stringify({ mode: 'verify', apiKey: trimmed })
         });
         const data = (await res.json().catch(() => ({}))) as {
           ok?: boolean;
@@ -871,14 +866,14 @@ export default function App() {
 
             if (!res.ok || !data.signal) {
               if ((res.status === 502 || res.status === 503 || res.status === 504) && attempt < 1) {
-                await new Promise((r) => window.setTimeout(r, 400));
+                await new Promise((r) => window.setTimeout(r, 250));
                 return fetchSignal(attempt + 1);
               }
               throw new Error(
                 data.error ||
                   (langSnapshot === 'bn'
-                    ? 'অ্যানালাইসিস ব্যর্থ হয়েছে — অনুগ্রহ করে আবার স্ক্যান দিন।'
-                    : 'AI analysis failed — please scan again.')
+                    ? 'অ্যানালাইসিস ব্যর্থ হয়েছে। আপনার Gemini API Key পরীক্ষা করুন।'
+                    : 'AI analysis failed. Please check your Gemini API Key.')
               );
             }
             return data.signal;
@@ -993,7 +988,7 @@ export default function App() {
         };
       } catch (err) {
         const rawMsg = err instanceof Error ? err.message : String(err);
-        const msg = /502|503|high demand|spikes in demand|unavailable|overloaded|try again later|abort|timeout|timed out|504|gateway/i.test(rawMsg)
+        const msg = /abort|timeout|timed out|504|gateway/i.test(rawMsg)
           ? langSnapshot === 'bn'
             ? 'সার্ভারে সাময়িক চাপ বেশি — অনুগ্রহ করে আবার স্ক্যান দিন।'
             : 'Server busy — please scan again.'
@@ -1248,14 +1243,6 @@ export default function App() {
     async (questionText: string) => {
       const clean = questionText.trim();
       if (!clean || talkMutedRef.current) return;
-      if (!confirmedApiKey.trim()) {
-        setTalkError(
-          lang === 'bn'
-            ? 'কথা বলতে আপনার নিজের Gemini API Key দিয়ে Confirm করুন।'
-            : 'Please confirm your own Gemini API Key first.'
-        );
-        return;
-      }
 
       setTalkSecondsLeft(10);
       liveUserMsgIdRef.current = null;
@@ -1316,7 +1303,7 @@ export default function App() {
             };
             if (!res.ok || (!data.reply && (!data.toolCalls || data.toolCalls.length === 0))) {
               if ((res.status === 502 || res.status === 503 || res.status === 504) && attempt < 1) {
-                await new Promise((r) => window.setTimeout(r, 400));
+                await new Promise((r) => window.setTimeout(r, 250));
                 return fetchTalk(attempt + 1);
               }
               throw new Error(data.error || `Request failed (${res.status})`);
@@ -1389,22 +1376,17 @@ export default function App() {
       } catch (err) {
         const rawMsg = err instanceof Error ? err.message : String(err);
         let friendly = rawMsg;
-        if (/429|resource_exhausted|quota|rate-limit|rate_limit/i.test(rawMsg)) {
+        if (/429|resource_exhausted|quota|rate-limit|exceeded/i.test(rawMsg)) {
           friendly =
             lang === 'bn'
-              ? 'আপনার দেওয়া API Key-এর কোটা/লিমিট (429) শেষ। সেটিংস (⚙) থেকে নতুন Key দিন।'
-              : 'Your API Key quota (429) is exhausted. Please switch API Key in Settings.';
-        } else if (/access_token_type_unsupported/i.test(rawMsg)) {
+              ? 'এই API Key-এর ফ্রি কোটা (429) শেষ। সেটিংস (⚙) থেকে অন্য Key দিন।'
+              : 'Free quota exceeded (429). Please switch API Key in Settings.';
+        } else if (/api_key_invalid|api key not valid|invalid api key/i.test(rawMsg)) {
           friendly =
             lang === 'bn'
-              ? 'এই Key-টি Gemini API-তে কাজ করছে না। AI Studio থেকে AIza দিয়ে শুরু নতুন Key দিন।'
-              : 'This key type is not supported on Gemini API. Create an AIza... API key in Google AI Studio.';
-        } else if (/api_key_invalid|api key not valid|invalid api key|unauthenticated|\b401\b/i.test(rawMsg)) {
-          friendly =
-            lang === 'bn'
-              ? 'আপনার দেওয়া API Key-টি সঠিক নয়। সেটিংস (⚙) থেকে সঠিক Key দিন।'
+              ? 'API Key সঠিক নয়। সেটিংস (⚙) থেকে সঠিক Key দিন।'
               : 'Invalid API Key. Please check Settings.';
-        } else if (/500|502|503|high demand|spikes in demand|unavailable|overloaded|try again later|abort|timeout|timed out|504|gateway/i.test(rawMsg)) {
+        } else if (/abort|timeout|timed out|504|gateway/i.test(rawMsg)) {
           friendly =
             lang === 'bn'
               ? 'সার্ভারে সাময়িক চাপ বেশি — অনুগ্রহ করে আবার বলুন।'

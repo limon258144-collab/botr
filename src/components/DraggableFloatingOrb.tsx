@@ -329,15 +329,16 @@ export const DraggableFloatingOrb: React.FC<DraggableFloatingOrbProps> = ({
               <div className="flex min-w-0 flex-1 items-center gap-1 overflow-hidden">
                 <div
                   style={{
-                    backgroundColor: '#02040a'
+                    backgroundImage:
+                      'radial-gradient(circle at 28% 22%, rgba(34,211,238,0.34), rgba(16,32,68,0.95) 58%, #070e1f 100%)'
                   }}
-                  className="relative flex h-4 w-4 shrink-0 items-center justify-center overflow-hidden rounded-[5px] border border-[#38bdf8]/60 shadow-[0_2px_6px_rgba(0,0,0,0.65),0_0_8px_rgba(34,211,238,0.22),inset_0_1px_1px_rgba(255,255,255,0.25)]"
+                  className="relative flex h-4 w-4 shrink-0 items-center justify-center overflow-hidden rounded-[5px] border border-[#38bdf8]/55 shadow-[0_2px_6px_rgba(0,0,0,0.65),0_0_8px_rgba(34,211,238,0.22),inset_0_1px_1px_rgba(255,255,255,0.35)]"
                 >
                   <div
                     aria-hidden="true"
-                    className="pointer-events-none absolute inset-0 bg-gradient-to-br from-white/15 via-transparent to-transparent"
+                    className="pointer-events-none absolute inset-0 bg-gradient-to-br from-white/25 via-transparent to-transparent"
                   />
-                  <TradeLensLogo size={14} />
+                  <TradeLensLogo size={12} />
                 </div>
                 <div className="min-w-0 flex-1 overflow-hidden">
                   <div className="flex items-center gap-1">
@@ -618,8 +619,8 @@ export const DraggableFloatingOrb: React.FC<DraggableFloatingOrbProps> = ({
                   {!confirmedApiKey && (
                     <p className="text-[8.5px] leading-snug text-slate-300">
                       {lang === 'bn'
-                        ? 'কাজ শুরু করতে আপনার নিজের Gemini API Key দিন — শুধু আপনার ডিভাইসেই সেভ থাকবে।'
-                        : 'Enter your own Gemini API Key — saved only on your device.'}
+                        ? 'কাজ শুরু করতে প্রথমে Gemini API Key দিন।'
+                        : 'Enter your Gemini API Key to unlock bot controls.'}
                     </p>
                   )}
 
@@ -836,17 +837,13 @@ export const DraggableFloatingOrb: React.FC<DraggableFloatingOrbProps> = ({
                   {scanError && (
                     <div className="rounded-[5px] border border-[#ef4444]/40 bg-[#ef4444]/15 px-1.5 py-0.5 text-[7.5px] font-semibold text-red-200">
                       <span>{scanError}</span>
-                      {(!confirmedApiKey || /key|কোটা|লিমিট|429|401|403|quota|invalid|permission|সঠিক নয়|অনুমতি|সাপোর্ট/i.test(scanError)) && (
+                      {!confirmedApiKey && (
                         <button
                           type="button"
-                          onClick={() => {
-                            setApiKeyDraft('');
-                            setEditingApiKey(true);
-                            setSettingsMode(true);
-                          }}
+                          onClick={() => setSettingsMode(true)}
                           className="ml-1 rounded bg-[#22d3ee]/20 px-1 py-0.5 text-[7px] font-extrabold text-[#67e8f9]"
                         >
-                          {confirmedApiKey ? '⚙ API পরিবর্তন' : '⚙ API দিন'}
+                          ⚙ API দিন
                         </button>
                       )}
                     </div>
@@ -1057,28 +1054,29 @@ export const DraggableFloatingOrb: React.FC<DraggableFloatingOrbProps> = ({
           left: `${pos.x}px`,
           top: `${pos.y}px`,
           touchAction: 'none',
-          backgroundColor: '#02040a'
+          backgroundImage:
+            'radial-gradient(circle at 28% 22%, rgba(56,189,248,0.34), #13254b 54%, #050a18 100%)'
         }}
         title={expanded ? t.orbMinimizeTip : t.orbExpandTip}
         aria-label={expanded ? t.orbMinimizeTip : t.orbExpandTip}
-        className={`pointer-events-auto fixed flex h-14 w-14 cursor-grab items-center justify-center overflow-hidden rounded-full border-2 p-0 shadow-[0_10px_26px_rgba(0,229,255,0.45),0_3px_0_#040814,inset_0_2px_5px_rgba(255,255,255,0.22)] transition-shadow active:cursor-grabbing focus-visible:outline-2 focus-visible:outline-white ${
+        className={`pointer-events-auto fixed flex h-14 w-14 cursor-grab items-center justify-center overflow-hidden rounded-full border-2 p-0.5 shadow-[0_10px_26px_rgba(0,229,255,0.45),0_3px_0_#040814,inset_0_2px_5px_rgba(255,255,255,0.32)] transition-shadow active:cursor-grabbing focus-visible:outline-2 focus-visible:outline-white ${
           cooldownSeconds > 0
-            ? 'border-[#a855f7] shadow-[0_10px_28px_rgba(168,85,247,0.65),0_3px_0_#040814,inset_0_2px_5px_rgba(255,255,255,0.22)]'
+            ? 'border-[#a855f7] shadow-[0_10px_28px_rgba(168,85,247,0.65),0_3px_0_#040814,inset_0_2px_5px_rgba(255,255,255,0.3)]'
             : session
             ? 'border-[#22d3ee]'
-            : 'border-[#67e8f9]/75 shadow-[0_8px_22px_rgba(34,211,238,0.4),0_3px_0_#040814,inset_0_2px_5px_rgba(255,255,255,0.22)]'
+            : 'border-[#67e8f9]/65 shadow-[0_8px_22px_rgba(34,211,238,0.36),0_3px_0_#040814,inset_0_2px_5px_rgba(255,255,255,0.28)]'
         }`}
       >
         <span
           aria-hidden="true"
-          className="pointer-events-none absolute inset-x-2 top-0.5 z-20 h-3 rounded-full bg-gradient-to-b from-white/20 to-transparent"
+          className="pointer-events-none absolute inset-x-2 top-0.5 h-3.5 rounded-full bg-gradient-to-b from-white/30 to-transparent"
         />
         {cooldownSeconds > 0 ? (
           <span className="relative z-10 font-mono-tabular text-base font-extrabold text-[#22d3ee]">
             {cooldownSeconds}s
           </span>
         ) : (
-          <TradeLensLogo size={52} className="pointer-events-none relative z-10" />
+          <TradeLensLogo size={48} className="pointer-events-none relative z-10" />
         )}
       </motion.button>
     </div>

@@ -1,5 +1,5 @@
 import 'dotenv/config';
-import { type FunctionDeclaration, GoogleGenAI, ThinkingLevel, Type } from '@google/genai';
+import { FunctionDeclaration, GoogleGenAI, ThinkingLevel, Type } from '@google/genai';
 
 export interface TradingTalkHistoryItem {
   sender: 'user' | 'bot';
@@ -141,7 +141,11 @@ export const TRADING_TOOL_DECLARATIONS: FunctionDeclaration[] = [
   {
     name: 'get_market_status',
     description:
-      'Fetch the current active market pair, live price, timeframe, trade count, auto-trade mode, and last trade analysis.'
+      'Fetch the current active market pair, live price, timeframe, trade count, auto-trade mode, and last trade analysis.',
+    parameters: {
+      type: Type.OBJECT,
+      properties: {}
+    }
   }
 ];
 
@@ -198,7 +202,7 @@ ${tradeSummary}`;
 - ইউজার ট্রেডিংয়ের বাইরে অন্য কিছু বললে (গান, গল্প, ব্যক্তিগত কথা, খেলাধুলা, আবহাওয়া, সাধারণ জ্ঞান ইত্যাদি) কোনো উত্তর দেবেন না—সরাসরি বলুন:
   "আমি শুধুমাত্র ট্রেডিং নিয়েই কথা বলি ও কাজ করি—অনুগ্রহ করে ট্রেডিং সংক্রান্ত কমান্ড বা প্রশ্ন দিন।"
 - সাথে সাথে টুল চালান (A-to-Z কমান্ড):
-  - ইউজার "মার্কেট স্ক্যান করো", "অ্যানালাইজ করে ট্রেড নাও", "দুইটা/তিনটা/চারটা/পাঁচটা ট্রেড নাও", "সিগন্যাল দাও" বা "ট্রেড করো" বললে (অথবা ভয়েস টাইপিংয়ে সামান্য ভুল বানান যেমন "টানো বাস", "এনালাইজ", "স্কেন", "টেড" এলেও) সাথে সাথে scan_market কল করুন এবং autoTrade: true দিন।
+  - ইউজার "মার্কেট স্ক্যান করো", "অ্যানালাইজ করে ট্রেড নাও", "দুইটা/তিনটা/চারটা/পাঁচটা ট্রেড নাও", "সিগন্যাল দাও" বা "ট্রেড করো" বললে সাথে সাথে scan_market কল করুন এবং autoTrade: true দিন।
   - ইউজার নির্দিষ্ট সংখ্যা বললে (একটা=1, দুইটা/২টা=2, তিনটা/৩টা=3, চারটা/৪টা=4, পাঁচটা/৫টা=5) অবশ্যই scan_market বা place_manual_trade-এর tradeCount প্যারামিটারে সেই সঠিক সংখ্যা (১-৫) পাঠান।
   - ইউজার "মার্কেট চেঞ্জ করো", "BTC তে যাও", "গোল্ড/XAU দাও", "EUR/USD বা GBP/JPY তে যাও" বা "পরের মার্কেট" বললে সাথে সাথে change_market কল করুন।
   - ইউজার টাইমফ্রেম, ট্রেড সংখ্যা (১-৫), ট্রেড অ্যামাউন্ট বা অটো-ট্রেড অন/অফ করতে বললে সাথে সাথে set_trade_settings কল করুন।
@@ -217,38 +221,27 @@ export async function processTradingTalk(
     return { status: 400, body: { error: 'Message is required.' } };
   }
 
-  const lang: 'bn' | 'en' = payload?.lang === 'en' ? 'en' : 'bn';
-  const rawKeyInput = typeof payload?.apiKey === 'string' ? payload.apiKey : '';
-  const userKey = rawKeyInput
-    .replace(/[\u200B-\u200D\uFEFF]/g, '')
-    .trim()
-    .replace(/^['"`]+|['"`]+$/g, '')
-    .trim();
-  if (!userKey || userKey === 'MY_GEMINI_API_KEY' || userKey.length < 16 || /\s/.test(userKey)) {
+  const userKey = typeof payload?.apiKey === 'string' ? payload.apiKey.trim() : '';
+  const apiKey = userKey || process.env.GEMINI_API_KEY;
+  if (!apiKey || apiKey === 'MY_GEMINI_API_KEY') {
     return {
       status: 400,
       body: {
         error:
-          lang === 'en'
-            ? 'Please enter and confirm your own Gemini API Key in the bot panel.'
-            : 'বটের প্যানেলে আপনার নিজের সঠিক Gemini API Key দিয়ে Confirm করুন।'
+          'বটের প্যানেলে Gemini API Key দিয়ে Confirm করুন অথবা সার্ভার এনভায়রনমেন্টে GEMINI_API_KEY সেট করুন।'
       }
     };
   }
 
+  const lang: 'bn' | 'en' = payload?.lang === 'en' ? 'en' : 'bn';
   const history = Array.isArray(payload?.history) ? payload.history.slice(-6) : [];
-  const cleanedHistory = history.filter((h) => h && typeof h.text === 'string' && h.text.trim().length > 0);
-  const historyContents: Array<{ role: 'user' | 'model'; parts: Array<{ text: string }> }> = [];
-  for (let i = 0; i < cleanedHistory.length; i++) {
-    const h = cleanedHistory[i];
-    const hText = h.text.trim();
-    const hRole: 'user' | 'model' = h.sender === 'user' ? 'user' : 'model';
-    if (historyContents.length === 0 && hRole === 'model') continue;
-    if (i === cleanedHistory.length - 1 && hRole === 'user' && hText === message) continue;
-    historyContents.push({ role: hRole, parts: [{ text: hText }] });
-  }
   const contents = [
-    ...historyContents,
+    ...history
+      .filter((h) => h && typeof h.text === 'string' && h.text.trim().length > 0)
+      .map((h) => ({
+        role: h.sender === 'user' ? ('user' as const) : ('model' as const),
+        parts: [{ text: h.text.trim() }]
+      })),
     {
       role: 'user' as const,
       parts: [{ text: message }]
@@ -256,7 +249,7 @@ export async function processTradingTalk(
   ];
 
   const ai = new GoogleGenAI({
-    apiKey: userKey,
+    apiKey,
     httpOptions: {
       headers: {
         'User-Agent': 'aistudio-build'
@@ -264,53 +257,31 @@ export async function processTradingTalk(
     }
   });
 
-  const isTransientError = (err: unknown): boolean => {
-    const raw = err instanceof Error ? err.message : String(err);
-    return /\b(500|502|503|504)\b|unavailable|high demand|overloaded|try again later|abort|timeout/i.test(raw);
-  };
-
   const callTalkModel = async (
     model: string,
     isHydrogen: boolean,
-    timeoutMs: number,
-    maxRetries = 2
+    timeoutMs: number
   ): Promise<TradingTalkResult> => {
-    const reqConfig = {
-      abortSignal: AbortSignal.timeout(timeoutMs),
-      ...(isHydrogen
-        ? { thinkingConfig: { thinkingLevel: ThinkingLevel.LOW } }
-        : { temperature: 0.25 }),
-      systemInstruction: buildTradingSystemInstruction(
-        lang,
-        payload?.lastTrade,
-        payload?.currentState
-      ),
-      tools: [{ functionDeclarations: TRADING_TOOL_DECLARATIONS }]
-    };
-
-    const runOnce = async () =>
-      await ai.models.generateContent({
-        model,
-        contents,
-        config: reqConfig
-      });
-
-    let response;
-    let lastErr: unknown;
-    for (let attempt = 0; attempt <= maxRetries; attempt++) {
-      try {
-        response = await runOnce();
-        break;
-      } catch (err) {
-        lastErr = err;
-        if (attempt < maxRetries && isTransientError(err)) {
-          await new Promise((r) => setTimeout(r, 380 * (attempt + 1)));
-          continue;
-        }
-        throw err;
+    const response = await ai.models.generateContent({
+      model,
+      contents,
+      config: {
+        abortSignal: AbortSignal.timeout(timeoutMs),
+        ...(isHydrogen
+          ? { thinkingConfig: { thinkingLevel: ThinkingLevel.LOW } }
+          : {
+              temperature: 0.25,
+              maxOutputTokens: 320,
+              thinkingConfig: { thinkingLevel: ThinkingLevel.MINIMAL }
+            }),
+        systemInstruction: buildTradingSystemInstruction(
+          lang,
+          payload?.lastTrade,
+          payload?.currentState
+        ),
+        tools: [{ functionDeclarations: TRADING_TOOL_DECLARATIONS }]
       }
-    }
-    if (!response) throw lastErr;
+    });
 
     const calls = (response.functionCalls ?? [])
       .filter((c) => c && typeof c.name === 'string')
@@ -334,61 +305,26 @@ export async function processTradingTalk(
     };
   };
 
-  const mapTalkError = (err: unknown): TradingTalkResult & { isFatalAuth?: boolean } => {
+  const mapTalkError = (err: unknown): TradingTalkResult => {
     const raw = err instanceof Error ? err.message : String(err);
-    const statusMatch = /\b(400|401|403|404|429|500|502|503|504)\b/.exec(raw);
+    const statusMatch = /\b(400|401|403|404|429|500|502|503)\b/.exec(raw);
     const httpStatus = statusMatch ? Number(statusMatch[1]) : 500;
     const lower = raw.toLowerCase();
 
-    const isUnsupportedAuthToken = lower.includes('access_token_type_unsupported');
-    const isInvalidKey =
+    if (
       lower.includes('api_key_invalid') ||
       lower.includes('api key not valid') ||
       lower.includes('invalid api key') ||
-      lower.includes('unauthenticated') ||
-      httpStatus === 401;
-    const isServiceOrPermissionDenied =
-      lower.includes('api_key_service_blocked') ||
-      lower.includes('service_disabled') ||
-      lower.includes('has not been used in project') ||
-      lower.includes('permission_denied') ||
-      httpStatus === 403;
-
-    if (isUnsupportedAuthToken) {
+      httpStatus === 401 ||
+      httpStatus === 403
+    ) {
       return {
-        status: 401,
-        isFatalAuth: true,
+        status: httpStatus === 500 ? 400 : httpStatus,
         body: {
           error:
             lang === 'bn'
-              ? 'এই Key-টি Gemini API-তে কাজ করছে না। AI Studio (aistudio.google.com/api-keys) থেকে AIza দিয়ে শুরু নতুন Key দিন।'
-              : 'This key type is not supported on Gemini API. Create an AIza... API key in Google AI Studio.'
-        }
-      };
-    }
-
-    if (isInvalidKey) {
-      return {
-        status: httpStatus === 500 ? 401 : httpStatus,
-        isFatalAuth: true,
-        body: {
-          error:
-            lang === 'bn'
-              ? 'আপনার দেওয়া API Key-টি সঠিক নয়। Google AI Studio থেকে সঠিক Gemini API Key দিন।'
-              : 'Invalid Gemini API Key. Please enter a valid key from Google AI Studio.'
-        }
-      };
-    }
-
-    if (isServiceOrPermissionDenied) {
-      return {
-        status: 403,
-        isFatalAuth: !lower.includes('http_referrer_blocked'),
-        body: {
-          error:
-            lang === 'bn'
-              ? 'এই API Key-এর প্রজেক্টে Gemini API চালু বা অনুমোদিত নয়। AI Studio থেকে নতুন একটি Key দিন।'
-              : 'Gemini API is disabled or restricted for this key. Please create a new key in AI Studio.'
+              ? 'API Key সঠিক নয়। সেটিংস (⚙) থেকে সঠিক Gemini API Key দিন।'
+              : 'Invalid API Key. Please update your Gemini API Key in Settings.'
         }
       };
     }
@@ -398,15 +334,14 @@ export async function processTradingTalk(
       lower.includes('resource_exhausted') ||
       lower.includes('quota') ||
       lower.includes('rate-limit') ||
-      lower.includes('rate_limit')
+      lower.includes('exceeded')
     ) {
       return {
         status: 429,
-        isFatalAuth: true,
         body: {
           error:
             lang === 'bn'
-              ? 'এই API Key-এর আজকের ফ্রি কোটা (429) শেষ। একটু পরে বা অন্য Key দিন।'
+              ? 'এই API Key-এর আজকের ফ্রি কোটা (429) শেষ। সেটিংস (⚙) থেকে অন্য Key দিন।'
               : 'Free quota exceeded (429) for this API Key. Switch key in Settings or try later.'
         }
       };
@@ -416,14 +351,10 @@ export async function processTradingTalk(
       (err instanceof Error && /abort|timeout/i.test(err.name + ' ' + err.message)) ||
       lower.includes('abort') ||
       lower.includes('timeout') ||
-      httpStatus === 500 ||
       httpStatus === 502 ||
       httpStatus === 503 ||
       httpStatus === 504 ||
-      lower.includes('unavailable') ||
-      lower.includes('high demand') ||
-      lower.includes('overloaded') ||
-      lower.includes('try again later');
+      lower.includes('unavailable');
 
     if (isTimeout) {
       return {
@@ -475,14 +406,14 @@ export async function processTradingTalk(
         clearTimeout(hedgeTimer);
         hedgeTimer = null;
       }
-      resolve({ status: res.status, body: res.body });
+      resolve(res);
     };
 
     const startHedge = () => {
       if (settled || hedgeStarted) return;
       hedgeStarted = true;
       pendingCount += 1;
-      callTalkModel('gemini-4-hydrogen', true, 9000, 2)
+      callTalkModel('gemini-4-hydrogen', true, 7500)
         .then(finish)
         .catch((err) => {
           lastErr = err;
@@ -493,15 +424,16 @@ export async function processTradingTalk(
         });
     };
 
-    hedgeTimer = setTimeout(startHedge, 3500);
+    hedgeTimer = setTimeout(startHedge, 4500);
 
-    callTalkModel('gemini-3.1-flash-lite', false, 9500, 2)
+    callTalkModel('gemini-3.1-flash-lite', false, 9000)
       .then(finish)
       .catch((err) => {
         lastErr = err;
         pendingCount -= 1;
         const mapped = mapTalkError(err);
-        if (mapped.isFatalAuth) {
+        const isAuthErr = mapped.status === 400 || mapped.status === 401 || mapped.status === 403;
+        if (isAuthErr) {
           finish(mapped);
           return;
         }

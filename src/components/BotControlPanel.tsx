@@ -323,9 +323,7 @@ export const BotControlPanel: React.FC<BotControlPanelProps> = ({
               }`}
             >
               <Settings className="h-3.5 w-3.5" />
-              <span className="font-mono-tabular">
-                API •••{confirmedApiKey.slice(-4)}
-              </span>
+              <span>API</span>
               <span className="h-1.5 w-1.5 rounded-full bg-[#10b981]" />
             </button>
           )}
@@ -401,8 +399,8 @@ export const BotControlPanel: React.FC<BotControlPanelProps> = ({
                 <Sparkles className="h-3.5 w-3.5" />
                 <span>
                   {lang === 'bn'
-                    ? 'আপনার নিজের Gemini API Key দিন (শুধু আপনার ব্রাউজারে সেভ থাকবে)'
-                    : 'Enter your own Gemini API Key (saved only in your browser)'}
+                    ? 'Gemini API Key দিন (Confirm করলে অটো Done হবে)'
+                    : 'Enter Gemini API Key (Confirm to activate AI analysis)'}
                 </span>
               </div>
               {confirmedApiKey && (
@@ -463,24 +461,9 @@ export const BotControlPanel: React.FC<BotControlPanelProps> = ({
       )}
 
       {scanError && (
-        <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#ef4444]/40 bg-[#ef4444]/10 px-3.5 py-2.5 text-xs font-medium text-red-200">
-          <div className="flex items-center gap-2">
-            <ShieldAlert className="h-4 w-4 shrink-0 text-[#ef4444]" />
-            <span>{scanError}</span>
-          </div>
-          {(!confirmedApiKey || /key|কোটা|লিমিট|429|401|403|quota|invalid|permission|সঠিক নয়|অনুমতি|সাপোর্ট/i.test(scanError)) && (
-            <button
-              type="button"
-              onClick={() => {
-                setGeminiKeyDraft('');
-                setEditingApiKey(true);
-                setShowApiSettings(true);
-              }}
-              className="shrink-0 rounded-lg border border-[#22d3ee]/40 bg-[#0d2a3d] px-2.5 py-1 text-[11px] font-bold text-[#67e8f9] hover:bg-[#123852]"
-            >
-              {lang === 'bn' ? 'API Key পরিবর্তন' : 'Change API Key'}
-            </button>
-          )}
+        <div className="mt-3 flex items-center gap-2 rounded-xl border border-[#ef4444]/40 bg-[#ef4444]/10 px-3.5 py-2.5 text-xs font-medium text-red-200">
+          <ShieldAlert className="h-4 w-4 shrink-0 text-[#ef4444]" />
+          <span>{scanError}</span>
         </div>
       )}
 
@@ -489,8 +472,8 @@ export const BotControlPanel: React.FC<BotControlPanelProps> = ({
           <Lock className="h-4 w-4 shrink-0 text-[#fbbf24]" />
           <span>
             {lang === 'bn'
-              ? 'কাজ শুরু করতে উপরে আপনার নিজের Gemini API Key দিয়ে Confirm করুন — প্রতিটি ইউজার তার নিজের API দিয়েই চালাতে পারবেন।'
-              : 'Enter and confirm your own Gemini API Key above — each user runs with their own API key.'}
+              ? 'কাজ শুরু করতে উপরে আপনার Gemini API Key দিয়ে Confirm করুন — এরপর বটের সব ট্রেডিং অপশন চালু হবে।'
+              : 'Enter and confirm your Gemini API Key above to unlock all bot trading controls.'}
           </span>
         </div>
       ) : (

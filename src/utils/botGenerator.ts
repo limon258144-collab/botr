@@ -24,8 +24,8 @@ export function generateStandaloneBotCode(
     window.location &&
     window.location.origin &&
     window.location.origin.indexOf('http') === 0
-      ? window.location.origin.replace('://ais-dev-', '://ais-pre-')
-      : 'https://ais-pre-e6tjtgjchuhceufh5ffprz-179064301585.asia-southeast1.run.app';
+      ? window.location.origin
+      : 'https://botr-wrys.vercel.app';
 
   return `(function () {
   'use strict';
@@ -44,8 +44,7 @@ export function generateStandaloneBotCode(
   var SESSION_KEY = 'tradelens_injected_session_v1';
   var DEVICE_ID_KEY = 'tradelens_device_id_v1';
   var USED_KEYS_KEY = 'tradelens_used_keys_v1';
-  var API_KEY_STORAGE = 'tradelens_user_gemini_api_key_v2';
-  var API_MODE_STORAGE = 'tradelens_user_gemini_mode_v2';
+  var API_KEY_STORAGE = 'tradelens_gemini_api_key_v1';
   var TIMEFRAMES = ['5s', '10s', '15s', '20s', '30s', '1m'];
   var COUNTS = [1, 2, 3, 4, 5];
 
@@ -83,7 +82,6 @@ export function generateStandaloneBotCode(
     keyInput: '',
     errorMsg: '',
     apiKey: '',
-    apiEndpoint: 'gemini',
     apiKeyInput: '',
     apiKeyDone: false,
     apiKeyEditing: false,
@@ -576,23 +574,11 @@ export function generateStandaloneBotCode(
     return '';
   }
 
-  function sanitizeApiKeyInput(raw) {
-    return (raw || '')
-      .toString()
-      .replace(/[\\u200B-\\u200D\\uFEFF]/g, '')
-      .trim()
-      .replace(/^['"\`]+|['"\`]+$/g, '')
-      .trim();
-  }
-
   function restoreApiKey() {
     try {
-      localStorage.removeItem('tradelens_gemini_api_key_v1');
-      localStorage.removeItem(API_MODE_STORAGE);
-      var saved = sanitizeApiKeyInput(localStorage.getItem(API_KEY_STORAGE) || '');
-      if (saved && saved.length >= 16 && !/\\s/.test(saved)) {
+      var saved = (localStorage.getItem(API_KEY_STORAGE) || '').trim();
+      if (saved) {
         state.apiKey = saved;
-        state.apiEndpoint = 'gemini';
         state.apiKeyInput = saved;
         state.apiKeyDone = true;
         state.apiKeyEditing = false;
@@ -604,422 +590,15 @@ export function generateStandaloneBotCode(
   restoreApiKey();
   state.expanded = !state.unlocked;
 
-  var IS_SAME_ORIGIN = (typeof window !== 'undefined' && window.location && window.location.origin === '${appOrigin}');
   var TALK_API_URL = '${appOrigin}/api/trading-talk';
   var ANALYZE_API_URL = '${appOrigin}/api/trade-analyze';
-  var LOGO_URL = 'data:image/webp;base64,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';
-  var ROBOT_ORB_SVG =
-    '<svg width="48" height="48" viewBox="0 0 120 120" fill="none" style="position:relative;z-index:1;display:block;pointer-events:none;border-radius:9999px">' +
-      '<defs>' +
-        '<linearGradient id="tlGold" x1="35" y1="10" x2="85" y2="34" gradientUnits="userSpaceOnUse"><stop offset="0%" stop-color="#fef08a"/><stop offset="50%" stop-color="#f59e0b"/><stop offset="100%" stop-color="#b45309"/></linearGradient>' +
-        '<linearGradient id="tlCWing" x1="12" y1="36" x2="45" y2="78" gradientUnits="userSpaceOnUse"><stop offset="0%" stop-color="#67e8f9"/><stop offset="55%" stop-color="#06b6d4"/><stop offset="100%" stop-color="#1d4ed8"/></linearGradient>' +
-        '<linearGradient id="tlPWing" x1="108" y1="36" x2="75" y2="78" gradientUnits="userSpaceOnUse"><stop offset="0%" stop-color="#f0abfc"/><stop offset="55%" stop-color="#c026d3"/><stop offset="100%" stop-color="#6d28d9"/></linearGradient>' +
-        '<linearGradient id="tlHelm" x1="42" y1="30" x2="78" y2="76" gradientUnits="userSpaceOnUse"><stop offset="0%" stop-color="#334155"/><stop offset="50%" stop-color="#0f172a"/><stop offset="100%" stop-color="#020617"/></linearGradient>' +
-        '<linearGradient id="tlBan" x1="18" y1="86" x2="102" y2="86" gradientUnits="userSpaceOnUse"><stop offset="0%" stop-color="#22d3ee"/><stop offset="50%" stop-color="#3b82f6"/><stop offset="100%" stop-color="#d946ef"/></linearGradient>' +
-      '</defs>' +
-      '<circle cx="60" cy="60" r="59" fill="#02040a"/>' +
-      '<path d="M16 36 L44 54 L42 63 L22 50 Z M20 50 L44 62 L42 70 L24 62 Z M26 63 L45 70 L43 76 L29 72 Z" fill="url(#tlCWing)"/>' +
-      '<path d="M104 36 L76 54 L78 63 L98 50 Z M100 50 L76 62 L78 70 L96 62 Z M94 63 L75 70 L77 76 L91 72 Z" fill="url(#tlPWing)"/>' +
-      '<path d="M40 33 L37 18 L49 25 L60 11 L71 25 L83 18 L80 33 Z" fill="url(#tlGold)" stroke="#fef08a" stroke-width="1" stroke-linejoin="round"/>' +
-      '<polygon points="60,17 63.5,23 60,29 56.5,23" fill="#22d3ee" stroke="#e0f2fe" stroke-width="0.8"/>' +
-      '<path d="M41 37 C45 29 75 29 79 37 L82 54 L72 74 L60 79 L48 74 L38 54 Z" fill="url(#tlHelm)" stroke="#38bdf8" stroke-width="1.2"/>' +
-      '<path d="M43 49 L56 54 L53 59 L43 54 Z" fill="#00f0ff"/>' +
-      '<path d="M77 49 L64 54 L67 59 L77 54 Z" fill="#00f0ff"/>' +
-      '<path d="M58 32 L62 32 L61 48 L59 48 Z" fill="#38bdf8" opacity="0.85"/>' +
-      '<polygon points="22,78 98,78 106,88 98,98 22,98 14,88" fill="#050a18" stroke="url(#tlBan)" stroke-width="2.2"/>' +
-      '<text x="60" y="92" text-anchor="middle" font-family="system-ui,sans-serif" font-weight="900" font-style="italic" font-size="13.5" letter-spacing="0.5"><tspan fill="#ffffff">TRADE </tspan><tspan fill="#22d3ee">LENS</tspan></text>' +
-      '<polygon points="60,97 65,103 60,109 55,103" fill="#22d3ee" stroke="#e0f2fe" stroke-width="0.8"/>' +
-    '</svg>';
-  var ROBOT_HDR_SVG =
-    '<svg width="14" height="14" viewBox="0 0 120 120" fill="none" style="position:relative;z-index:1;display:block;pointer-events:none;border-radius:3px">' +
-      '<circle cx="60" cy="60" r="59" fill="#02040a"/>' +
-      '<path d="M16 36 L44 54 L42 63 L22 50 Z M20 50 L44 62 L42 70 L24 62 Z" fill="#22d3ee"/>' +
-      '<path d="M104 36 L76 54 L78 63 L98 50 Z M100 50 L76 62 L78 70 L96 62 Z" fill="#c026d3"/>' +
-      '<path d="M39 33 L36 16 L49 24 L60 9 L71 24 L84 16 L81 33 Z" fill="#f59e0b"/>' +
-      '<path d="M39 37 C44 28 76 28 81 37 L84 56 L73 79 L60 85 L47 79 L36 56 Z" fill="#0f172a" stroke="#38bdf8" stroke-width="3"/>' +
-      '<path d="M42 49 L57 55 L53 61 L42 55 Z" fill="#00f0ff"/>' +
-      '<path d="M78 49 L63 55 L67 61 L78 55 Z" fill="#00f0ff"/>' +
-      '<polygon points="20,84 100,84 106,95 100,105 20,105 14,95" fill="#050a18" stroke="#22d3ee" stroke-width="4"/>' +
-    '</svg>';
-  var imgBlocked = false;
-  function getOrbLogoHtml() {
-    return ROBOT_ORB_SVG + (imgBlocked ? '' : '<img src="' + LOGO_URL + '" alt="TRADE LENS" draggable="false" style="position:absolute;inset:0;z-index:2;width:100%!important;height:100%!important;border-radius:9999px;object-fit:cover;pointer-events:none"/>');
-  }
-  function getHeaderLogoHtml() {
-    return ROBOT_HDR_SVG + (imgBlocked ? '' : '<img src="' + LOGO_URL + '" alt="TL" draggable="false" style="position:absolute;inset:0;z-index:2;width:100%!important;height:100%!important;border-radius:4px;object-fit:cover;pointer-events:none"/>');
-  }
-
-  function extractRestErrorMessage(data, fallbackMsg) {
-    if (data && data.error) {
-      if (typeof data.error === 'string') return data.error;
-      if (data.error.message) return data.error.message;
-    }
-    if (data && typeof data.message === 'string') return data.message;
-    return fallbackMsg || 'Request failed';
-  }
-
-  function isTransientApiErr(err) {
-    var st = err && err.httpStatus;
-    var msg = (err && err.message) ? err.message : '';
-    return st === 500 || st === 502 || st === 503 || st === 504 || /high demand|spikes in demand|unavailable|overloaded|try again later|abort|timeout|timed out/i.test(msg);
-  }
-
-  function isFatalKeyErr(err) {
-    var st = err && err.httpStatus;
-    var msg = (err && err.message) ? err.message : '';
-    var lower = msg.toLowerCase();
-    if (lower.indexOf('http_referrer_blocked') !== -1) return false;
-    return (
-      st === 401 ||
-      st === 429 ||
-      /access_token_type_unsupported|api_key_invalid|api key not valid|invalid api key|unauthenticated|api_key_service_blocked|service_disabled|resource_exhausted|quota/i.test(msg)
-    );
-  }
-
-  function runGeminiSteps(steps) {
-    var idx = 0;
-    var lastErr = null;
-    function next() {
-      if (idx >= steps.length) {
-        return Promise.reject(lastErr || new Error('Request failed'));
-      }
-      var fn = steps[idx++];
-      return fn().catch(function (err) {
-        lastErr = err;
-        if (isFatalKeyErr(err)) {
-          return Promise.reject(err);
-        }
-        return next();
-      });
-    }
-    return next();
-  }
-
-  function callGeminiEndpoint(apiKey, model, bodyObj, maxRetries, timeoutMs) {
-    var retries = typeof maxRetries === 'number' ? maxRetries : 2;
-    var waitMs = typeof timeoutMs === 'number' ? timeoutMs : 11000;
-    var baseUrl = 'https://generativelanguage.googleapis.com/v1beta/models/' + encodeURIComponent(model) + ':generateContent';
-
-    function singleFetch(useQueryKey) {
-      var targetUrl = useQueryKey ? (baseUrl + '?key=' + encodeURIComponent(apiKey)) : baseUrl;
-      var headers = useQueryKey
-        ? { 'Content-Type': 'application/json' }
-        : { 'Content-Type': 'application/json', 'x-goog-api-key': apiKey };
-      var ctrl = typeof AbortController === 'function' ? new AbortController() : null;
-      var timer = ctrl ? setTimeout(function () { try { ctrl.abort(); } catch (e) {} }, waitMs) : null;
-      var fetchOpts = {
-        method: 'POST',
-        headers: headers,
-        body: JSON.stringify(bodyObj)
-      };
-      if (ctrl) fetchOpts.signal = ctrl.signal;
-
-      return fetch(targetUrl, fetchOpts).then(function (res) {
-        if (timer) clearTimeout(timer);
-        return res.json().catch(function () { return {}; }).then(function (data) {
-          if (!res.ok) {
-            var err = new Error(extractRestErrorMessage(data, 'HTTP ' + res.status));
-            err.httpStatus = res.status;
-            throw err;
-          }
-          return data;
-        });
-      }).catch(function (err) {
-        if (timer) clearTimeout(timer);
-        throw err;
-      });
-    }
-
-    function doAttempt(attempt) {
-      return singleFetch(false).catch(function (err) {
-        var st = err && err.httpStatus;
-        var em = (err && err.message) ? err.message : '';
-        var tryQueryFallback = st === 400 || st === 401 || st === 403 || /failed to fetch|network|load failed/i.test(em);
-        if (tryQueryFallback) {
-          return singleFetch(true);
-        }
-        throw err;
-      }).catch(function (err) {
-        if (attempt < retries && isTransientApiErr(err)) {
-          return new Promise(function (resolve) {
-            setTimeout(resolve, 500 * (attempt + 1));
-          }).then(function () {
-            return doAttempt(attempt + 1);
-          });
-        }
-        throw err;
-      });
-    }
-
-    return doAttempt(0);
-  }
-
-  function verifyDirectGeminiKey(trimmed) {
-    var looksLikeGeminiKey = /^(AIza[0-9A-Za-z_-]{20,}|AQ\\.[0-9A-Za-z._-]{20,})$/.test(trimmed);
-    return fetch(
-      'https://generativelanguage.googleapis.com/v1beta/models?pageSize=1&key=' + encodeURIComponent(trimmed),
-      { method: 'GET' }
-    )
-      .then(function (res) {
-        if (res.ok) return 'gemini';
-        return fetch(
-          'https://generativelanguage.googleapis.com/v1beta/models?pageSize=1',
-          {
-            method: 'GET',
-            headers: { 'x-goog-api-key': trimmed }
-          }
-        ).then(function (hRes) {
-          if (hRes.ok) return 'gemini';
-          return hRes.json().catch(function () { return {}; }).then(function (hData) {
-            var hMsg = extractRestErrorMessage(hData, 'HTTP ' + hRes.status);
-            if (hRes.status === 400 || hRes.status === 401 || hRes.status === 403) {
-              // Some restricted or AQ keys disallow ListModels but work on generateContent; probe models first.
-              return callGeminiEndpoint(
-                trimmed,
-                'gemini-3.1-flash-lite',
-                { contents: [{ role: 'user', parts: [{ text: 'ping' }] }] },
-                0,
-                7000
-              ).then(function () {
-                return 'gemini';
-              }).catch(function (probeErr) {
-                if (isTransientApiErr(probeErr) && looksLikeGeminiKey) return 'gemini';
-                return callGeminiEndpoint(
-                  trimmed,
-                  'gemini-4-hydrogen',
-                  {
-                    contents: [{ role: 'user', parts: [{ text: 'ping' }] }],
-                    generationConfig: { thinkingConfig: { thinkingLevel: 'LOW' } }
-                  },
-                  0,
-                  7000
-                ).then(function () {
-                  return 'gemini';
-                }).catch(function (probe2Err) {
-                  if (!isFatalKeyErr(probe2Err) && looksLikeGeminiKey) return 'gemini';
-                  var rawErr = probe2Err || probeErr || { message: hMsg, httpStatus: hRes.status };
-                  var outErr = new Error(normalizeWidgetError(rawErr, 'API Key সঠিক নয়। সঠিক Gemini API Key দিন।'));
-                  outErr.httpStatus = (rawErr && rawErr.httpStatus) || hRes.status;
-                  throw outErr;
-                });
-              });
-            }
-            if (looksLikeGeminiKey) return 'gemini';
-            var otherErr = new Error(normalizeWidgetError({ message: hMsg, httpStatus: hRes.status }, 'API Key সঠিক নয়। সঠিক Gemini API Key দিন।'));
-            otherErr.httpStatus = hRes.status;
-            throw otherErr;
-          });
-        });
-      })
-      .catch(function (err) {
-        var em = (err && err.message) ? err.message : '';
-        if (/failed to fetch|network|load failed/i.test(em) && looksLikeGeminiKey) {
-          return 'gemini';
-        }
-        throw err;
-      });
-  }
-
-  function directGeminiAnalyze(apiKey, endpointMode, assetName, tf, count, canvasBias, priceText) {
-    var biasDesc = canvasBias > 0.12
-      ? 'Strong Green Candle Dominance'
-      : canvasBias < -0.12
-      ? 'Strong Red Candle Dominance'
-      : 'Balanced / Consolidation Candles';
-    var promptText =
-      'Live Chart Snapshot:\\n' +
-      '- Asset: ' + assetName + '\\n' +
-      '- Timeframe: ' + tf + '\\n' +
-      '- Trade Count: ' + count + '\\n' +
-      '- Visible Price: ' + (priceText || 'N/A') + '\\n' +
-      '- Chart Visual Candle Bias (-1 bear to +1 bull): ' + Number(canvasBias || 0).toFixed(3) + ' (' + biasDesc + ')\\n' +
-      '- Scan Timestamp: ' + new Date().toISOString();
-
-    var sysAnalyzeText = 'You are TRADE LENS quantitative short-term trading signal analyzer. Analyze the market metrics fast and decide strictly UP or DOWN. Set reason3Words to a crisp 2-to-4 word Bengali trading reason (e.g. "বুলিশ ইএমএ ক্রস", "সাপোর্ট লেভেল রিবাউন্ড", "রেজিস্ট্যান্স লেভেল রিজেকশন", "আরএসআই ওভারবট রিভার্সাল", "ব্রেকআউট আপ মোমেন্টাম"). Set reason3WordsEn to the concise 2-to-4 word English equivalent. Return valid JSON matching the schema.';
-    var analyzeSchema = {
-      type: 'OBJECT',
-      properties: {
-        direction: { type: 'STRING' },
-        confidence: { type: 'INTEGER' },
-        reason3Words: { type: 'STRING' },
-        reason3WordsEn: { type: 'STRING' },
-        rsi: { type: 'INTEGER' },
-        emaTrend: { type: 'STRING' }
-      },
-      required: ['direction', 'confidence', 'reason3Words', 'reason3WordsEn', 'rsi', 'emaTrend']
-    };
-
-    function buildAnalyzeBody(isHydrogen) {
-      return {
-        systemInstruction: { parts: [{ text: sysAnalyzeText }] },
-        contents: [{ role: 'user', parts: [{ text: promptText }] }],
-        generationConfig: isHydrogen
-          ? {
-              thinkingConfig: { thinkingLevel: 'LOW' },
-              responseMimeType: 'application/json',
-              responseSchema: analyzeSchema
-            }
-          : {
-              temperature: 0.2,
-              responseMimeType: 'application/json',
-              responseSchema: analyzeSchema
-            }
-      };
-    }
-
-    function runModel(modelName) {
-      var isHydrogen = modelName.indexOf('hydrogen') !== -1;
-      return callGeminiEndpoint(apiKey, modelName, buildAnalyzeBody(isHydrogen), 2, 11000).then(function (data) {
-        var parts = (data && data.candidates && data.candidates[0] && data.candidates[0].content && data.candidates[0].content.parts) || [];
-        var rawText = '';
-        for (var i = 0; i < parts.length; i++) {
-          if (parts[i] && typeof parts[i].text === 'string') rawText += parts[i].text;
-        }
-        rawText = rawText.trim();
-        if (rawText.indexOf('\`\`\`') === 0) {
-          rawText = rawText.replace(/^\`\`\`(?:json)?\\s*/i, '').replace(/\`\`\`\\s*$/, '').trim();
-        }
-        if (!rawText) throw new Error('Empty signal response');
-        var parsed = JSON.parse(rawText);
-        var dir = String(parsed.direction || '').toUpperCase().indexOf('DOWN') !== -1 ? 'DOWN' : 'UP';
-        var conf = Number(parsed.confidence);
-        var rsiNum = Number(parsed.rsi);
-        return {
-          direction: dir,
-          confidence: isFinite(conf) ? Math.min(97, Math.max(75, Math.round(conf))) : 88,
-          reason3Words: (parsed.reason3Words && String(parsed.reason3Words).trim()) || (dir === 'UP' ? 'বুলিশ ইএমএ ক্রস' : 'বেয়ারিশ ইএমএ ক্রস'),
-          reason3WordsEn: (parsed.reason3WordsEn && String(parsed.reason3WordsEn).trim()) || (dir === 'UP' ? 'Bullish EMA Cross' : 'Bearish EMA Cross'),
-          rsi: isFinite(rsiNum) ? Math.min(88, Math.max(15, Math.round(rsiNum))) : (dir === 'UP' ? 42 : 61),
-          emaTrend: String(parsed.emaTrend || '').toUpperCase().indexOf('BEAR') !== -1 ? 'BEARISH' : (dir === 'DOWN' ? 'BEARISH' : 'BULLISH')
-        };
-      });
-    }
-
-    return runGeminiSteps([
-      function () { return runModel('gemini-3.1-flash-lite'); },
-      function () { return runModel('gemini-4-hydrogen'); }
-    ]);
-  }
-
-  function directGeminiTalk(apiKey, endpointMode, message, history, lastTrade, currentState) {
-    var sysText =
-      'You are TRADE LENS (ট্রেড লেন্স), a live bilingual voice & text trading controller embedded directly inside Quotex.\\n' +
-      'SCOPE: Respond ONLY to trading, technical indicators, market direction, timeframes, risk control, and bot commands.\\n' +
-      'LANGUAGE: Reply concisely in natural Bengali (1 to 2 crisp sentences).\\n' +
-      'ACTION RULE: When the user asks to scan, analyze, check market, or take trades (even if Bengali voice-to-text slightly misspells words, e.g. "মার্কেট টানো বাস করে দুইটা ট্রেড নাও" / "এনালাইজ" / "স্কেন" / "টেড নাও"), ALWAYS invoke scan_market with the requested tradeCount (একটা=1, দুইটা=2, তিনটা=3, চারটা=4, পাঁচটা=5) and autoTrade: true. When asked to switch pair, change settings, place direct UP/DOWN trade, or check status, ALWAYS call the matching tool.\\n' +
-      'Current State: Asset=' + (currentState.asset || 'Quotex Pair') + ', Timeframe=' + (currentState.timeframe || '5s') + ', TradeCount=' + (currentState.tradeCount || 1) + 'x, AutoTrade=' + (currentState.autoTrade ? 'ON' : 'OFF') +
-      (lastTrade ? ('. Last Signal: ' + lastTrade.direction + ' on ' + lastTrade.asset + ' (' + lastTrade.reason3Words + ', ' + lastTrade.confidence + '%)') : '.');
-
-    var contents = [];
-    if (Array.isArray(history)) {
-      for (var i = 0; i < history.length; i++) {
-        var h = history[i];
-        if (h && typeof h.text === 'string' && h.text.trim()) {
-          var hText = h.text.trim();
-          var hRole = h.sender === 'user' ? 'user' : 'model';
-          if (contents.length === 0 && hRole === 'model') continue;
-          if (i === history.length - 1 && hRole === 'user' && hText === message.trim()) continue;
-          contents.push({
-            role: hRole,
-            parts: [{ text: hText }]
-          });
-        }
-      }
-    }
-    contents.push({ role: 'user', parts: [{ text: message }] });
-
-    var talkTools = [{
-      functionDeclarations: [
-        {
-          name: 'scan_market',
-          description: 'Run laser scan signal analysis and auto-trade if enabled.',
-          parameters: {
-            type: 'OBJECT',
-            properties: {
-              timeframe: { type: 'STRING' },
-              tradeCount: { type: 'INTEGER' },
-              autoTrade: { type: 'BOOLEAN' }
-            }
-          }
-        },
-        {
-          name: 'change_market',
-          description: 'Switch the active trading asset pair.',
-          parameters: {
-            type: 'OBJECT',
-            properties: { asset: { type: 'STRING' } }
-          }
-        },
-        {
-          name: 'set_trade_settings',
-          description: 'Update timeframe, trade count, or auto-trade.',
-          parameters: {
-            type: 'OBJECT',
-            properties: {
-              timeframe: { type: 'STRING' },
-              tradeCount: { type: 'INTEGER' },
-              autoTrade: { type: 'BOOLEAN' }
-            }
-          }
-        },
-        {
-          name: 'place_manual_trade',
-          description: 'Execute an immediate UP or DOWN trade.',
-          parameters: {
-            type: 'OBJECT',
-            properties: {
-              direction: { type: 'STRING' },
-              tradeCount: { type: 'INTEGER' }
-            },
-            required: ['direction']
-          }
-        },
-        {
-          name: 'get_market_status',
-          description: 'Read the current asset, timeframe, and auto-trade status.'
-        }
-      ]
-    }];
-
-    function buildTalkBody(isHydrogen) {
-      return {
-        systemInstruction: { parts: [{ text: sysText }] },
-        contents: contents,
-        generationConfig: isHydrogen
-          ? { thinkingConfig: { thinkingLevel: 'LOW' } }
-          : { temperature: 0.25 },
-        tools: talkTools
-      };
-    }
-
-    function runTalk(modelName) {
-      var isHydrogen = modelName.indexOf('hydrogen') !== -1;
-      return callGeminiEndpoint(apiKey, modelName, buildTalkBody(isHydrogen), 2, 11000).then(function (data) {
-        var parts = (data && data.candidates && data.candidates[0] && data.candidates[0].content && data.candidates[0].content.parts) || [];
-        var toolCalls = [];
-        var replyParts = [];
-        for (var p = 0; p < parts.length; p++) {
-          var part = parts[p];
-          if (part && part.functionCall && part.functionCall.name) {
-            toolCalls.push({ name: part.functionCall.name, args: part.functionCall.args || {} });
-          } else if (part && typeof part.text === 'string' && part.text.trim()) {
-            replyParts.push(part.text.trim());
-          }
-        }
-        var reply = replyParts.join(' ').trim();
-        if (!reply && toolCalls.length === 0) throw new Error('Empty response received from Gemini API.');
-        return { reply: reply, toolCalls: toolCalls };
-      });
-    }
-
-    return runGeminiSteps([
-      function () { return runTalk('gemini-3.1-flash-lite'); },
-      function () { return runTalk('gemini-4-hydrogen'); }
-    ]);
-  }
+  var LOGO_URL = '${appOrigin}/assets/aistudio/image_6afebafa.png';
+  var FALLBACK_SVG = '<svg width="26" height="26" viewBox="0 0 32 32" fill="none"><line x1="9" y1="6" x2="9" y2="26" stroke="#22d3ee" stroke-width="2"/><rect x="6.5" y="10" width="5" height="10" rx="1" fill="#22d3ee"/><line x1="16" y1="4" x2="16" y2="28" stroke="#a855f7" stroke-width="2"/><rect x="13.5" y="9" width="5" height="13" rx="1" fill="#a855f7"/><line x1="23" y1="8" x2="23" y2="24" stroke="#10b981" stroke-width="2"/><rect x="20.5" y="12" width="5" height="7" rx="1" fill="#10b981"/></svg>';
+  var ORB_IMG_HTML = '<img src="' + LOGO_URL + '" alt="TRADE LENS" draggable="false" style="position:relative;z-index:2;width:54px;height:54px;border-radius:9999px;object-fit:cover;pointer-events:none"/>';
+  var HEADER_LOGO_HTML = '<img src="' + LOGO_URL + '" alt="TL" draggable="false" style="position:relative;z-index:2;width:34px;height:34px;border-radius:8px;object-fit:cover;pointer-events:none"/>';
 
   function verifyAndSaveApiKey(rawKey) {
-    var trimmed = sanitizeApiKeyInput(rawKey);
+    var trimmed = (rawKey || '').trim();
     state.apiKeyInput = trimmed;
     if (!trimmed) {
       state.apiKeyError = 'Gemini API Key দিন।';
@@ -1032,16 +611,13 @@ export function generateStandaloneBotCode(
       return;
     }
     if (state.apiKeyVerifying) return;
-    var looksLikeGeminiKey = /^(AIza[0-9A-Za-z_-]{20,}|AQ\\.[0-9A-Za-z._-]{20,})$/.test(trimmed);
+    var looksLikeGeminiKey = /^AIza[0-9A-Za-z_-]{20,}$/.test(trimmed);
 
-    function commitApiKey(endpointMode) {
-      var finalMode = endpointMode === 'vertex' ? 'vertex' : 'gemini';
+    function commitApiKey() {
       try {
         localStorage.setItem(API_KEY_STORAGE, trimmed);
-        localStorage.setItem(API_MODE_STORAGE, finalMode);
       } catch (e) {}
       state.apiKey = trimmed;
-      state.apiEndpoint = finalMode;
       state.apiKeyInput = trimmed;
       state.apiKeyDone = true;
       state.apiKeyEditing = false;
@@ -1058,54 +634,29 @@ export function generateStandaloneBotCode(
     state.scanError = '';
     renderPanel();
 
-    function verifyViaServerProxy() {
-      return fetch(ANALYZE_API_URL, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ mode: 'verify', apiKey: trimmed })
-      }).then(function (res) {
+    fetch(ANALYZE_API_URL, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ mode: 'verify', apiKey: trimmed })
+    })
+      .then(function (res) {
         return res.json().catch(function () { return {}; }).then(function (data) {
           var isExplicitBadKey = res.status === 400 || res.status === 401 || res.status === 403;
           if ((!res.ok || !data.ok) && (isExplicitBadKey || !looksLikeGeminiKey)) {
-            var proxyErr = new Error(data.error || 'API Key সঠিক নয়।');
-            proxyErr.httpStatus = res.status;
-            throw proxyErr;
+            throw new Error(data.error || 'API Key সঠিক নয়।');
           }
-          return 'gemini';
+          commitApiKey();
         });
-      });
-    }
-
-    var verifyPromise = IS_SAME_ORIGIN
-      ? verifyViaServerProxy().catch(function (err) {
-          var m = (err && err.message) ? err.message : '';
-          if (/failed to fetch|network|load failed|404/i.test(m)) {
-            return verifyDirectGeminiKey(trimmed);
-          }
-          throw err;
-        })
-      : verifyDirectGeminiKey(trimmed).catch(function (err) {
-          var m = (err && err.message) ? err.message : '';
-          var st = err && err.httpStatus;
-          if (st === 403 || /failed to fetch|network|load failed|referrer/i.test(m)) {
-            return verifyViaServerProxy().catch(function () { throw err; });
-          }
-          throw err;
-        });
-
-    verifyPromise
-      .then(function (modeUsed) {
-        commitApiKey(modeUsed);
       })
       .catch(function (err) {
         var msg = (err && err.message) ? err.message : 'API Key যাচাই করা যায়নি।';
         var isNetworkErr = /failed to fetch|network|load failed/i.test(msg);
         if (isNetworkErr && looksLikeGeminiKey) {
-          commitApiKey('gemini');
+          commitApiKey();
           return;
         }
         state.apiKeyVerifying = false;
-        state.apiKeyError = normalizeWidgetError(err, msg);
+        state.apiKeyError = msg;
         playFx(240, 160, 0.12);
         renderPanel();
       });
@@ -1256,26 +807,16 @@ export function generateStandaloneBotCode(
   var talkErrTimer = null;
 
   function normalizeWidgetError(raw, fallbackMsg) {
-    var st = raw && typeof raw === 'object' ? raw.httpStatus : 0;
-    var msg = (raw && typeof raw === 'object' ? (raw.message || '') : (raw || '')).toString().trim();
+    var msg = (raw || '').toString().trim();
     if (!msg) return fallbackMsg;
-    if (/access_token_type_unsupported/i.test(msg)) {
-      return 'এই Key-টি Gemini API-তে কাজ করছে না। AI Studio থেকে AIza দিয়ে শুরু নতুন Key দিন।';
+    if (/api_key_invalid|api key not valid|invalid api key|\b(401|403)\b/i.test(msg)) {
+      return 'API Key সঠিক নয়। সেটিংস (⚙) থেকে সঠিক Key দিন।';
     }
-    if (st === 401 || /api_key_invalid|api key not valid|invalid api key|unauthenticated|invalid authentication|\b401\b/i.test(msg)) {
-      return 'আপনার দেওয়া API Key-টি সঠিক নয়। সেটিংস (⚙) থেকে সঠিক Gemini API Key দিন।';
+    if (/429|resource_exhausted|quota|rate-limit|exceeded/i.test(msg)) {
+      return 'এই API Key-এর আজকের ফ্রি কোটা (429) শেষ। অন্য Key দিন।';
     }
-    if (st === 403 || /api_key_service_blocked|service_disabled|permission_denied|agent platform api|has not been used in project|\b403\b/i.test(msg)) {
-      return 'এই API Key-এর প্রজেক্টে Gemini API চালু বা অনুমোদিত নয়। AI Studio থেকে নতুন Key দিন।';
-    }
-    if (st === 429 || /429|resource_exhausted|quota|rate-limit|rate_limit/i.test(msg)) {
-      return 'আপনার দেওয়া API Key-এর কোটা/লিমিট (429) শেষ। একটু পরে বা অন্য Key দিন।';
-    }
-    if (st === 500 || st === 502 || st === 503 || st === 504 || /\b(500|502|503|504)\b|high demand|spikes in demand|unavailable|overloaded|try again later|temporarily|abort|timeout|timed out|gateway/i.test(msg)) {
-      return 'সার্ভারে সাময়িক চাপ বেশি — ২ সেকেন্ড পর আবার চেষ্টা করুন।';
-    }
-    if (st === 404 || /404|not found|unsupported/i.test(msg)) {
-      return 'সার্ভার মডেল সাময়িকভাবে পাওয়া যায়নি — আবার চেষ্টা করুন।';
+    if (/abort|timeout|timed out|504|gateway/i.test(msg)) {
+      return 'সার্ভারে সাময়িক চাপ বেশি — অনুগ্রহ করে আবার চেষ্টা করুন।';
     }
     if (/failed to fetch|network|load failed/i.test(msg)) {
       return 'নেটওয়ার্ক সংযোগে সমস্যা — আবার চেষ্টা করুন।';
@@ -1284,7 +825,7 @@ export function generateStandaloneBotCode(
       try {
         var parsed = JSON.parse(msg);
         var inner = (parsed && parsed.error && parsed.error.message) || (parsed && parsed.message) || '';
-        if (inner) return normalizeWidgetError({ message: inner, httpStatus: st }, fallbackMsg);
+        if (inner) return normalizeWidgetError(inner, fallbackMsg);
       } catch (e) {}
       return fallbackMsg;
     }
@@ -1294,12 +835,6 @@ export function generateStandaloneBotCode(
   function askGeminiTrading(txt) {
     var clean = (txt || '').trim();
     if (!clean || state.talkThinking) return;
-    if (!state.apiKeyDone || !state.apiKey) {
-      state.settingsMode = true;
-      state.talkError = 'আপনার নিজের Gemini API Key দিয়ে Confirm করুন।';
-      renderPanel();
-      return;
-    }
     if (talkErrTimer) {
       clearTimeout(talkErrTimer);
       talkErrTimer = null;
@@ -1318,22 +853,21 @@ export function generateStandaloneBotCode(
     var historyPayload = state.chatMessages.slice(-6).map(function (m) {
       return { sender: m.sender, text: m.text };
     });
-    var curStatePayload = {
-      asset: detectQuotexAssetName(),
-      timeframe: state.timeframe,
-      tradeCount: state.tradeCount,
-      autoTrade: state.autoTrade
-    };
     var payloadStr = JSON.stringify({
       message: clean,
       apiKey: state.apiKey || undefined,
       lang: 'bn',
       lastTrade: state.lastTrade,
-      currentState: curStatePayload,
+      currentState: {
+        asset: detectQuotexAssetName(),
+        timeframe: state.timeframe,
+        tradeCount: state.tradeCount,
+        autoTrade: state.autoTrade
+      },
       history: historyPayload
     });
 
-    function fetchServerTalk(attempt) {
+    function postTalk(attempt) {
       return fetch(TALK_API_URL, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -1343,48 +877,26 @@ export function generateStandaloneBotCode(
           return res.json().catch(function () { return {}; }).then(function (data) {
             var hasCalls = Array.isArray(data.toolCalls) && data.toolCalls.length > 0;
             if (!res.ok || (!data.reply && !hasCalls)) {
-              if (res.status === 404 && IS_SAME_ORIGIN) {
-                return directGeminiTalk(state.apiKey, state.apiEndpoint, clean, historyPayload, state.lastTrade, curStatePayload);
-              }
               var retryable = res.status === 502 || res.status === 503 || res.status === 504;
               if (retryable && attempt < 1) {
-                return new Promise(function (resolve) { setTimeout(resolve, 350); }).then(function () {
-                  return fetchServerTalk(attempt + 1);
+                return new Promise(function (resolve) { setTimeout(resolve, 250); }).then(function () {
+                  return postTalk(attempt + 1);
                 });
               }
-              var errObj = new Error(normalizeWidgetError({ message: data.error, httpStatus: res.status }, 'Request failed (' + res.status + ')'));
-              errObj.httpStatus = res.status;
-              throw errObj;
+              throw new Error(normalizeWidgetError(data.error, 'Request failed (' + res.status + ')'));
             }
             return data;
           });
+        })
+        .catch(function (err) {
+          var em = (err && err.message) ? err.message : '';
+          if (attempt < 1 && /abort|timeout|failed to fetch|network|load failed/i.test(em)) {
+            return new Promise(function (resolve) { setTimeout(resolve, 250); }).then(function () {
+              return postTalk(attempt + 1);
+            });
+          }
+          throw err;
         });
-    }
-
-    function postTalk(attempt) {
-      if (!IS_SAME_ORIGIN) {
-        return directGeminiTalk(state.apiKey, state.apiEndpoint, clean, historyPayload, state.lastTrade, curStatePayload)
-          .catch(function (err) {
-            var st = err && err.httpStatus;
-            var em = (err && err.message) ? err.message : '';
-            if (st === 403 || /failed to fetch|network|load failed|referrer/i.test(em)) {
-              return fetchServerTalk(0).catch(function () { throw err; });
-            }
-            throw err;
-          });
-      }
-      return fetchServerTalk(attempt).catch(function (err) {
-        var em = (err && err.message) ? err.message : '';
-        if (/failed to fetch|network|load failed/i.test(em)) {
-          return directGeminiTalk(state.apiKey, state.apiEndpoint, clean, historyPayload, state.lastTrade, curStatePayload);
-        }
-        if (attempt < 1 && /abort|timeout/i.test(em)) {
-          return new Promise(function (resolve) { setTimeout(resolve, 250); }).then(function () {
-            return postTalk(attempt + 1);
-          });
-        }
-        throw err;
-      });
     }
 
     postTalk(0)
@@ -1417,7 +929,7 @@ export function generateStandaloneBotCode(
       })
       .catch(function (err) {
         state.talkThinking = false;
-        state.talkError = normalizeWidgetError(err, 'Gemini সংযোগ ব্যর্থ হয়েছে।');
+        state.talkError = normalizeWidgetError(err && err.message, 'Gemini সংযোগ ব্যর্থ হয়েছে।');
         renderPanel();
         talkErrTimer = setTimeout(function () {
           state.talkError = '';
@@ -1501,8 +1013,9 @@ export function generateStandaloneBotCode(
   var style = document.createElement('style');
   style.textContent = [
     '#tl-root-host{position:fixed;inset:0;pointer-events:none;z-index:2147483647;font-family:system-ui,-apple-system,BlinkMacSystemFont,Segoe UI,sans-serif;color:#f1f5f9;perspective:1100px}',
-    '#tl-orb{position:fixed;left:24px;bottom:24px;width:54px;height:54px;border-radius:9999px;background:#02040a;border:2.5px solid #22d3ee;box-shadow:0 0 18px rgba(34,211,238,0.55),0 6px 20px rgba(0,0,0,0.88),inset 0 1px 4px rgba(255,255,255,0.22);display:flex;align-items:center;justify-content:center;cursor:grab;pointer-events:auto;user-select:none;touch-action:none;overflow:hidden;animation:tlOrbArrive .68s cubic-bezier(0.22,1,0.36,1) both}',
-    '#tl-orb::before{content:"";position:absolute;left:9px;right:9px;top:2px;height:11px;border-radius:9999px;background:linear-gradient(180deg,rgba(255,255,255,0.24),transparent);pointer-events:none;z-index:3}',
+    '#tl-orb{position:fixed;left:24px;bottom:24px;width:54px;height:54px;border-radius:9999px;background:radial-gradient(circle at 28% 22%,rgba(56,189,248,0.36),#13254b 54%,#050a18 100%);border:2px solid #22d3ee;box-shadow:0 10px 26px rgba(34,211,238,0.45),0 3px 0 #040814,inset 0 2px 5px rgba(255,255,255,0.32);display:flex;align-items:center;justify-content:center;cursor:grab;pointer-events:auto;user-select:none;touch-action:none;overflow:visible;animation:tlOrbArrive .68s cubic-bezier(0.22,1,0.36,1) both}',
+    '#tl-orb img{width:46px!important;height:46px!important}',
+    '#tl-orb::before{content:"";position:absolute;left:9px;right:9px;top:2px;height:13px;border-radius:9999px;background:linear-gradient(180deg,rgba(255,255,255,0.35),transparent);pointer-events:none;z-index:3}',
     '#tl-orb::after{content:"";position:absolute;inset:-5px;border-radius:9999px;border:2px solid rgba(34,211,238,0.6);pointer-events:none;animation:tlOrbHalo 1.1s ease-out forwards}',
     '#tl-orb:active{cursor:grabbing;transform:scale(0.95)}',
     '@keyframes tlOrbArrive{0%{opacity:0;transform:translate3d(56px,56px,0) scale(0.18) rotate(-28deg)}66%{opacity:1;transform:translate3d(-4px,-4px,0) scale(1.1) rotate(5deg)}100%{opacity:1;transform:translate3d(0,0,0) scale(1) rotate(0deg)}}',
@@ -1514,8 +1027,9 @@ export function generateStandaloneBotCode(
     '#tl-panel.tl-open-anim{animation:tlPanelIn .26s cubic-bezier(0.22,1,0.36,1) both}',
     '.tl-prism{height:1.5px;width:100%;background:linear-gradient(90deg,transparent,#22d3ee 28%,#a855f7 68%,transparent);opacity:.9}',
     '.tl-hdr{display:flex;align-items:center;justify-content:space-between;gap:3px;padding:3.5px 5px;border-bottom:1px solid rgba(255,255,255,0.1);background:linear-gradient(180deg,rgba(255,255,255,0.04),transparent)}',
-    '.tl-logo-box{position:relative;width:16px;height:16px;border-radius:5px;border:1px solid rgba(56,189,248,0.6);background:#02040a;display:flex;align-items:center;justify-content:center;overflow:hidden;flex-shrink:0;box-shadow:0 2px 6px rgba(0,0,0,0.65),0 0 8px rgba(34,211,238,0.22)}',
-    '.tl-logo-box::after{content:"";position:absolute;inset:0;background:linear-gradient(135deg,rgba(255,255,255,0.18) 0%,transparent 55%);pointer-events:none;z-index:3}',
+    '.tl-logo-box{position:relative;width:16px;height:16px;border-radius:5px;border:1px solid rgba(56,189,248,0.55);background:radial-gradient(circle at 28% 22%,rgba(34,211,238,0.34),rgba(16,32,68,0.95) 58%,#070e1f 100%);display:flex;align-items:center;justify-content:center;overflow:hidden;flex-shrink:0;box-shadow:0 2px 6px rgba(0,0,0,0.65),0 0 8px rgba(34,211,238,0.22),inset 0 1px 1px rgba(255,255,255,0.35)}',
+    '.tl-logo-box img{width:12px!important;height:12px!important;border-radius:3px!important}',
+    '.tl-logo-box::after{content:"";position:absolute;inset:0;background:linear-gradient(135deg,rgba(255,255,255,0.25) 0%,transparent 55%);pointer-events:none;z-index:3}',
     '.tl-bot-pill{background:linear-gradient(180deg,#ff5757,#dc2626);border-bottom:1px solid #991b1b;color:#fff;font-size:6px;font-weight:900;padding:0.5px 3px;border-radius:3px;letter-spacing:.04em;box-shadow:0 2px 5px rgba(239,68,68,0.4),inset 0 1px 0 rgba(255,255,255,0.3);flex-shrink:0}',
     '.tl-pill-btn{border:1px solid rgba(255,255,255,0.16);background:linear-gradient(180deg,#162646,#0a1326);color:#e2e8f0;border-radius:5px;padding:1px 3px;font-size:6.5px;font-weight:700;cursor:pointer;font-family:monospace;box-shadow:0 1.5px 0 #040812,inset 0 1px 0 rgba(255,255,255,0.16)}',
     '.tl-pill-btn:active{transform:translateY(1px)}',
@@ -1555,7 +1069,7 @@ export function generateStandaloneBotCode(
     '<div id="tl-laser"></div>' +
     '<div id="tl-popup"></div>' +
     '<div id="tl-panel"></div>' +
-    '<div id="tl-orb" title="TRADE LENS">' + getOrbLogoHtml() + '</div>';
+    '<div id="tl-orb" title="TRADE LENS">' + ORB_IMG_HTML + '</div>';
   document.body.appendChild(host);
 
   var orb = document.getElementById('tl-orb');
@@ -1576,28 +1090,12 @@ export function generateStandaloneBotCode(
   function bindImgFallbacks() {
     var orbImg = orb.querySelector('img');
     if (orbImg) {
-      if (orbImg.complete && orbImg.naturalWidth === 0) {
-        imgBlocked = true;
-        orbImg.remove();
-      } else {
-        orbImg.onerror = function () {
-          imgBlocked = true;
-          this.remove();
-        };
-      }
+      orbImg.onerror = function () { orb.innerHTML = FALLBACK_SVG; };
     }
     var hdrBox = panel.querySelector('.tl-logo-box');
     var hdrImg = hdrBox ? hdrBox.querySelector('img') : null;
     if (hdrImg) {
-      if (hdrImg.complete && hdrImg.naturalWidth === 0) {
-        imgBlocked = true;
-        hdrImg.remove();
-      } else {
-        hdrImg.onerror = function () {
-          imgBlocked = true;
-          this.remove();
-        };
-      }
+      hdrImg.onerror = function () { hdrBox.innerHTML = FALLBACK_SVG; };
     }
   }
 
@@ -1726,7 +1224,7 @@ export function generateStandaloneBotCode(
     } else if (state.scanning) {
       orb.innerHTML = '<span style="position:relative;z-index:2;font-family:monospace;font-size:10px;font-weight:900;color:#22d3ee">SCAN</span>';
     } else {
-      orb.innerHTML = getOrbLogoHtml();
+      orb.innerHTML = ORB_IMG_HTML;
     }
 
     var gearSvg = '<svg width="9" height="9" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.01a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51h.01a1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.01a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>';
@@ -1735,7 +1233,7 @@ export function generateStandaloneBotCode(
       '<div class="tl-prism"></div>' +
       '<div class="tl-hdr">' +
         '<div style="display:flex;align-items:center;gap:3px;min-width:0;flex:1;overflow:hidden">' +
-          '<div class="tl-logo-box">' + getHeaderLogoHtml() + '</div>' +
+          '<div class="tl-logo-box">' + HEADER_LOGO_HTML + '</div>' +
           '<div style="display:flex;align-items:center;gap:2px;min-width:0;overflow:hidden">' +
             '<span style="font-size:8px;font-weight:800;color:#fff;letter-spacing:-0.02em;text-shadow:0 1px 2px rgba(0,0,0,0.8);white-space:nowrap;overflow:hidden;text-overflow:ellipsis">TRADE <span style="color:#22d3ee">LENS</span></span>' +
             (!(state.unlocked && state.apiKeyDone) ? '<span class="tl-bot-pill">BOT</span>' : '') +
@@ -1836,7 +1334,7 @@ export function generateStandaloneBotCode(
             '<span style="font-family:monospace;font-size:8px;font-weight:800;color:#22d3ee">' + (state.apiKeyDone ? '⚙ API সেটিংস' : '🔒 API KEY আবশ্যক') + '</span>' +
             (state.apiKeyDone ? '<button id="tl-settings-back" class="tl-pill-btn">← প্যানেল</button>' : '') +
           '</div>' +
-          (!state.apiKeyDone ? '<div style="font-size:7.5px;color:#cbd5e1;line-height:1.3">কাজ শুরু করতে আপনার নিজের Gemini API Key দিন — শুধু আপনার ডিভাইসেই সেভ থাকবে।</div>' : '') +
+          (!state.apiKeyDone ? '<div style="font-size:7.5px;color:#cbd5e1;line-height:1.3">কাজ শুরু করতে প্রথমে Gemini API Key দিন।</div>' : '') +
           apiLinkBoxHtml +
           settingsApiHtml +
         '</div>';
@@ -1870,9 +1368,7 @@ export function generateStandaloneBotCode(
           (state.talkError
             ? '<div style="border-radius:6px;border:1px solid rgba(239,68,68,0.45);background:rgba(239,68,68,0.14);padding:3px 5px;font-size:7.5px;font-weight:700;color:#fecaca;text-align:center;word-break:break-word;line-height:1.3">' +
                 state.talkError +
-                ((!state.apiKeyDone || /Key|কোটা|লিমিট|429|401|403|quota|invalid|permission|সঠিক নয়|অনুমতি|সাপোর্ট/i.test(state.talkError))
-                  ? ' <button id="tl-talk-open-settings" style="margin-left:3px;border:none;background:rgba(34,211,238,0.22);color:#67e8f9;border-radius:4px;padding:1px 4px;font-size:7px;font-weight:800;cursor:pointer">⚙ Key বদলান</button>'
-                  : '') +
+                ' <button id="tl-talk-open-settings" style="margin-left:3px;border:none;background:rgba(34,211,238,0.22);color:#67e8f9;border-radius:4px;padding:1px 4px;font-size:7px;font-weight:800;cursor:pointer">⚙ Key বদলান</button>' +
               '</div>'
             : '') +
           (state.micNote ? '<div style="font-size:7.5px;font-weight:700;color:#fbbf24;text-align:center">' + state.micNote + '</div>' : '') +
@@ -1893,7 +1389,7 @@ export function generateStandaloneBotCode(
           (state.scanError
             ? '<div style="border-radius:6px;border:1px solid rgba(239,68,68,0.45);background:rgba(239,68,68,0.14);padding:3px 5px;font-size:7.5px;font-weight:700;color:#fecaca;text-align:center;word-break:break-word;line-height:1.3">' +
                 state.scanError +
-                ((!state.apiKeyDone || /Key|কোটা|লিমিট|429|401|403|quota|invalid|permission|সঠিক নয়|অনুমতি|সাপোর্ট/i.test(state.scanError)) ? ' <button id="tl-open-settings-err" style="margin-left:3px;border:none;background:rgba(34,211,238,0.2);color:#67e8f9;border-radius:4px;padding:1px 4px;font-size:7px;font-weight:800;cursor:pointer">⚙ Key বদলান</button>' : '') +
+                ((!state.apiKeyDone || /Key|কোটা|429/i.test(state.scanError)) ? ' <button id="tl-open-settings-err" style="margin-left:3px;border:none;background:rgba(34,211,238,0.2);color:#67e8f9;border-radius:4px;padding:1px 4px;font-size:7px;font-weight:800;cursor:pointer">⚙ API দিন</button>' : '') +
               '</div>'
             : '') +
           '<div style="display:grid;grid-template-columns:1fr 1fr;gap:2.5px;background:#081124;border:1px solid rgba(56,189,248,0.22);border-radius:6px;padding:2px;box-shadow:inset 0 2px 5px rgba(0,0,0,0.75)">' +
@@ -2061,12 +1557,8 @@ export function generateStandaloneBotCode(
       if (apiClearBtn) {
         apiClearBtn.onclick = function () {
           playFx(480, 360, 0.06);
-          try {
-            localStorage.removeItem(API_KEY_STORAGE);
-            localStorage.removeItem(API_MODE_STORAGE);
-          } catch (e) {}
+          try { localStorage.removeItem(API_KEY_STORAGE); } catch (e) {}
           state.apiKey = '';
-          state.apiEndpoint = 'gemini';
           state.apiKeyInput = '';
           state.apiKeyDone = false;
           state.apiKeyEditing = true;
@@ -2266,7 +1758,7 @@ export function generateStandaloneBotCode(
       priceText: priceText
     });
 
-    function fetchServerAnalyze(attempt) {
+    function postAnalyze(attempt) {
       return fetch(ANALYZE_API_URL, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -2275,48 +1767,26 @@ export function generateStandaloneBotCode(
         .then(function (res) {
           return res.json().catch(function () { return {}; }).then(function (data) {
             if (!res.ok || !data.signal) {
-              if (res.status === 404 && IS_SAME_ORIGIN) {
-                return directGeminiAnalyze(state.apiKey, state.apiEndpoint, assetName, tf, count, canvasBias, priceText);
-              }
               var retryable = res.status === 502 || res.status === 503 || res.status === 504;
               if (retryable && attempt < 1) {
-                return new Promise(function (resolve) { setTimeout(resolve, 350); }).then(function () {
-                  return fetchServerAnalyze(attempt + 1);
+                return new Promise(function (resolve) { setTimeout(resolve, 250); }).then(function () {
+                  return postAnalyze(attempt + 1);
                 });
               }
-              var errObj = new Error(normalizeWidgetError({ message: data.error, httpStatus: res.status }, 'অ্যানালাইসিস ব্যর্থ হয়েছে — আবার স্ক্যান দিন।'));
-              errObj.httpStatus = res.status;
-              throw errObj;
+              throw new Error(normalizeWidgetError(data.error, 'অ্যানালাইসিস ব্যর্থ হয়েছে। Gemini API Key পরীক্ষা করুন।'));
             }
             return data.signal;
           });
+        })
+        .catch(function (err) {
+          var em = (err && err.message) ? err.message : '';
+          if (attempt < 1 && /abort|timeout|failed to fetch|network|load failed/i.test(em)) {
+            return new Promise(function (resolve) { setTimeout(resolve, 250); }).then(function () {
+              return postAnalyze(attempt + 1);
+            });
+          }
+          throw err;
         });
-    }
-
-    function postAnalyze(attempt) {
-      if (!IS_SAME_ORIGIN) {
-        return directGeminiAnalyze(state.apiKey, state.apiEndpoint, assetName, tf, count, canvasBias, priceText)
-          .catch(function (err) {
-            var st = err && err.httpStatus;
-            var em = (err && err.message) ? err.message : '';
-            if (st === 403 || /failed to fetch|network|load failed|referrer/i.test(em)) {
-              return fetchServerAnalyze(0).catch(function () { throw err; });
-            }
-            throw err;
-          });
-      }
-      return fetchServerAnalyze(attempt).catch(function (err) {
-        var em = (err && err.message) ? err.message : '';
-        if (/failed to fetch|network|load failed/i.test(em)) {
-          return directGeminiAnalyze(state.apiKey, state.apiEndpoint, assetName, tf, count, canvasBias, priceText);
-        }
-        if (attempt < 1 && /abort|timeout/i.test(em)) {
-          return new Promise(function (resolve) { setTimeout(resolve, 250); }).then(function () {
-            return postAnalyze(attempt + 1);
-          });
-        }
-        throw err;
-      });
     }
 
     postAnalyze(0)
@@ -2404,7 +1874,7 @@ export function generateStandaloneBotCode(
       .catch(function (err) {
         state.scanning = false;
         laser.classList.remove('run');
-        state.scanError = normalizeWidgetError(err, 'অ্যানালাইসিস ব্যর্থ হয়েছে।');
+        state.scanError = normalizeWidgetError(err && err.message, 'অ্যানালাইসিস ব্যর্থ হয়েছে।');
         state.expanded = wasExpandedBeforeScan ? true : state.expanded;
         playFx(240, 160, 0.12);
         if (!silentVoice) {

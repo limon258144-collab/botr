@@ -315,15 +315,6 @@ export function useGeminiLive({
 
   const startLive = useCallback(() => {
     stopLive();
-    if (!apiKeyRef.current || !apiKeyRef.current.trim()) {
-      setLiveError(
-        langRef.current === 'bn'
-          ? 'বটের প্যানেলে আপনার নিজের Gemini API Key দিয়ে Confirm করুন।'
-          : 'Please confirm your own Gemini API Key in the bot panel.'
-      );
-      setLiveStatus('error');
-      return;
-    }
     activeRef.current = true;
     readyRef.current = false;
     setLiveError(null);
@@ -444,32 +435,7 @@ export function useGeminiLive({
       if (msg.type === 'error') {
         clearConnectTimer();
         const errText = msg.error || 'Gemini Live error';
-        const isQuotaErr = /429|resource_exhausted|quota/i.test(errText);
-        const isExplicitBadKey =
-          /api_key_invalid|api key not valid|invalid api key|unauthenticated|access_token_type_unsupported|\b401\b/i.test(
-            errText
-          );
-        if (isQuotaErr) {
-          setLiveError(
-            langRef.current === 'bn'
-              ? 'এই API Key-এর কোটা/লিমিট শেষ। সেটিংস (⚙) থেকে অন্য Key দিন।'
-              : 'API Key quota exceeded. Switch key in Settings.'
-          );
-        } else if (isExplicitBadKey) {
-          setLiveError(
-            langRef.current === 'bn'
-              ? 'API Key সঠিক নয় বা Gemini Live-এ সাপোর্ট করছে না। সেটিংস (⚙) থেকে সঠিক AIza... Key দিন।'
-              : 'Invalid or unsupported API Key. Please check Settings.'
-          );
-        } else if (readyRef.current) {
-          setLiveError(
-            langRef.current === 'bn'
-              ? 'সার্ভারে সাময়িক চাপ বেশি — টেক্সট বা মাইক মোডে চালিয়ে যান।'
-              : 'Temporary high demand — continuing in standard voice mode.'
-          );
-        } else {
-          setLiveError(null);
-        }
+        setLiveError(errText);
         if (!readyRef.current) {
           setLiveStatus('fallback');
         }
@@ -521,12 +487,6 @@ export function useGeminiLive({
       void startMicCapture();
     }
   }, [micActive, startMicCapture, stopMicCapture]);
-
-  useEffect(() => {
-    if (activeRef.current) {
-      stopLive();
-    }
-  }, [apiKey, stopLive]);
 
   useEffect(() => {
     return () => {

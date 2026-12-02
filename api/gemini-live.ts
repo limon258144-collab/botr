@@ -1,6 +1,6 @@
 import type { IncomingMessage } from 'http';
 import type { Server as HttpServer } from 'http';
-import { GoogleGenAI, type LiveServerMessage, Modality } from '@google/genai';
+import { GoogleGenAI, LiveServerMessage, Modality } from '@google/genai';
 import { WebSocket, WebSocketServer } from 'ws';
 import {
   buildTradingSystemInstruction,
@@ -93,27 +93,21 @@ export function setupGeminiLiveWs(httpServer: HttpServer): void {
           liveSession = null;
         }
 
-        const lang: 'bn' | 'en' = msg.lang === 'en' ? 'en' : 'bn';
-        const rawKeyInput = typeof msg.apiKey === 'string' ? msg.apiKey : '';
-        const userKey = rawKeyInput
-          .replace(/[\u200B-\u200D\uFEFF]/g, '')
-          .trim()
-          .replace(/^['"`]+|['"`]+$/g, '')
-          .trim();
-        if (!userKey || userKey === 'MY_GEMINI_API_KEY' || userKey.length < 16 || /\s/.test(userKey)) {
+        const userKey = typeof msg.apiKey === 'string' ? msg.apiKey.trim() : '';
+        const apiKey = userKey || process.env.GEMINI_API_KEY;
+        if (!apiKey || apiKey === 'MY_GEMINI_API_KEY') {
           sendJson({
             type: 'error',
-            error:
-              lang === 'en'
-                ? 'Please enter and confirm your own Gemini API Key in the bot panel.'
-                : 'বটের প্যানেলে আপনার নিজের সঠিক Gemini API Key দিয়ে Confirm করুন।'
+            error: 'বটের প্যানেলে Gemini API Key দিয়ে Confirm করুন।'
           });
           return;
         }
 
+        const lang: 'bn' | 'en' = msg.lang === 'en' ? 'en' : 'bn';
+
         try {
           const ai = new GoogleGenAI({
-            apiKey: userKey,
+            apiKey,
             httpOptions: {
               headers: {
                 'User-Agent': 'aistudio-build'

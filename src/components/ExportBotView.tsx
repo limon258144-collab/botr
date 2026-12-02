@@ -65,17 +65,13 @@ export const ExportBotView: React.FC<ExportBotViewProps> = ({ lang, passKeys }) 
     }
   });
 
-  const SHARED_APP_ORIGIN = 'https://ais-pre-e6tjtgjchuhceufh5ffprz-179064301585.asia-southeast1.run.app';
   const originUrl = (() => {
     if (typeof window === 'undefined' || !window.location?.origin?.startsWith('http')) {
-      return SHARED_APP_ORIGIN;
+      return 'https://botr-wrys.vercel.app';
     }
     const host = window.location.hostname.toLowerCase();
-    if (host === 'localhost' || host === '127.0.0.1') {
-      return SHARED_APP_ORIGIN;
-    }
-    if (host.startsWith('ais-dev-')) {
-      return window.location.origin.replace('://ais-dev-', '://ais-pre-');
+    if (host === 'localhost' || host === '127.0.0.1' || host.endsWith('.run.app')) {
+      return 'https://botr-wrys.vercel.app';
     }
     return window.location.origin;
   })();
