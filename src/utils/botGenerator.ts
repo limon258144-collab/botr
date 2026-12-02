@@ -599,9 +599,46 @@ export function generateStandaloneBotCode(
   var TALK_API_URL = '${appOrigin}/api/trading-talk';
   var ANALYZE_API_URL = '${appOrigin}/api/trade-analyze';
   var LOGO_URL = 'data:image/webp;base64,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';
-  var FALLBACK_SVG = '<svg width="26" height="26" viewBox="0 0 32 32" fill="none"><line x1="9" y1="6" x2="9" y2="26" stroke="#22d3ee" stroke-width="2"/><rect x="6.5" y="10" width="5" height="10" rx="1" fill="#22d3ee"/><line x1="16" y1="4" x2="16" y2="28" stroke="#a855f7" stroke-width="2"/><rect x="13.5" y="9" width="5" height="13" rx="1" fill="#a855f7"/><line x1="23" y1="8" x2="23" y2="24" stroke="#10b981" stroke-width="2"/><rect x="20.5" y="12" width="5" height="7" rx="1" fill="#10b981"/></svg>';
-  var ORB_IMG_HTML = '<img src="' + LOGO_URL + '" alt="TRADE LENS" draggable="false" style="position:relative;z-index:2;width:54px;height:54px;border-radius:9999px;object-fit:cover;pointer-events:none"/>';
-  var HEADER_LOGO_HTML = '<img src="' + LOGO_URL + '" alt="TL" draggable="false" style="position:relative;z-index:2;width:34px;height:34px;border-radius:8px;object-fit:cover;pointer-events:none"/>';
+  var ROBOT_ORB_SVG =
+    '<svg width="48" height="48" viewBox="0 0 120 120" fill="none" style="position:relative;z-index:1;display:block;pointer-events:none;border-radius:9999px">' +
+      '<defs>' +
+        '<linearGradient id="tlGold" x1="35" y1="10" x2="85" y2="34" gradientUnits="userSpaceOnUse"><stop offset="0%" stop-color="#fef08a"/><stop offset="50%" stop-color="#f59e0b"/><stop offset="100%" stop-color="#b45309"/></linearGradient>' +
+        '<linearGradient id="tlCWing" x1="12" y1="36" x2="45" y2="78" gradientUnits="userSpaceOnUse"><stop offset="0%" stop-color="#67e8f9"/><stop offset="55%" stop-color="#06b6d4"/><stop offset="100%" stop-color="#1d4ed8"/></linearGradient>' +
+        '<linearGradient id="tlPWing" x1="108" y1="36" x2="75" y2="78" gradientUnits="userSpaceOnUse"><stop offset="0%" stop-color="#f0abfc"/><stop offset="55%" stop-color="#c026d3"/><stop offset="100%" stop-color="#6d28d9"/></linearGradient>' +
+        '<linearGradient id="tlHelm" x1="42" y1="30" x2="78" y2="76" gradientUnits="userSpaceOnUse"><stop offset="0%" stop-color="#334155"/><stop offset="50%" stop-color="#0f172a"/><stop offset="100%" stop-color="#020617"/></linearGradient>' +
+        '<linearGradient id="tlBan" x1="18" y1="86" x2="102" y2="86" gradientUnits="userSpaceOnUse"><stop offset="0%" stop-color="#22d3ee"/><stop offset="50%" stop-color="#3b82f6"/><stop offset="100%" stop-color="#d946ef"/></linearGradient>' +
+      '</defs>' +
+      '<circle cx="60" cy="60" r="59" fill="#02040a"/>' +
+      '<path d="M16 36 L44 54 L42 63 L22 50 Z M20 50 L44 62 L42 70 L24 62 Z M26 63 L45 70 L43 76 L29 72 Z" fill="url(#tlCWing)"/>' +
+      '<path d="M104 36 L76 54 L78 63 L98 50 Z M100 50 L76 62 L78 70 L96 62 Z M94 63 L75 70 L77 76 L91 72 Z" fill="url(#tlPWing)"/>' +
+      '<path d="M40 33 L37 18 L49 25 L60 11 L71 25 L83 18 L80 33 Z" fill="url(#tlGold)" stroke="#fef08a" stroke-width="1" stroke-linejoin="round"/>' +
+      '<polygon points="60,17 63.5,23 60,29 56.5,23" fill="#22d3ee" stroke="#e0f2fe" stroke-width="0.8"/>' +
+      '<path d="M41 37 C45 29 75 29 79 37 L82 54 L72 74 L60 79 L48 74 L38 54 Z" fill="url(#tlHelm)" stroke="#38bdf8" stroke-width="1.2"/>' +
+      '<path d="M43 49 L56 54 L53 59 L43 54 Z" fill="#00f0ff"/>' +
+      '<path d="M77 49 L64 54 L67 59 L77 54 Z" fill="#00f0ff"/>' +
+      '<path d="M58 32 L62 32 L61 48 L59 48 Z" fill="#38bdf8" opacity="0.85"/>' +
+      '<polygon points="22,78 98,78 106,88 98,98 22,98 14,88" fill="#050a18" stroke="url(#tlBan)" stroke-width="2.2"/>' +
+      '<text x="60" y="92" text-anchor="middle" font-family="system-ui,sans-serif" font-weight="900" font-style="italic" font-size="13.5" letter-spacing="0.5"><tspan fill="#ffffff">TRADE </tspan><tspan fill="#22d3ee">LENS</tspan></text>' +
+      '<polygon points="60,97 65,103 60,109 55,103" fill="#22d3ee" stroke="#e0f2fe" stroke-width="0.8"/>' +
+    '</svg>';
+  var ROBOT_HDR_SVG =
+    '<svg width="14" height="14" viewBox="0 0 120 120" fill="none" style="position:relative;z-index:1;display:block;pointer-events:none;border-radius:3px">' +
+      '<circle cx="60" cy="60" r="59" fill="#02040a"/>' +
+      '<path d="M16 36 L44 54 L42 63 L22 50 Z M20 50 L44 62 L42 70 L24 62 Z" fill="#22d3ee"/>' +
+      '<path d="M104 36 L76 54 L78 63 L98 50 Z M100 50 L76 62 L78 70 L96 62 Z" fill="#c026d3"/>' +
+      '<path d="M39 33 L36 16 L49 24 L60 9 L71 24 L84 16 L81 33 Z" fill="#f59e0b"/>' +
+      '<path d="M39 37 C44 28 76 28 81 37 L84 56 L73 79 L60 85 L47 79 L36 56 Z" fill="#0f172a" stroke="#38bdf8" stroke-width="3"/>' +
+      '<path d="M42 49 L57 55 L53 61 L42 55 Z" fill="#00f0ff"/>' +
+      '<path d="M78 49 L63 55 L67 61 L78 55 Z" fill="#00f0ff"/>' +
+      '<polygon points="20,84 100,84 106,95 100,105 20,105 14,95" fill="#050a18" stroke="#22d3ee" stroke-width="4"/>' +
+    '</svg>';
+  var imgBlocked = false;
+  function getOrbLogoHtml() {
+    return ROBOT_ORB_SVG + (imgBlocked ? '' : '<img src="' + LOGO_URL + '" alt="TRADE LENS" draggable="false" style="position:absolute;inset:0;z-index:2;width:100%!important;height:100%!important;border-radius:9999px;object-fit:cover;pointer-events:none"/>');
+  }
+  function getHeaderLogoHtml() {
+    return ROBOT_HDR_SVG + (imgBlocked ? '' : '<img src="' + LOGO_URL + '" alt="TL" draggable="false" style="position:absolute;inset:0;z-index:2;width:100%!important;height:100%!important;border-radius:4px;object-fit:cover;pointer-events:none"/>');
+  }
 
   function extractRestErrorMessage(data, fallbackMsg) {
     if (data && data.error) {
@@ -1337,9 +1374,8 @@ export function generateStandaloneBotCode(
   var style = document.createElement('style');
   style.textContent = [
     '#tl-root-host{position:fixed;inset:0;pointer-events:none;z-index:2147483647;font-family:system-ui,-apple-system,BlinkMacSystemFont,Segoe UI,sans-serif;color:#f1f5f9;perspective:1100px}',
-    '#tl-orb{position:fixed;left:24px;bottom:24px;width:54px;height:54px;border-radius:9999px;background:radial-gradient(circle at 28% 22%,rgba(56,189,248,0.36),#13254b 54%,#050a18 100%);border:2px solid #22d3ee;box-shadow:0 10px 26px rgba(34,211,238,0.45),0 3px 0 #040814,inset 0 2px 5px rgba(255,255,255,0.32);display:flex;align-items:center;justify-content:center;cursor:grab;pointer-events:auto;user-select:none;touch-action:none;overflow:visible;animation:tlOrbArrive .68s cubic-bezier(0.22,1,0.36,1) both}',
-    '#tl-orb img{width:46px!important;height:46px!important}',
-    '#tl-orb::before{content:"";position:absolute;left:9px;right:9px;top:2px;height:13px;border-radius:9999px;background:linear-gradient(180deg,rgba(255,255,255,0.35),transparent);pointer-events:none;z-index:3}',
+    '#tl-orb{position:fixed;left:24px;bottom:24px;width:54px;height:54px;border-radius:9999px;background:#02040a;border:2.5px solid #22d3ee;box-shadow:0 0 18px rgba(34,211,238,0.55),0 6px 20px rgba(0,0,0,0.88),inset 0 1px 4px rgba(255,255,255,0.22);display:flex;align-items:center;justify-content:center;cursor:grab;pointer-events:auto;user-select:none;touch-action:none;overflow:hidden;animation:tlOrbArrive .68s cubic-bezier(0.22,1,0.36,1) both}',
+    '#tl-orb::before{content:"";position:absolute;left:9px;right:9px;top:2px;height:11px;border-radius:9999px;background:linear-gradient(180deg,rgba(255,255,255,0.24),transparent);pointer-events:none;z-index:3}',
     '#tl-orb::after{content:"";position:absolute;inset:-5px;border-radius:9999px;border:2px solid rgba(34,211,238,0.6);pointer-events:none;animation:tlOrbHalo 1.1s ease-out forwards}',
     '#tl-orb:active{cursor:grabbing;transform:scale(0.95)}',
     '@keyframes tlOrbArrive{0%{opacity:0;transform:translate3d(56px,56px,0) scale(0.18) rotate(-28deg)}66%{opacity:1;transform:translate3d(-4px,-4px,0) scale(1.1) rotate(5deg)}100%{opacity:1;transform:translate3d(0,0,0) scale(1) rotate(0deg)}}',
@@ -1351,9 +1387,8 @@ export function generateStandaloneBotCode(
     '#tl-panel.tl-open-anim{animation:tlPanelIn .26s cubic-bezier(0.22,1,0.36,1) both}',
     '.tl-prism{height:1.5px;width:100%;background:linear-gradient(90deg,transparent,#22d3ee 28%,#a855f7 68%,transparent);opacity:.9}',
     '.tl-hdr{display:flex;align-items:center;justify-content:space-between;gap:3px;padding:3.5px 5px;border-bottom:1px solid rgba(255,255,255,0.1);background:linear-gradient(180deg,rgba(255,255,255,0.04),transparent)}',
-    '.tl-logo-box{position:relative;width:16px;height:16px;border-radius:5px;border:1px solid rgba(56,189,248,0.55);background:radial-gradient(circle at 28% 22%,rgba(34,211,238,0.34),rgba(16,32,68,0.95) 58%,#070e1f 100%);display:flex;align-items:center;justify-content:center;overflow:hidden;flex-shrink:0;box-shadow:0 2px 6px rgba(0,0,0,0.65),0 0 8px rgba(34,211,238,0.22),inset 0 1px 1px rgba(255,255,255,0.35)}',
-    '.tl-logo-box img{width:12px!important;height:12px!important;border-radius:3px!important}',
-    '.tl-logo-box::after{content:"";position:absolute;inset:0;background:linear-gradient(135deg,rgba(255,255,255,0.25) 0%,transparent 55%);pointer-events:none;z-index:3}',
+    '.tl-logo-box{position:relative;width:16px;height:16px;border-radius:5px;border:1px solid rgba(56,189,248,0.6);background:#02040a;display:flex;align-items:center;justify-content:center;overflow:hidden;flex-shrink:0;box-shadow:0 2px 6px rgba(0,0,0,0.65),0 0 8px rgba(34,211,238,0.22)}',
+    '.tl-logo-box::after{content:"";position:absolute;inset:0;background:linear-gradient(135deg,rgba(255,255,255,0.18) 0%,transparent 55%);pointer-events:none;z-index:3}',
     '.tl-bot-pill{background:linear-gradient(180deg,#ff5757,#dc2626);border-bottom:1px solid #991b1b;color:#fff;font-size:6px;font-weight:900;padding:0.5px 3px;border-radius:3px;letter-spacing:.04em;box-shadow:0 2px 5px rgba(239,68,68,0.4),inset 0 1px 0 rgba(255,255,255,0.3);flex-shrink:0}',
     '.tl-pill-btn{border:1px solid rgba(255,255,255,0.16);background:linear-gradient(180deg,#162646,#0a1326);color:#e2e8f0;border-radius:5px;padding:1px 3px;font-size:6.5px;font-weight:700;cursor:pointer;font-family:monospace;box-shadow:0 1.5px 0 #040812,inset 0 1px 0 rgba(255,255,255,0.16)}',
     '.tl-pill-btn:active{transform:translateY(1px)}',
@@ -1393,7 +1428,7 @@ export function generateStandaloneBotCode(
     '<div id="tl-laser"></div>' +
     '<div id="tl-popup"></div>' +
     '<div id="tl-panel"></div>' +
-    '<div id="tl-orb" title="TRADE LENS">' + ORB_IMG_HTML + '</div>';
+    '<div id="tl-orb" title="TRADE LENS">' + getOrbLogoHtml() + '</div>';
   document.body.appendChild(host);
 
   var orb = document.getElementById('tl-orb');
@@ -1414,12 +1449,28 @@ export function generateStandaloneBotCode(
   function bindImgFallbacks() {
     var orbImg = orb.querySelector('img');
     if (orbImg) {
-      orbImg.onerror = function () { orb.innerHTML = FALLBACK_SVG; };
+      if (orbImg.complete && orbImg.naturalWidth === 0) {
+        imgBlocked = true;
+        orbImg.remove();
+      } else {
+        orbImg.onerror = function () {
+          imgBlocked = true;
+          this.remove();
+        };
+      }
     }
     var hdrBox = panel.querySelector('.tl-logo-box');
     var hdrImg = hdrBox ? hdrBox.querySelector('img') : null;
     if (hdrImg) {
-      hdrImg.onerror = function () { hdrBox.innerHTML = FALLBACK_SVG; };
+      if (hdrImg.complete && hdrImg.naturalWidth === 0) {
+        imgBlocked = true;
+        hdrImg.remove();
+      } else {
+        hdrImg.onerror = function () {
+          imgBlocked = true;
+          this.remove();
+        };
+      }
     }
   }
 
@@ -1548,7 +1599,7 @@ export function generateStandaloneBotCode(
     } else if (state.scanning) {
       orb.innerHTML = '<span style="position:relative;z-index:2;font-family:monospace;font-size:10px;font-weight:900;color:#22d3ee">SCAN</span>';
     } else {
-      orb.innerHTML = ORB_IMG_HTML;
+      orb.innerHTML = getOrbLogoHtml();
     }
 
     var gearSvg = '<svg width="9" height="9" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.01a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51h.01a1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.01a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>';
@@ -1557,7 +1608,7 @@ export function generateStandaloneBotCode(
       '<div class="tl-prism"></div>' +
       '<div class="tl-hdr">' +
         '<div style="display:flex;align-items:center;gap:3px;min-width:0;flex:1;overflow:hidden">' +
-          '<div class="tl-logo-box">' + HEADER_LOGO_HTML + '</div>' +
+          '<div class="tl-logo-box">' + getHeaderLogoHtml() + '</div>' +
           '<div style="display:flex;align-items:center;gap:2px;min-width:0;overflow:hidden">' +
             '<span style="font-size:8px;font-weight:800;color:#fff;letter-spacing:-0.02em;text-shadow:0 1px 2px rgba(0,0,0,0.8);white-space:nowrap;overflow:hidden;text-overflow:ellipsis">TRADE <span style="color:#22d3ee">LENS</span></span>' +
             (!(state.unlocked && state.apiKeyDone) ? '<span class="tl-bot-pill">BOT</span>' : '') +
