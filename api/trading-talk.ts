@@ -2,10 +2,11 @@ import 'dotenv/config';
 import { FunctionDeclaration, GoogleGenAI, ThinkingLevel, Type } from '@google/genai';
 import {
   classifyStatusFailure,
-  getOrderedKeyPool,
+  getPrioritizedKeyPool,
+  isModelCooledDown,
   markKeyFailure,
   markKeySuccess,
-  resolveKeyPool
+  markModelCooldown
 } from './gemini-keys.ts';
 
 export interface TradingTalkHistoryItem {
@@ -218,8 +219,8 @@ export async function processTradingTalk(
     return { status: 400, body: { error: 'Message is required.' } };
   }
 
-  const keyPool = resolveKeyPool(payload?.apiKey, payload?.apiKeys);
-  if (keyPool.length === 0) {
+  const orderedKeys = getPrioritizedKeyPool(payload?.apiKey, payload?.apiKeys);
+  if (orderedKeys.length === 0) {
     return {
       status: 400,
       body: {
@@ -243,14 +244,24 @@ export async function processTradingTalk(
     }
   ];
 
-  const orderedKeys = getOrderedKeyPool(keyPool);
-
   const isModelNotFoundErr = (err: unknown): boolean => {
     const raw = (err instanceof Error ? err.message : String(err)).toLowerCase();
-    return /\b404\b/.test(raw) || raw.includes('not_found') || raw.includes('not found') || raw.includes('is not supported for generatecontent');
+    return (
+      /\b404\b/.test(raw) ||
+      raw.includes('not_found') ||
+      raw.includes('not found') ||
+      raw.includes('is not supported for generatecontent')
+    );
   };
 
-  const runTalkWithKey = (activeKey: string, budgetMs: number): Promise<TradingTalkResult> => {
+  const TALK_MODELS: Array<{ model: string; mode: 'flash25' | 'lite3' | 'hydrogen' }> = [
+    { model: 'gemini-2.5-flash-lite', mode: 'flash25' },
+    { model: 'gemini-3.1-flash-lite', mode: 'lite3' },
+    { model: 'gemini-2.5-flash', mode: 'flash25' },
+    { model: 'gemini-4-hydrogen', mode: 'hydrogen' }
+  ];
+
+  const runTalkWithKey = async (activeKey: string, budgetMs: number): Promise<TradingTalkResult> => {
     const stdAi = new GoogleGenAI({
       apiKey: activeKey,
       httpOptions: {
@@ -377,8 +388,8 @@ export async function processTradingTalk(
             body: {
               error:
                 lang === 'bn'
-                  ? 'এই API Key-এর আজকের ফ্রি কোটা (429) শেষ। সেটিংস (⚙) থেকে অন্য Key দিন।'
-                  : 'Free quota exceeded (429) for this API Key. Switch key in Settings or try later.'
+                  ? 'এই API Key-এর ফ্রি লিমিট (429) শেষ। Google AI Studio-তে "New Project"-এ নতুন Key তৈরি করে সেটিংসে (⚙) দিন।'
+                  : 'Free quota limit (429) reached. Create a key in a New Project in Google AI Studio and set it in Settings.'
             }
           }
         };
@@ -434,112 +445,86 @@ export async function processTradingTalk(
       };
     };
 
-    let settled = false;
-    let hedgeStarted = false;
-    let fallbackStarted = false;
+    const startMs = Date.now();
+    let lastErr: unknown = null;
+    const recordErr = (err: unknown) => {
+      if (!lastErr || isModelNotFoundErr(lastErr)) {
+        lastErr = err;
+      }
+    };
+
+    const available = TALK_MODELS.filter((m) => !isModelCooledDown(activeKey, m.model));
+    const modelsToTry =
+      available.length > 0
+        ? available
+        : [
+            { model: 'gemini-2.5-flash-lite', mode: 'flash25' as const },
+            { model: 'gemini-2.5-flash', mode: 'flash25' as const }
+          ];
+
     let vertexTried = false;
-    let hedgeTimer: ReturnType<typeof setTimeout> | null = null;
-    let deadlineTimer: ReturnType<typeof setTimeout> | null = null;
 
-    return new Promise<TradingTalkResult>((resolve) => {
-      let lastErr: unknown = null;
-      let pendingCount = 1;
+    for (const m of modelsToTry) {
+      const remaining = budgetMs - (Date.now() - startMs);
+      if (remaining < 1100) break;
+      const attemptTimeout = Math.max(1400, Math.min(3400, remaining));
 
-      const recordErr = (err: unknown) => {
-        if (!lastErr || !isModelNotFoundErr(err)) {
-          lastErr = err;
-        }
-      };
-
-      const finish = (res: TradingTalkResult) => {
-        if (settled) return;
-        settled = true;
-        if (hedgeTimer) {
-          clearTimeout(hedgeTimer);
-          hedgeTimer = null;
-        }
-        if (deadlineTimer) {
-          clearTimeout(deadlineTimer);
-          deadlineTimer = null;
-        }
-        resolve(res);
-      };
-
-      const checkDoneOrFallback = (err: unknown) => {
+      try {
+        return await callTalkModel(m.model, m.mode, attemptTimeout, false);
+      } catch (err) {
         recordErr(err);
-        pendingCount -= 1;
+
+        if (isModelNotFoundErr(err)) {
+          markModelCooldown(activeKey, m.model, 'not_found');
+          continue;
+        }
+
         const mapped = mapTalkError(err);
 
-        if (mapped.isBadKey && isAqKey && !vertexTried) {
-          vertexTried = true;
-          pendingCount += 1;
-          callTalkModel('gemini-2.5-flash-lite', 'flash25', Math.max(2000, budgetMs - 400), true)
-            .then(finish)
-            .catch((vErr) => {
-              recordErr(vErr);
-              pendingCount -= 1;
-              if (pendingCount <= 0 && !settled) {
-                finish(mapTalkError(lastErr || vErr).res);
+        if (mapped.isBadKey) {
+          if (isAqKey && !vertexTried) {
+            vertexTried = true;
+            for (const vxModel of ['gemini-2.5-flash-lite', 'gemini-2.5-flash']) {
+              const vxLeft = budgetMs - (Date.now() - startMs);
+              if (vxLeft < 1100) break;
+              try {
+                return await callTalkModel(vxModel, 'flash25', Math.max(1400, Math.min(3400, vxLeft)), true);
+              } catch (vErr) {
+                recordErr(vErr);
+                const vMapped = mapTalkError(vErr);
+                if (vMapped.res.status === 429) {
+                  markModelCooldown(activeKey, vxModel, 'rate_limit');
+                  continue;
+                }
+                if (vMapped.isBadKey) {
+                  return vMapped.res;
+                }
               }
-            });
-          return;
+            }
+            return mapTalkError(lastErr || err).res;
+          }
+          return mapped.res;
         }
 
-        if (mapped.isBadKey && (!isAqKey || vertexTried)) {
-          finish(mapped.res);
-          return;
+        if (mapped.res.status === 429) {
+          markModelCooldown(activeKey, m.model, 'rate_limit');
+          continue;
         }
 
-        if (!hedgeStarted) {
-          startHedge();
-          return;
+        if (
+          mapped.res.status === 502 ||
+          mapped.res.status === 503 ||
+          mapped.res.status === 504 ||
+          mapped.res.status === 500
+        ) {
+          continue;
         }
 
-        if (pendingCount <= 0 && !fallbackStarted) {
-          fallbackStarted = true;
-          pendingCount += 1;
-          callTalkModel('gemini-2.5-flash', 'flash25', Math.max(2000, budgetMs - 800), false)
-            .then(finish)
-            .catch((fbErr) => {
-              recordErr(fbErr);
-              pendingCount -= 1;
-              if (pendingCount <= 0 && !settled) {
-                finish(mapTalkError(lastErr || fbErr).res);
-              }
-            });
-          return;
-        }
+        return mapped.res;
+      }
+    }
 
-        if (pendingCount <= 0 && !settled) {
-          finish(mapTalkError(lastErr || err).res);
-        }
-      };
-
-      const startHedge = () => {
-        if (settled || hedgeStarted) return;
-        hedgeStarted = true;
-        const hedgeTimeout = Math.max(2000, budgetMs - 650);
-        pendingCount += 2;
-
-        callTalkModel('gemini-2.5-flash-lite', 'flash25', hedgeTimeout, false)
-          .then(finish)
-          .catch(checkDoneOrFallback);
-
-        callTalkModel('gemini-4-hydrogen', 'hydrogen', hedgeTimeout, false)
-          .then(finish)
-          .catch(checkDoneOrFallback);
-      };
-
-      deadlineTimer = setTimeout(() => {
-        finish(mapTalkError(lastErr || new Error('Request timeout')).res);
-      }, budgetMs);
-
-      hedgeTimer = setTimeout(startHedge, Math.min(700, Math.floor(budgetMs * 0.25)));
-
-      callTalkModel('gemini-3.1-flash-lite', 'lite3', Math.min(3500, budgetMs), false)
-        .then(finish)
-        .catch(checkDoneOrFallback);
-    });
+    return mapTalkError(lastErr || new Error('Request timeout')).res;
   };
 
   const overallStart = Date.now();
@@ -550,12 +535,12 @@ export async function processTradingTalk(
 
   for (let i = 0; i < orderedKeys.length; i++) {
     const elapsed = Date.now() - overallStart;
-    const remaining = 8800 - elapsed;
-    if (remaining < 1400 && i > 0) break;
+    const remaining = 9000 - elapsed;
+    if (remaining < 1200 && i > 0) break;
     const perKeyBudget =
       orderedKeys.length > 1
-        ? Math.max(2200, Math.min(4200, remaining))
-        : Math.max(2500, Math.min(8200, remaining));
+        ? Math.max(2200, Math.min(4400, remaining))
+        : Math.max(2500, Math.min(8600, remaining));
     const currentKey = orderedKeys[i];
     const result = await runTalkWithKey(currentKey, perKeyBudget);
     if (result.status === 200) {

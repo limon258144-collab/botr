@@ -4,10 +4,9 @@ import { GoogleGenAI, LiveServerMessage, Modality } from '@google/genai';
 import { WebSocket, WebSocketServer } from 'ws';
 import {
   classifyKeyError,
-  getOrderedKeyPool,
+  getPrioritizedKeyPool,
   markKeyFailure,
-  markKeySuccess,
-  resolveKeyPool
+  markKeySuccess
 } from './gemini-keys.ts';
 import {
   buildTradingSystemInstruction,
@@ -100,8 +99,8 @@ export function setupGeminiLiveWs(httpServer: HttpServer): void {
           liveSession = null;
         }
 
-        const keyPool = resolveKeyPool(msg.apiKey);
-        if (keyPool.length === 0) {
+        const orderedKeys = getPrioritizedKeyPool(msg.apiKey);
+        if (orderedKeys.length === 0) {
           sendJson({
             type: 'error',
             error: 'আপনার নিজের Gemini API Key দিয়ে Confirm করুন।'
@@ -110,7 +109,6 @@ export function setupGeminiLiveWs(httpServer: HttpServer): void {
         }
 
         const lang: 'bn' | 'en' = msg.lang === 'en' ? 'en' : 'bn';
-        const orderedKeys = getOrderedKeyPool(keyPool);
         let connectedSession: LiveSessionHandle | null = null;
         let lastConnectErr: unknown = null;
 

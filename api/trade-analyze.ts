@@ -2,13 +2,15 @@ import 'dotenv/config';
 import { GoogleGenAI, ThinkingLevel, Type } from '@google/genai';
 import {
   classifyStatusFailure,
-  getOrderedKeyPool,
+  clearKeyCooldowns,
+  getPrioritizedKeyPool,
   getServerEnvGeminiKeys,
+  isModelCooledDown,
   looksLikeGeminiKey,
   markKeyFailure,
   markKeySuccess,
-  parseGeminiKeyList,
-  resolveKeyPool
+  markModelCooldown,
+  parseGeminiKeyList
 } from './gemini-keys.ts';
 
 export interface CandleSummaryItem {
@@ -155,10 +157,10 @@ function mapGeminiError(err: unknown): { status: number; message: string; isBadK
       isBadKey: true
     };
   }
-  if (httpStatus === 429 || lower.includes('resource_exhausted') || lower.includes('quota')) {
+  if (httpStatus === 429 || lower.includes('resource_exhausted') || lower.includes('quota') || lower.includes('rate-limit') || lower.includes('exceeded')) {
     return {
       status: 429,
-      message: 'এই API Key-এর কোটা/লিমিট শেষ হয়েছে। একটু পরে বা অন্য Key দিয়ে চেষ্টা করুন।',
+      message: 'এই API Key-এর ফ্রি লিমিট (429) শেষ হয়েছে। Google AI Studio-তে "New Project"-এ নতুন Key তৈরি করে সেটিংসে (⚙) দিন।',
       isBadKey: false
     };
   }
@@ -220,7 +222,6 @@ export async function processTradeAnalyze(
   }
 
   const clientKeys = parseGeminiKeyList(payload?.apiKey, payload?.apiKeys);
-  const keyPool = resolveKeyPool(payload?.apiKey, payload?.apiKeys);
 
   if (mode === 'verify') {
     const keysToCheck = clientKeys.length > 0 ? clientKeys : serverKeys;
@@ -248,6 +249,7 @@ export async function processTradeAnalyze(
           })
         ]);
         markKeySuccess(candidateKey);
+        clearKeyCooldowns(candidateKey);
         validCount += 1;
         break;
       } catch (err) {
@@ -271,18 +273,21 @@ export async function processTradeAnalyze(
               })
             ]);
             markKeySuccess(candidateKey);
+            clearKeyCooldowns(candidateKey);
             validCount += 1;
             break;
           } catch (vxErr) {
             const vxMapped = mapGeminiError(vxErr);
             lastVerifyErr = vxMapped;
             if (!vxMapped.isBadKey) {
+              clearKeyCooldowns(candidateKey);
               validCount += 1;
               break;
             }
           }
         }
         if (!mapped.isBadKey && looksLikeGeminiKey(candidateKey)) {
+          clearKeyCooldowns(candidateKey);
           validCount += 1;
           break;
         }
@@ -300,7 +305,8 @@ export async function processTradeAnalyze(
     };
   }
 
-  if (keyPool.length === 0) {
+  const orderedKeys = getPrioritizedKeyPool(payload?.apiKey, payload?.apiKeys);
+  if (orderedKeys.length === 0) {
     return {
       status: 400,
       body: {
@@ -310,14 +316,25 @@ export async function processTradeAnalyze(
   }
 
   const marketPrompt = summarizeMarketInput(payload);
-  const orderedKeys = getOrderedKeyPool(keyPool);
 
   const isModelNotFoundErr = (err: unknown): boolean => {
     const raw = (err instanceof Error ? err.message : String(err)).toLowerCase();
-    return /\b404\b/.test(raw) || raw.includes('not_found') || raw.includes('not found') || raw.includes('is not supported for generatecontent');
+    return (
+      /\b404\b/.test(raw) ||
+      raw.includes('not_found') ||
+      raw.includes('not found') ||
+      raw.includes('is not supported for generatecontent')
+    );
   };
 
-  const runAnalyzeWithKey = (activeKey: string, budgetMs: number): Promise<TradeAnalyzeResult> => {
+  const ANALYZE_MODELS: Array<{ model: string; mode: 'flash25' | 'lite3' | 'hydrogen' }> = [
+    { model: 'gemini-2.5-flash-lite', mode: 'flash25' },
+    { model: 'gemini-3.1-flash-lite', mode: 'lite3' },
+    { model: 'gemini-2.5-flash', mode: 'flash25' },
+    { model: 'gemini-4-hydrogen', mode: 'hydrogen' }
+  ];
+
+  const runAnalyzeWithKey = async (activeKey: string, budgetMs: number): Promise<TradeAnalyzeResult> => {
     const stdAi = new GoogleGenAI({
       apiKey: activeKey,
       httpOptions: {
@@ -465,116 +482,88 @@ export async function processTradeAnalyze(
       };
     };
 
-    let settled = false;
-    let hedgeStarted = false;
-    let fallbackStarted = false;
+    const startMs = Date.now();
+    let lastErr: unknown = null;
+    const recordErr = (err: unknown) => {
+      if (!lastErr || isModelNotFoundErr(lastErr)) {
+        lastErr = err;
+      }
+    };
+
+    const available = ANALYZE_MODELS.filter((m) => !isModelCooledDown(activeKey, m.model));
+    const modelsToTry =
+      available.length > 0
+        ? available
+        : [
+            { model: 'gemini-2.5-flash-lite', mode: 'flash25' as const },
+            { model: 'gemini-2.5-flash', mode: 'flash25' as const }
+          ];
+
     let vertexTried = false;
-    let hedgeTimer: ReturnType<typeof setTimeout> | null = null;
-    let deadlineTimer: ReturnType<typeof setTimeout> | null = null;
 
-    return new Promise<TradeAnalyzeResult>((resolve) => {
-      let lastErr: unknown = null;
-      let pendingCount = 1;
+    for (const m of modelsToTry) {
+      const remaining = budgetMs - (Date.now() - startMs);
+      if (remaining < 1100) break;
+      const attemptTimeout = Math.max(1400, Math.min(3400, remaining));
 
-      const recordErr = (err: unknown) => {
-        if (!lastErr || !isModelNotFoundErr(err)) {
-          lastErr = err;
-        }
-      };
-
-      const finish = (res: TradeAnalyzeResult) => {
-        if (settled) return;
-        settled = true;
-        if (hedgeTimer) {
-          clearTimeout(hedgeTimer);
-          hedgeTimer = null;
-        }
-        if (deadlineTimer) {
-          clearTimeout(deadlineTimer);
-          deadlineTimer = null;
-        }
-        resolve(res);
-      };
-
-      const checkDoneOrFallback = (err: unknown) => {
+      try {
+        return await callAnalyzeModel(m.model, m.mode, attemptTimeout, false);
+      } catch (err) {
         recordErr(err);
-        pendingCount -= 1;
+
+        if (isModelNotFoundErr(err)) {
+          markModelCooldown(activeKey, m.model, 'not_found');
+          continue;
+        }
+
         const mapped = mapGeminiError(err);
 
-        if (mapped.isBadKey && isAqKey && !vertexTried) {
-          vertexTried = true;
-          pendingCount += 1;
-          callAnalyzeModel('gemini-2.5-flash-lite', 'flash25', Math.max(2000, budgetMs - 400), true)
-            .then(finish)
-            .catch((vErr) => {
-              recordErr(vErr);
-              pendingCount -= 1;
-              if (pendingCount <= 0 && !settled) {
-                const m = mapGeminiError(lastErr || vErr);
-                finish({ status: m.status, body: { error: m.message } });
+        if (mapped.isBadKey) {
+          if (isAqKey && !vertexTried) {
+            vertexTried = true;
+            for (const vxModel of ['gemini-2.5-flash-lite', 'gemini-2.5-flash']) {
+              const vxLeft = budgetMs - (Date.now() - startMs);
+              if (vxLeft < 1100) break;
+              try {
+                return await callAnalyzeModel(vxModel, 'flash25', Math.max(1400, Math.min(3400, vxLeft)), true);
+              } catch (vErr) {
+                recordErr(vErr);
+                const vMapped = mapGeminiError(vErr);
+                if (vMapped.status === 429) {
+                  markModelCooldown(activeKey, vxModel, 'rate_limit');
+                  continue;
+                }
+                if (vMapped.isBadKey) {
+                  return { status: vMapped.status, body: { error: vMapped.message } };
+                }
               }
-            });
-          return;
+            }
+            const mErr = mapGeminiError(lastErr || err);
+            return { status: mErr.status, body: { error: mErr.message } };
+          }
+          return { status: mapped.status, body: { error: mapped.message } };
         }
 
-        if (mapped.isBadKey && (!isAqKey || vertexTried)) {
-          finish({ status: mapped.status, body: { error: mapped.message } });
-          return;
+        if (mapped.status === 429) {
+          markModelCooldown(activeKey, m.model, 'rate_limit');
+          continue;
         }
 
-        if (!hedgeStarted) {
-          startHedge();
-          return;
+        if (
+          mapped.status === 502 ||
+          mapped.status === 503 ||
+          mapped.status === 504 ||
+          mapped.status === 500
+        ) {
+          continue;
         }
 
-        if (pendingCount <= 0 && !fallbackStarted) {
-          fallbackStarted = true;
-          pendingCount += 1;
-          callAnalyzeModel('gemini-2.5-flash', 'flash25', Math.max(2000, budgetMs - 800), false)
-            .then(finish)
-            .catch((fbErr) => {
-              recordErr(fbErr);
-              pendingCount -= 1;
-              if (pendingCount <= 0 && !settled) {
-                const m = mapGeminiError(lastErr || fbErr);
-                finish({ status: m.status, body: { error: m.message } });
-              }
-            });
-          return;
-        }
+        return { status: mapped.status, body: { error: mapped.message } };
+      }
+    }
 
-        if (pendingCount <= 0 && !settled) {
-          const m = mapGeminiError(lastErr || err);
-          finish({ status: m.status, body: { error: m.message } });
-        }
-      };
-
-      const startHedge = () => {
-        if (settled || hedgeStarted) return;
-        hedgeStarted = true;
-        const hedgeTimeout = Math.max(2000, budgetMs - 650);
-        pendingCount += 2;
-
-        callAnalyzeModel('gemini-2.5-flash-lite', 'flash25', hedgeTimeout, false)
-          .then(finish)
-          .catch(checkDoneOrFallback);
-
-        callAnalyzeModel('gemini-4-hydrogen', 'hydrogen', hedgeTimeout, false)
-          .then(finish)
-          .catch(checkDoneOrFallback);
-      };
-
-      deadlineTimer = setTimeout(() => {
-        const mapped = mapGeminiError(lastErr || new Error('Request timeout'));
-        finish({ status: mapped.status, body: { error: mapped.message } });
-      }, budgetMs);
-
-      hedgeTimer = setTimeout(startHedge, Math.min(700, Math.floor(budgetMs * 0.25)));
-
-      callAnalyzeModel('gemini-3.1-flash-lite', 'lite3', Math.min(3500, budgetMs), false)
-        .then(finish)
-        .catch(checkDoneOrFallback);
-    });
+    const finalMapped = mapGeminiError(lastErr || new Error('Request timeout'));
+    return { status: finalMapped.status, body: { error: finalMapped.message } };
   };
 
   const overallStart = Date.now();
@@ -585,12 +574,12 @@ export async function processTradeAnalyze(
 
   for (let i = 0; i < orderedKeys.length; i++) {
     const elapsed = Date.now() - overallStart;
-    const remaining = 8800 - elapsed;
-    if (remaining < 1400 && i > 0) break;
+    const remaining = 9000 - elapsed;
+    if (remaining < 1200 && i > 0) break;
     const perKeyBudget =
       orderedKeys.length > 1
-        ? Math.max(2200, Math.min(4200, remaining))
-        : Math.max(2500, Math.min(8200, remaining));
+        ? Math.max(2200, Math.min(4400, remaining))
+        : Math.max(2500, Math.min(8600, remaining));
     const currentKey = orderedKeys[i];
     const result = await runAnalyzeWithKey(currentKey, perKeyBudget);
     if (result.status === 200) {

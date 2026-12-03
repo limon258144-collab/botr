@@ -133,6 +133,214 @@ function resolveMarketSymbol(rawAsset: unknown, currentAsset: string): string {
   return symbols[(idx + 1) % symbols.length];
 }
 
+function normalizeBnDigits(input: string): string {
+  const bnMap: Record<string, string> = {
+    '০': '0',
+    '১': '1',
+    '২': '2',
+    '৩': '3',
+    '৪': '4',
+    '৫': '5',
+    '৬': '6',
+    '৭': '7',
+    '৮': '8',
+    '৯': '9'
+  };
+  return input.replace(/[০-৯]/g, (ch) => bnMap[ch] || ch);
+}
+
+function tryFastLocalCommand(rawText: string): LiveToolCall[] | null {
+  const clean = rawText.trim();
+  if (!clean || clean.includes('?') || clean.includes('？')) return null;
+
+  if (
+    /\b(why|how|what|when|which|explain|should|reason|think|hello|hi)\b|কেন|কিভাবে|কীভাবে|কেমন|ব্যাখ্যা|কারণ|উচিত|মনে\s*হয়|মনে\s*হয়|সম্পর্কে|বিস্তারিত|হ্যালো|হাই/i.test(
+      clean
+    )
+  ) {
+    return null;
+  }
+
+  const norm = normalizeBnDigits(clean);
+
+  // Extract timeframe cleanly and remove matched timeframe phrase from countSearch
+  let tf: Timeframe | undefined;
+  let countSearch = norm;
+  const tfMinMatch = /\b(1\s*(?:m|min|minute)|60\s*(?:s|sec|seconds?))\b|এক\s*মিনিট|1\s*মিনিট/i.exec(norm);
+  if (tfMinMatch) {
+    tf = '1m';
+    countSearch = countSearch.replace(tfMinMatch[0], ' ');
+  } else {
+    const tfSecMatch = /\b(5|10|15|20|30)\s*(?:s|sec|seconds?)\b|(5|10|15|20|30)\s*(?:সেকেন্ড|সে\.?)/i.exec(norm);
+    if (tfSecMatch) {
+      const secVal = tfSecMatch[1] || tfSecMatch[2];
+      const cand = `${secVal}s` as Timeframe;
+      if (VALID_TIMEFRAMES.includes(cand)) {
+        tf = cand;
+        countSearch = countSearch.replace(tfSecMatch[0], ' ');
+      }
+    } else if (/পাঁচ\s*সেকেন্ড/.test(norm)) {
+      tf = '5s';
+      countSearch = countSearch.replace(/পাঁচ\s*সেকেন্ড/g, ' ');
+    } else if (/দশ\s*সেকেন্ড/.test(norm)) {
+      tf = '10s';
+      countSearch = countSearch.replace(/দশ\s*সেকেন্ড/g, ' ');
+    } else if (/পনেরো?\s*সেকেন্ড/.test(norm)) {
+      tf = '15s';
+      countSearch = countSearch.replace(/পনেরো?\s*সেকেন্ড/g, ' ');
+    } else if (/বিশ\s*সেকেন্ড/.test(norm)) {
+      tf = '20s';
+      countSearch = countSearch.replace(/বিশ\s*সেকেন্ড/g, ' ');
+    } else if (/ত্রিশ\s*সেকেন্ড/.test(norm)) {
+      tf = '30s';
+      countSearch = countSearch.replace(/ত্রিশ\s*সেকেন্ড/g, ' ');
+    }
+  }
+
+  // Extract trade amount if present and remove from countSearch
+  let tradeAmountVal: number | undefined;
+  const amtMatch = /\$\s*(\d{1,4})\b|\b(\d{1,4})\s*(?:ডলার|usd|dollars?)\b|অ্যামাউন্ট\s*(\d{1,4})/i.exec(countSearch);
+  if (amtMatch) {
+    const num = Number(amtMatch[1] || amtMatch[2] || amtMatch[3]);
+    if (Number.isFinite(num) && num >= 1 && num <= 5000) {
+      tradeAmountVal = Math.round(num);
+      countSearch = countSearch.replace(amtMatch[0], ' ');
+    }
+  }
+
+  // Extract trade count (1-5)
+  let tradeCountVal: TradeCount | undefined;
+  if (/পাঁচটা|পাঁচটি|5টা|5টি|\b5x\b|\b5\s*trades?\b|\bfive\b/i.test(countSearch)) {
+    tradeCountVal = 5;
+  } else if (/চারটা|চারটি|4টা|4টি|\b4x\b|\b4\s*trades?\b|\bfour\b/i.test(countSearch)) {
+    tradeCountVal = 4;
+  } else if (/তিনটা|তিনটি|3টা|3টি|\b3x\b|\b3\s*trades?\b|\bthree\b/i.test(countSearch)) {
+    tradeCountVal = 3;
+  } else if (/দুইটা|দুটি|দুটো|2টা|2টি|\b2x\b|\b2\s*trades?\b|\btwo\b/i.test(countSearch)) {
+    tradeCountVal = 2;
+  } else if (/একটা|একটি|1টা|1টি|\b1x\b|\b1\s*trade\b|\bone\b/i.test(countSearch)) {
+    tradeCountVal = 1;
+  } else {
+    const digitTradeMatch = /(?:^|\s)([1-5])\s*(?:টা|টি|x|ট্রেড|trades?)\b/i.exec(countSearch);
+    if (digitTradeMatch) {
+      tradeCountVal = Number(digitTradeMatch[1]) as TradeCount;
+    }
+  }
+
+  // Extract auto-trade toggle
+  let autoVal: boolean | undefined;
+  if (/অটো\s*(?:ট্রেড\s*)?(?:অফ|বন্ধ)|auto\s*(?:trade\s*)?off|disable\s*auto/i.test(norm)) {
+    autoVal = false;
+  } else if (/অটো\s*(?:ট্রেড\s*)?(?:অন|চালু|শুরু)|auto\s*(?:trade\s*)?on|enable\s*auto/i.test(norm)) {
+    autoVal = true;
+  }
+
+  // Extract explicit market target
+  let marketTarget: string | undefined;
+  if (/\bbtc\b|bitcoin|বিটকয়েন|বিটকয়েন/i.test(norm)) {
+    marketTarget = 'BTC/USD';
+  } else if (/\bxau\b|\bgold\b|গোল্ড|সোনা/i.test(norm)) {
+    marketTarget = 'XAU/USD';
+  } else if (/gbp\s*\/?\s*jpy|gbpjpy|জিবিপি/i.test(norm)) {
+    marketTarget = 'GBP/JPY (OTC)';
+  } else if (/usd\s*\/?\s*jpy|usdjpy/i.test(norm)) {
+    marketTarget = 'USD/JPY (OTC)';
+  } else if (/aud\s*\/?\s*usd|audusd|এইউডি/i.test(norm)) {
+    marketTarget = 'AUD/USD (OTC)';
+  } else if (/eur\s*\/?\s*usd|eurusd|ইউরো/i.test(norm)) {
+    marketTarget = 'EUR/USD (OTC)';
+  } else if (
+    /মার্কেট\s*(?:চেঞ্জ|পরিবর্তন|বদলাও|বদল|পাল্টাও|সুইচ)|পরের\s*মার্কেট|\b(?:next|change|switch)\s*market\b/i.test(
+      norm
+    )
+  ) {
+    marketTarget = 'next';
+  }
+
+  const hasScanIntent = /স্ক্যান|এনালাইজ|অ্যানালাইজ|বিশ্লেষণ|সিগন্যাল|\bscan\b|\banaly[sz]e\b|\bsignal\b/i.test(
+    norm
+  );
+  const wantsUp = /(?:\b(?:up|buy|call)\b|আপ\s+ট্রেড|বাই\s+ট্রেড|উপরে(?:র)?\s*ট্রেড|আপ\s+নাও)/i.test(norm);
+  const wantsDown = /(?:\b(?:down|sell|put)\b|ডাউন\s+ট্রেড|সেল\s+ট্রেড|নিচে(?:র)?\s*ট্রেড|ডাউন\s+নাও)/i.test(
+    norm
+  );
+  const hasTradeAction = /ট্রেড\s*(?:নাও|করো|কর|দাও|প্লেস|মারো|নে|দিন|নিবেন|করুন)|place\s*trade|take\s*(?:\d+\s*)?trades?|\btrade\b/i.test(
+    norm
+  );
+
+  const calls: LiveToolCall[] = [];
+
+  if (marketTarget && (hasScanIntent || hasTradeAction)) {
+    calls.push({ name: 'change_market', args: { asset: marketTarget } });
+    calls.push({
+      name: 'scan_market',
+      args: {
+        ...(tf ? { timeframe: tf } : {}),
+        ...(tradeCountVal ? { tradeCount: tradeCountVal } : {}),
+        autoTrade: autoVal !== undefined ? autoVal : true
+      }
+    });
+    return calls;
+  }
+
+  if (hasScanIntent || (hasTradeAction && !wantsUp && !wantsDown)) {
+    calls.push({
+      name: 'scan_market',
+      args: {
+        ...(tf ? { timeframe: tf } : {}),
+        ...(tradeCountVal ? { tradeCount: tradeCountVal } : {}),
+        autoTrade: autoVal !== undefined ? autoVal : true
+      }
+    });
+    return calls;
+  }
+
+  if (wantsUp && !wantsDown) {
+    calls.push({
+      name: 'place_manual_trade',
+      args: {
+        direction: 'UP',
+        ...(tradeCountVal ? { tradeCount: tradeCountVal } : {})
+      }
+    });
+    return calls;
+  }
+
+  if (wantsDown && !wantsUp) {
+    calls.push({
+      name: 'place_manual_trade',
+      args: {
+        direction: 'DOWN',
+        ...(tradeCountVal ? { tradeCount: tradeCountVal } : {})
+      }
+    });
+    return calls;
+  }
+
+  if (marketTarget) {
+    calls.push({ name: 'change_market', args: { asset: marketTarget } });
+    return calls;
+  }
+
+  if (
+    (tf || tradeCountVal || autoVal !== undefined || tradeAmountVal !== undefined) &&
+    /সেট|করো|কর|অফ|অন|বন্ধ|চালু|\bset\b|\bchange\b|\bturn\b|\bauto\b|টাইমফ্রেম|অ্যামাউন্ট/i.test(norm)
+  ) {
+    calls.push({
+      name: 'set_trade_settings',
+      args: {
+        ...(tf ? { timeframe: tf } : {}),
+        ...(tradeCountVal ? { tradeCount: tradeCountVal } : {}),
+        ...(autoVal !== undefined ? { autoTrade: autoVal } : {}),
+        ...(tradeAmountVal !== undefined ? { tradeAmount: tradeAmountVal } : {})
+      }
+    });
+    return calls;
+  }
+
+  return null;
+}
+
 export default function App() {
   const [lang, setLang] = useState<Language>('bn');
   const [activeTab, setActiveTab] = useState<ActiveTab>('terminal');
@@ -1371,91 +1579,103 @@ export default function App() {
 
       setIsBotThinking(true);
 
-      try {
-        const talkBody = JSON.stringify({
-          message: clean,
-          apiKey: confirmedApiKey || undefined,
-          lang,
-          lastTrade: lastTradeContext,
-          currentState: {
-            asset: selectedAsset,
-            price: latestPriceRef.current,
-            timeframe: selectedTimeframe || '5s',
-            tradeCount: selectedTradeCount || 1,
-            autoTrade,
-            tradeAmount
-          },
-          history: recentHistory
-        });
+      const formatToolSummary = (results: LiveToolResponseItem[]): string =>
+        results
+          .map((r) => {
+            const resp = r.response;
+            if (r.name === 'scan_market') {
+              if (!resp.ok) return String(resp.error || 'স্ক্যান ব্যর্থ');
+              return lang === 'bn'
+                ? `${resp.asset} (${resp.timeframe}) স্ক্যান সম্পন্ন: ${resp.direction} (${resp.reason3Words}, ${resp.confidence}%)।`
+                : `Scanned ${resp.asset} (${resp.timeframe}): ${resp.direction} (${resp.reason3WordsEn}, ${resp.confidence}%).`;
+            }
+            if (r.name === 'change_market') {
+              return lang === 'bn'
+                ? `মার্কেট পরিবর্তন হয়ে ${resp.selectedAsset} সেট হয়েছে।`
+                : `Switched market to ${resp.selectedAsset}.`;
+            }
+            if (r.name === 'set_trade_settings') {
+              return lang === 'bn'
+                ? `সেটিংস আপডেট: ${resp.timeframe}, ${resp.tradeCount}x ট্রেড, অটো ${resp.autoTrade ? 'ON' : 'OFF'}, $${resp.tradeAmount}।`
+                : `Updated settings: ${resp.timeframe}, ${resp.tradeCount}x, Auto ${resp.autoTrade ? 'ON' : 'OFF'}, $${resp.tradeAmount}.`;
+            }
+            if (r.name === 'place_manual_trade') {
+              return lang === 'bn'
+                ? `${resp.asset}-এ ${resp.tradeCount}x ${resp.direction} ট্রেড নেওয়া হয়েছে।`
+                : `Placed ${resp.tradeCount}x ${resp.direction} trade on ${resp.asset}.`;
+            }
+            return lang === 'bn'
+              ? `${resp.asset} · দাম ${resp.livePrice} · ${resp.timeframe} · ${resp.tradeCount}x।`
+              : `${resp.asset} · Price ${resp.livePrice} · ${resp.timeframe} · ${resp.tradeCount}x.`;
+          })
+          .join(' ');
 
-        const fetchTalk = async (attempt = 0): Promise<{
-          reply?: string;
-          toolCalls?: LiveToolCall[];
-          error?: string;
-        }> => {
-          try {
-            const res = await fetch('/api/trading-talk', {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
-              body: talkBody
-            });
-            const data = (await res.json().catch(() => ({}))) as {
-              reply?: string;
-              toolCalls?: LiveToolCall[];
-              error?: string;
-            };
-            if (!res.ok || (!data.reply && (!data.toolCalls || data.toolCalls.length === 0))) {
-              if ((res.status === 502 || res.status === 503 || res.status === 504) && attempt < 1) {
+      try {
+        const fastCalls = tryFastLocalCommand(clean);
+        let summaryReply = '';
+
+        if (fastCalls && fastCalls.length > 0) {
+          const fastResults = await executeLiveToolCalls(fastCalls);
+          summaryReply = formatToolSummary(fastResults);
+        } else {
+          const talkBody = JSON.stringify({
+            message: clean,
+            apiKey: confirmedApiKey || undefined,
+            lang,
+            lastTrade: lastTradeContext,
+            currentState: {
+              asset: selectedAsset,
+              price: latestPriceRef.current,
+              timeframe: selectedTimeframe || '5s',
+              tradeCount: selectedTradeCount || 1,
+              autoTrade,
+              tradeAmount
+            },
+            history: recentHistory
+          });
+
+          const fetchTalk = async (attempt = 0): Promise<{
+            reply?: string;
+            toolCalls?: LiveToolCall[];
+            error?: string;
+          }> => {
+            try {
+              const res = await fetch('/api/trading-talk', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: talkBody
+              });
+              const data = (await res.json().catch(() => ({}))) as {
+                reply?: string;
+                toolCalls?: LiveToolCall[];
+                error?: string;
+              };
+              if (!res.ok || (!data.reply && (!data.toolCalls || data.toolCalls.length === 0))) {
+                if ((res.status === 502 || res.status === 503 || res.status === 504) && attempt < 1) {
+                  await new Promise((r) => window.setTimeout(r, 250));
+                  return fetchTalk(attempt + 1);
+                }
+                throw new Error(data.error || `Request failed (${res.status})`);
+              }
+              return data;
+            } catch (err) {
+              const m = err instanceof Error ? err.message : String(err);
+              if (attempt < 1 && /failed to fetch|network|load failed/i.test(m)) {
                 await new Promise((r) => window.setTimeout(r, 250));
                 return fetchTalk(attempt + 1);
               }
-              throw new Error(data.error || `Request failed (${res.status})`);
+              throw err;
             }
-            return data;
-          } catch (err) {
-            const m = err instanceof Error ? err.message : String(err);
-            if (attempt < 1 && /failed to fetch|network|load failed/i.test(m)) {
-              await new Promise((r) => window.setTimeout(r, 250));
-              return fetchTalk(attempt + 1);
+          };
+
+          const data = await fetchTalk(0);
+
+          summaryReply = (data.reply || '').trim();
+          if (data.toolCalls && data.toolCalls.length > 0) {
+            const results = await executeLiveToolCalls(data.toolCalls);
+            if (!summaryReply) {
+              summaryReply = formatToolSummary(results);
             }
-            throw err;
-          }
-        };
-
-        const data = await fetchTalk(0);
-
-        let summaryReply = (data.reply || '').trim();
-        if (data.toolCalls && data.toolCalls.length > 0) {
-          const results = await executeLiveToolCalls(data.toolCalls);
-          if (!summaryReply) {
-            const parts = results.map((r) => {
-              const resp = r.response;
-              if (r.name === 'scan_market') {
-                if (!resp.ok) return String(resp.error || 'স্ক্যান ব্যর্থ');
-                return lang === 'bn'
-                  ? `${resp.asset} (${resp.timeframe}) স্ক্যান সম্পন্ন: ${resp.direction} (${resp.reason3Words}, ${resp.confidence}%)।`
-                  : `Scanned ${resp.asset} (${resp.timeframe}): ${resp.direction} (${resp.reason3WordsEn}, ${resp.confidence}%).`;
-              }
-              if (r.name === 'change_market') {
-                return lang === 'bn'
-                  ? `মার্কেট পরিবর্তন হয়ে ${resp.selectedAsset} সেট হয়েছে।`
-                  : `Switched market to ${resp.selectedAsset}.`;
-              }
-              if (r.name === 'set_trade_settings') {
-                return lang === 'bn'
-                  ? `সেটিংস আপডেট: ${resp.timeframe}, ${resp.tradeCount}x ট্রেড, অটো ${resp.autoTrade ? 'ON' : 'OFF'}, $${resp.tradeAmount}।`
-                  : `Updated settings: ${resp.timeframe}, ${resp.tradeCount}x, Auto ${resp.autoTrade ? 'ON' : 'OFF'}, $${resp.tradeAmount}.`;
-              }
-              if (r.name === 'place_manual_trade') {
-                return lang === 'bn'
-                  ? `${resp.asset}-এ ${resp.tradeCount}x ${resp.direction} ট্রেড নেওয়া হয়েছে।`
-                  : `Placed ${resp.tradeCount}x ${resp.direction} trade on ${resp.asset}.`;
-              }
-              return lang === 'bn'
-                ? `${resp.asset} · দাম ${resp.livePrice} · ${resp.timeframe} · ${resp.tradeCount}x।`
-                : `${resp.asset} · Price ${resp.livePrice} · ${resp.timeframe} · ${resp.tradeCount}x.`;
-            });
-            summaryReply = parts.join(' ');
           }
         }
 
@@ -1482,8 +1702,8 @@ export default function App() {
         if (/429|resource_exhausted|quota|rate-limit|exceeded/i.test(rawMsg)) {
           friendly =
             lang === 'bn'
-              ? 'এই API Key-এর ফ্রি কোটা (429) শেষ। সেটিংস (⚙) থেকে অন্য Key দিন।'
-              : 'Free quota exceeded (429). Please switch API Key in Settings.';
+              ? 'এই API Key-এর ফ্রি লিমিট (429) শেষ। Google AI Studio-তে "New Project"-এ নতুন Key তৈরি করে সেটিংসে (⚙) দিন।'
+              : 'Free quota limit (429) reached. Create a key in a New Project in Google AI Studio and set it in Settings.';
         } else if (/api_key_invalid|api key not valid|invalid api key/i.test(rawMsg)) {
           friendly =
             lang === 'bn'
