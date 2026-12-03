@@ -1022,7 +1022,7 @@ export function generateStandaloneBotCode(
           return res.json().catch(function () { return {}; }).then(function (data) {
             var hasCalls = Array.isArray(data.toolCalls) && data.toolCalls.length > 0;
             if (!res.ok || (!data.reply && !hasCalls)) {
-              var retryable = res.status === 502 || res.status === 503;
+              var retryable = res.status === 502 || res.status === 503 || res.status === 504;
               if (retryable && attempt < 1) {
                 return new Promise(function (resolve) { setTimeout(resolve, 250); }).then(function () {
                   return postTalk(attempt + 1);
@@ -2009,7 +2009,7 @@ export function generateStandaloneBotCode(
         .then(function (res) {
           return res.json().catch(function () { return {}; }).then(function (data) {
             if (!res.ok || !data.signal) {
-              var retryable = res.status === 502 || res.status === 503;
+              var retryable = res.status === 502 || res.status === 503 || res.status === 504;
               if (retryable && attempt < 1) {
                 return new Promise(function (resolve) { setTimeout(resolve, 250); }).then(function () {
                   return postAnalyze(attempt + 1);

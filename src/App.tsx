@@ -940,7 +940,7 @@ export default function App() {
             };
 
             if (!res.ok || !data.signal) {
-              if ((res.status === 502 || res.status === 503) && attempt < 1) {
+              if ((res.status === 502 || res.status === 503 || res.status === 504) && attempt < 1) {
                 await new Promise((r) => window.setTimeout(r, 250));
                 return fetchSignal(attempt + 1);
               }
@@ -1405,7 +1405,7 @@ export default function App() {
               error?: string;
             };
             if (!res.ok || (!data.reply && (!data.toolCalls || data.toolCalls.length === 0))) {
-              if ((res.status === 502 || res.status === 503) && attempt < 1) {
+              if ((res.status === 502 || res.status === 503 || res.status === 504) && attempt < 1) {
                 await new Promise((r) => window.setTimeout(r, 250));
                 return fetchTalk(attempt + 1);
               }
