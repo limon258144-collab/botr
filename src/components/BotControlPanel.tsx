@@ -65,7 +65,7 @@ interface BotControlPanelProps {
   talkSecondsLeft: number;
   isBotThinking: boolean;
   talkError: string | null;
-  onStartTalkSession: () => void;
+  onStartTalkSession: (withMic?: boolean) => void;
   onMuteTalkSession: () => void;
   liveStatus?: GeminiLiveStatus;
   liveMicActive?: boolean;
@@ -525,6 +525,7 @@ export const BotControlPanel: React.FC<BotControlPanelProps> = ({
                 talkError={talkError}
                 onStartTalkSession={onStartTalkSession}
                 onMuteTalkSession={onMuteTalkSession}
+                isScanning={isScanning}
                 liveStatus={liveStatus}
                 liveMicActive={liveMicActive}
                 isLiveSpeaking={isLiveSpeaking}

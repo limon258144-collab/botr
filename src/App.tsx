@@ -615,8 +615,12 @@ export default function App() {
           error?: string;
         };
 
+        const errStr = (data.error || '').toLowerCase();
         const isExplicitBadKey =
-          res.status === 400 || res.status === 401 || res.status === 403;
+          res.status === 401 ||
+          res.status === 403 ||
+          (res.status === 400 &&
+            (/api_key_invalid|not valid|invalid|সঠিক নয়/i.test(errStr) || !looksLikeGeminiKey));
 
         if ((!res.ok || !data.ok) && (isExplicitBadKey || !looksLikeGeminiKey)) {
           throw new Error(
@@ -730,6 +734,9 @@ export default function App() {
     }
   });
 
+  const stopLiveMicRef = useRef(geminiLive.stopMicCapture);
+  stopLiveMicRef.current = geminiLive.stopMicCapture;
+
   const handleClearApiKey = useCallback(() => {
     try {
       localStorage.removeItem(GEMINI_API_STORAGE_KEY);
@@ -815,6 +822,7 @@ export default function App() {
       const priceSnapshot = latestPriceRef.current;
 
       playSoundFx('launch', soundSnapshot);
+      stopLiveMicRef.current();
       setSelectedTimeframe(tfSnapshot);
       setSelectedTradeCount(count);
       setCooldownSeconds(0);
@@ -865,7 +873,7 @@ export default function App() {
             };
 
             if (!res.ok || !data.signal) {
-              if ((res.status === 502 || res.status === 503 || res.status === 504) && attempt < 1) {
+              if ((res.status === 502 || res.status === 503) && attempt < 1) {
                 await new Promise((r) => window.setTimeout(r, 250));
                 return fetchSignal(attempt + 1);
               }
@@ -879,7 +887,7 @@ export default function App() {
             return data.signal;
           } catch (err) {
             const m = err instanceof Error ? err.message : String(err);
-            if (attempt < 1 && /abort|timeout|failed to fetch|network|load failed/i.test(m)) {
+            if (attempt < 1 && /failed to fetch|network|load failed/i.test(m)) {
               await new Promise((r) => window.setTimeout(r, 250));
               return fetchSignal(attempt + 1);
             }
@@ -1216,17 +1224,20 @@ export default function App() {
     return () => window.clearInterval(timer);
   }, [talkActive, talkMuted, geminiLive.stopLive]);
 
-  const handleStartTalkSession = useCallback(() => {
-    if (!confirmedApiKey) return;
-    talkMutedRef.current = false;
-    liveUserMsgIdRef.current = null;
-    liveBotMsgIdRef.current = null;
-    setTalkError(null);
-    setTalkMuted(false);
-    setTalkSecondsLeft(10);
-    setTalkActive(true);
-    geminiLive.startLive();
-  }, [confirmedApiKey, geminiLive.startLive]);
+  const handleStartTalkSession = useCallback(
+    (withMic = false) => {
+      if (!confirmedApiKey) return;
+      talkMutedRef.current = false;
+      liveUserMsgIdRef.current = null;
+      liveBotMsgIdRef.current = null;
+      setTalkError(null);
+      setTalkMuted(false);
+      setTalkSecondsLeft(10);
+      setTalkActive(true);
+      geminiLive.startLive(withMic);
+    },
+    [confirmedApiKey, geminiLive.startLive]
+  );
 
   const handleMuteTalkSession = useCallback(() => {
     talkMutedRef.current = true;
@@ -1302,7 +1313,7 @@ export default function App() {
               error?: string;
             };
             if (!res.ok || (!data.reply && (!data.toolCalls || data.toolCalls.length === 0))) {
-              if ((res.status === 502 || res.status === 503 || res.status === 504) && attempt < 1) {
+              if ((res.status === 502 || res.status === 503) && attempt < 1) {
                 await new Promise((r) => window.setTimeout(r, 250));
                 return fetchTalk(attempt + 1);
               }
@@ -1311,7 +1322,7 @@ export default function App() {
             return data;
           } catch (err) {
             const m = err instanceof Error ? err.message : String(err);
-            if (attempt < 1 && /abort|timeout|failed to fetch|network|load failed/i.test(m)) {
+            if (attempt < 1 && /failed to fetch|network|load failed/i.test(m)) {
               await new Promise((r) => window.setTimeout(r, 250));
               return fetchTalk(attempt + 1);
             }

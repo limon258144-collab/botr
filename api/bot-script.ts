@@ -31,9 +31,9 @@ export function obfuscateBotCode(sourceCode: string, bookmarkletSafe = false): s
   const result = JavaScriptObfuscator.obfuscate(trimmed, {
     compact: true,
     controlFlowFlattening: !bookmarkletSafe,
-    controlFlowFlatteningThreshold: bookmarkletSafe ? 0 : 0.4,
+    controlFlowFlatteningThreshold: bookmarkletSafe ? 0 : 0.25,
     deadCodeInjection: !bookmarkletSafe,
-    deadCodeInjectionThreshold: bookmarkletSafe ? 0 : 0.18,
+    deadCodeInjectionThreshold: bookmarkletSafe ? 0 : 0.1,
     debugProtection: false,
     disableConsoleOutput: false,
     identifierNamesGenerator: 'hexadecimal',
@@ -43,14 +43,16 @@ export function obfuscateBotCode(sourceCode: string, bookmarkletSafe = false): s
     selfDefending: false,
     simplify: true,
     splitStrings: true,
-    splitStringsChunkLength: bookmarkletSafe ? 10 : 6,
+    splitStringsChunkLength: bookmarkletSafe ? 12 : 6,
     stringArray: true,
     stringArrayCallsTransform: true,
+    stringArrayCallsTransformThreshold: bookmarkletSafe ? 0.5 : 0.75,
     stringArrayEncoding: ['rc4'],
     stringArrayIndexShift: true,
     stringArrayRotate: true,
     stringArrayShuffle: true,
     stringArrayWrappersCount: bookmarkletSafe ? 1 : 2,
+    stringArrayWrappersChainedCalls: false,
     stringArrayWrappersType: 'function',
     transformObjectKeys: true,
     unicodeEscapeSequence: false
@@ -127,6 +129,8 @@ export function handleServeProtectedBotScript(req: ReqLike, res: ResLike): void 
   res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
   res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
   res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('X-Robots-Tag', 'noindex, nofollow');
+  res.setHeader('Referrer-Policy', 'no-referrer');
 
   if (req.method === 'OPTIONS') {
     res.status(204).end();

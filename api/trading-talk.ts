@@ -222,13 +222,11 @@ export async function processTradingTalk(
   }
 
   const userKey = typeof payload?.apiKey === 'string' ? payload.apiKey.trim() : '';
-  const apiKey = userKey || process.env.GEMINI_API_KEY;
-  if (!apiKey || apiKey === 'MY_GEMINI_API_KEY') {
+  if (!userKey || userKey === 'MY_GEMINI_API_KEY') {
     return {
       status: 400,
       body: {
-        error:
-          'বটের প্যানেলে Gemini API Key দিয়ে Confirm করুন অথবা সার্ভার এনভায়রনমেন্টে GEMINI_API_KEY সেট করুন।'
+        error: 'আপনার নিজের Gemini API Key দিয়ে Confirm করুন।'
       }
     };
   }
@@ -249,7 +247,7 @@ export async function processTradingTalk(
   ];
 
   const ai = new GoogleGenAI({
-    apiKey,
+    apiKey: userKey,
     httpOptions: {
       headers: {
         'User-Agent': 'aistudio-build'
@@ -271,7 +269,7 @@ export async function processTradingTalk(
           ? { thinkingConfig: { thinkingLevel: ThinkingLevel.LOW } }
           : {
               temperature: 0.25,
-              maxOutputTokens: 320,
+              maxOutputTokens: 512,
               thinkingConfig: { thinkingLevel: ThinkingLevel.MINIMAL }
             }),
         systemInstruction: buildTradingSystemInstruction(
@@ -305,26 +303,31 @@ export async function processTradingTalk(
     };
   };
 
-  const mapTalkError = (err: unknown): TradingTalkResult => {
+  const mapTalkError = (err: unknown): { res: TradingTalkResult; isBadKey: boolean } => {
     const raw = err instanceof Error ? err.message : String(err);
-    const statusMatch = /\b(400|401|403|404|429|500|502|503)\b/.exec(raw);
+    const statusMatch = /\b(400|401|403|404|429|500|502|503|504)\b/.exec(raw);
     const httpStatus = statusMatch ? Number(statusMatch[1]) : 500;
     const lower = raw.toLowerCase();
 
-    if (
+    const isBadKey =
       lower.includes('api_key_invalid') ||
       lower.includes('api key not valid') ||
       lower.includes('invalid api key') ||
+      lower.includes('api key expired') ||
       httpStatus === 401 ||
-      httpStatus === 403
-    ) {
+      (httpStatus === 403 && (lower.includes('key') || lower.includes('permission')));
+
+    if (isBadKey) {
       return {
-        status: httpStatus === 500 ? 400 : httpStatus,
-        body: {
-          error:
-            lang === 'bn'
-              ? 'API Key সঠিক নয়। সেটিংস (⚙) থেকে সঠিক Gemini API Key দিন।'
-              : 'Invalid API Key. Please update your Gemini API Key in Settings.'
+        isBadKey: true,
+        res: {
+          status: httpStatus === 500 ? 401 : httpStatus,
+          body: {
+            error:
+              lang === 'bn'
+                ? 'API Key সঠিক নয়। সেটিংস (⚙) থেকে সঠিক Gemini API Key দিন।'
+                : 'Invalid API Key. Please update your Gemini API Key in Settings.'
+          }
         }
       };
     }
@@ -337,12 +340,15 @@ export async function processTradingTalk(
       lower.includes('exceeded')
     ) {
       return {
-        status: 429,
-        body: {
-          error:
-            lang === 'bn'
-              ? 'এই API Key-এর আজকের ফ্রি কোটা (429) শেষ। সেটিংস (⚙) থেকে অন্য Key দিন।'
-              : 'Free quota exceeded (429) for this API Key. Switch key in Settings or try later.'
+        isBadKey: false,
+        res: {
+          status: 429,
+          body: {
+            error:
+              lang === 'bn'
+                ? 'এই API Key-এর আজকের ফ্রি কোটা (429) শেষ। সেটিংস (⚙) থেকে অন্য Key দিন।'
+                : 'Free quota exceeded (429) for this API Key. Switch key in Settings or try later.'
+          }
         }
       };
     }
@@ -358,12 +364,15 @@ export async function processTradingTalk(
 
     if (isTimeout) {
       return {
-        status: lower.includes('abort') || lower.includes('timeout') ? 504 : httpStatus === 502 ? 502 : 503,
-        body: {
-          error:
-            lang === 'bn'
-              ? 'সার্ভারে সাময়িক চাপ বেশি — অনুগ্রহ করে আবার বলুন।'
-              : 'Server busy — please try again.'
+        isBadKey: false,
+        res: {
+          status: lower.includes('abort') || lower.includes('timeout') ? 504 : httpStatus === 502 ? 502 : 503,
+          body: {
+            error:
+              lang === 'bn'
+                ? 'সার্ভারে সাময়িক চাপ বেশি — অনুগ্রহ করে আবার বলুন।'
+                : 'Server busy — please try again.'
+          }
         }
       };
     }
@@ -382,11 +391,14 @@ export async function processTradingTalk(
     }
 
     return {
-      status: httpStatus,
-      body: {
-        error:
-          cleanMsg ||
-          (lang === 'bn' ? 'Gemini সংযোগে সমস্যা হয়েছে — আবার বলুন।' : 'Gemini API request failed.')
+      isBadKey: false,
+      res: {
+        status: httpStatus,
+        body: {
+          error:
+            cleanMsg ||
+            (lang === 'bn' ? 'Gemini সংযোগে সমস্যা হয়েছে — আবার বলুন।' : 'Gemini API request failed.')
+        }
       }
     };
   };
@@ -413,28 +425,27 @@ export async function processTradingTalk(
       if (settled || hedgeStarted) return;
       hedgeStarted = true;
       pendingCount += 1;
-      callTalkModel('gemini-4-hydrogen', true, 7500)
+      callTalkModel('gemini-3.1-flash-lite', false, 4500)
         .then(finish)
         .catch((err) => {
           lastErr = err;
           pendingCount -= 1;
           if (pendingCount <= 0 && !settled) {
-            finish(mapTalkError(lastErr));
+            finish(mapTalkError(lastErr).res);
           }
         });
     };
 
-    hedgeTimer = setTimeout(startHedge, 4500);
+    hedgeTimer = setTimeout(startHedge, 1600);
 
-    callTalkModel('gemini-3.1-flash-lite', false, 9000)
+    callTalkModel('gemini-4-hydrogen', true, 5200)
       .then(finish)
       .catch((err) => {
         lastErr = err;
         pendingCount -= 1;
         const mapped = mapTalkError(err);
-        const isAuthErr = mapped.status === 400 || mapped.status === 401 || mapped.status === 403;
-        if (isAuthErr) {
-          finish(mapped);
+        if (mapped.isBadKey) {
+          finish(mapped.res);
           return;
         }
         if (!hedgeStarted) {
@@ -442,7 +453,7 @@ export async function processTradingTalk(
           return;
         }
         if (pendingCount <= 0 && !settled) {
-          finish(mapped);
+          finish(mapped.res);
         }
       });
   });

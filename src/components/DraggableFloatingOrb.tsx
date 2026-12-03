@@ -59,7 +59,7 @@ interface DraggableFloatingOrbProps {
   talkSecondsLeft: number;
   isBotThinking: boolean;
   talkError: string | null;
-  onStartTalkSession: () => void;
+  onStartTalkSession: (withMic?: boolean) => void;
   onMuteTalkSession: () => void;
   liveStatus?: GeminiLiveStatus;
   liveMicActive?: boolean;
@@ -823,6 +823,7 @@ export const DraggableFloatingOrb: React.FC<DraggableFloatingOrbProps> = ({
                     talkError={talkError}
                     onStartTalkSession={onStartTalkSession}
                     onMuteTalkSession={onMuteTalkSession}
+                    isScanning={isScanning}
                     liveStatus={liveStatus}
                     liveMicActive={liveMicActive}
                     isLiveSpeaking={isLiveSpeaking}

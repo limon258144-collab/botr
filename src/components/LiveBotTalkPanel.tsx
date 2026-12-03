@@ -16,8 +16,9 @@ interface LiveBotTalkPanelProps {
   talkSecondsLeft: number;
   isThinking: boolean;
   talkError: string | null;
-  onStartTalkSession: () => void;
+  onStartTalkSession: (withMic?: boolean) => void;
   onMuteTalkSession: () => void;
+  isScanning?: boolean;
   liveStatus?: GeminiLiveStatus;
   liveMicActive?: boolean;
   isLiveSpeaking?: boolean;
@@ -67,6 +68,7 @@ export const LiveBotTalkPanel: React.FC<LiveBotTalkPanelProps> = ({
   talkError,
   onStartTalkSession,
   onMuteTalkSession,
+  isScanning = false,
   liveStatus = 'idle',
   liveMicActive = false,
   isLiveSpeaking = false,
@@ -79,6 +81,7 @@ export const LiveBotTalkPanel: React.FC<LiveBotTalkPanelProps> = ({
   const [micNote, setMicNote] = useState<string | null>(null);
   const listRef = useRef<HTMLDivElement | null>(null);
   const recognitionRef = useRef<SpeechRecognitionInstance | null>(null);
+  const pendingMicClickRef = useRef(false);
   const activeSessionRef = useRef(false);
   const onAskRef = useRef(onAskQuestion);
 
@@ -130,6 +133,7 @@ export const LiveBotTalkPanel: React.FC<LiveBotTalkPanelProps> = ({
 
       rec.onresult = (ev) => {
         const spoken = ev.results?.[0]?.[0]?.transcript?.trim();
+        stopFallbackMic();
         if (spoken && activeSessionRef.current) {
           onAskRef.current(spoken);
         }
@@ -150,13 +154,6 @@ export const LiveBotTalkPanel: React.FC<LiveBotTalkPanelProps> = ({
       rec.onend = () => {
         recognitionRef.current = null;
         setFallbackListening(false);
-        if (activeSessionRef.current) {
-          window.setTimeout(() => {
-            if (activeSessionRef.current && !recognitionRef.current) {
-              startFallbackMic();
-            }
-          }, 180);
-        }
       };
 
       recognitionRef.current = rec;
@@ -170,15 +167,22 @@ export const LiveBotTalkPanel: React.FC<LiveBotTalkPanelProps> = ({
   };
 
   useEffect(() => {
-    if (isLive && liveStatus === 'fallback') {
-      startFallbackMic();
-    } else {
+    if (!isLive || liveStatus !== 'fallback' || isScanning) {
       stopFallbackMic();
+      if (isScanning) pendingMicClickRef.current = false;
+      return;
     }
+    if (pendingMicClickRef.current) {
+      pendingMicClickRef.current = false;
+      startFallbackMic();
+    }
+  }, [isLive, liveStatus, isScanning, lang]);
+
+  useEffect(() => {
     return () => {
       stopFallbackMic();
     };
-  }, [isLive, liveStatus, lang]);
+  }, []);
 
   const handleSend = (raw?: string) => {
     if (!isLive || isThinking) return;
@@ -191,12 +195,28 @@ export const LiveBotTalkPanel: React.FC<LiveBotTalkPanelProps> = ({
 
   const handleToggleLiveSession = () => {
     if (isLive) {
+      pendingMicClickRef.current = false;
       playSoundFx('select', soundEnabled);
       stopFallbackMic();
       onMuteTalkSession();
     } else {
+      pendingMicClickRef.current = false;
       playSoundFx('orb', soundEnabled);
-      onStartTalkSession();
+      onStartTalkSession(false);
+    }
+  };
+
+  const handleMicButtonClick = () => {
+    if (!isLive) {
+      pendingMicClickRef.current = true;
+      playSoundFx('orb', soundEnabled);
+      onStartTalkSession(true);
+    } else if (usingNativeLive) {
+      onToggleLiveMic?.();
+    } else if (fallbackListening) {
+      stopFallbackMic();
+    } else {
+      startFallbackMic();
     }
   };
 
@@ -334,17 +354,7 @@ export const LiveBotTalkPanel: React.FC<LiveBotTalkPanelProps> = ({
         >
           <button
             type="button"
-            onClick={() => {
-              if (!isLive) {
-                handleToggleLiveSession();
-              } else if (usingNativeLive) {
-                onToggleLiveMic?.();
-              } else if (fallbackListening) {
-                stopFallbackMic();
-              } else {
-                startFallbackMic();
-              }
-            }}
+            onClick={handleMicButtonClick}
             className={`flex h-6.5 w-6.5 shrink-0 items-center justify-center rounded-md border transition-all active:translate-y-0.5 ${
               isLive && listening
                 ? 'border-[#ef4444] bg-[#ef4444] text-white'
@@ -567,17 +577,7 @@ export const LiveBotTalkPanel: React.FC<LiveBotTalkPanelProps> = ({
       >
         <button
           type="button"
-          onClick={() => {
-            if (!isLive) {
-              handleToggleLiveSession();
-            } else if (usingNativeLive) {
-              onToggleLiveMic?.();
-            } else if (fallbackListening) {
-              stopFallbackMic();
-            } else {
-              startFallbackMic();
-            }
-          }}
+          onClick={handleMicButtonClick}
           title={
             isLive
               ? lang === 'bn'

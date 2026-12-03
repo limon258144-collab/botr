@@ -103,6 +103,7 @@ export function useGeminiLive({
   const wsRef = useRef<WebSocket | null>(null);
   const readyRef = useRef(false);
   const activeRef = useRef(false);
+  const pendingMicStartRef = useRef(false);
   const connectTimerRef = useRef<number | null>(null);
   const micStreamRef = useRef<MediaStream | null>(null);
   const inputCtxRef = useRef<AudioContext | null>(null);
@@ -183,6 +184,7 @@ export function useGeminiLive({
   const stopLive = useCallback(() => {
     activeRef.current = false;
     readyRef.current = false;
+    pendingMicStartRef.current = false;
     clearConnectTimer();
     stopMicCapture();
     stopOutputPlayback();
@@ -313,10 +315,11 @@ export function useGeminiLive({
     }
   }, [stopMicCapture]);
 
-  const startLive = useCallback(() => {
+  const startLive = useCallback((withMic = false) => {
     stopLive();
     activeRef.current = true;
     readyRef.current = false;
+    pendingMicStartRef.current = Boolean(withMic);
     setLiveError(null);
     setLiveStatus('connecting');
 
@@ -348,7 +351,7 @@ export function useGeminiLive({
         wsRef.current = null;
       }
       setLiveStatus('fallback');
-    }, 4000);
+    }, 2000);
 
     ws.onopen = () => {
       if (!activeRef.current) {
@@ -386,12 +389,19 @@ export function useGeminiLive({
         if (!readyRef.current) {
           readyRef.current = true;
           setLiveStatus('live');
-          void startMicCapture();
+          if (pendingMicStartRef.current) {
+            pendingMicStartRef.current = false;
+            void startMicCapture();
+          }
         }
         return;
       }
 
       if (msg.type === 'toolCall' && Array.isArray(msg.calls) && msg.calls.length > 0) {
+        if (msg.calls.some((c) => c.name === 'scan_market')) {
+          pendingMicStartRef.current = false;
+          stopMicCapture();
+        }
         if (onToolCallRef.current) {
           void onToolCallRef.current(msg.calls)
             .then((responses) => {
@@ -467,7 +477,9 @@ export function useGeminiLive({
         setLiveStatus('fallback');
       }
     };
-  }, [clearConnectTimer, schedulePcmPlayback, startMicCapture, stopLive, stopOutputPlayback]);
+    },
+    [clearConnectTimer, schedulePcmPlayback, startMicCapture, stopLive, stopMicCapture, stopOutputPlayback]
+  );
 
   const sendLiveText = useCallback((text: string): boolean => {
     const clean = text.trim();
@@ -479,14 +491,25 @@ export function useGeminiLive({
     return true;
   }, []);
 
+  const requestMicOn = useCallback(() => {
+    if (!activeRef.current) return;
+    if (readyRef.current) {
+      pendingMicStartRef.current = false;
+      void startMicCapture();
+    } else {
+      pendingMicStartRef.current = true;
+    }
+  }, [startMicCapture]);
+
   const toggleMic = useCallback(() => {
     if (!activeRef.current) return;
     if (micActive) {
+      pendingMicStartRef.current = false;
       stopMicCapture();
     } else {
-      void startMicCapture();
+      requestMicOn();
     }
-  }, [micActive, startMicCapture, stopMicCapture]);
+  }, [micActive, requestMicOn, stopMicCapture]);
 
   useEffect(() => {
     return () => {
@@ -501,6 +524,8 @@ export function useGeminiLive({
     liveError,
     startLive,
     stopLive,
+    stopMicCapture,
+    requestMicOn,
     toggleMic,
     sendLiveText
   };
