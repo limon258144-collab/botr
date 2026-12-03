@@ -44,17 +44,12 @@ export function resolveKeyPool(
   clientApiKey?: string | null,
   clientApiKeys?: string[] | null
 ): string[] {
-  const clientPool = parseGeminiKeyList(clientApiKey, clientApiKeys);
-  const serverPool = getServerEnvGeminiKeys();
-  const seen = new Set(clientPool);
-  const combined = [...clientPool];
-  for (const sk of serverPool) {
-    if (!seen.has(sk)) {
-      seen.add(sk);
-      combined.push(sk);
-    }
-  }
-  return combined;
+  return parseGeminiKeyList(
+    clientApiKey,
+    clientApiKeys,
+    process.env.GEMINI_API_KEYS,
+    process.env.GEMINI_API_KEY
+  );
 }
 
 interface KeyCooldownState {
@@ -63,10 +58,9 @@ interface KeyCooldownState {
 }
 
 const keyCooldowns = new Map<string, KeyCooldownState>();
-const modelCooldowns = new Map<string, number>();
 let rrCursor = 0;
 
-function rotateHealthyFirst(keys: string[]): string[] {
+export function getOrderedKeyPool(keys: string[]): string[] {
   if (keys.length <= 1) return [...keys];
 
   const now = Date.now();
@@ -94,53 +88,8 @@ function rotateHealthyFirst(keys: string[]): string[] {
   return [...healthy, ...cooledDown.map((c) => c.key)];
 }
 
-export function getOrderedKeyPool(keys: string[]): string[] {
-  return rotateHealthyFirst(keys);
-}
-
-export function getPrioritizedKeyPool(
-  clientApiKey?: string | null,
-  clientApiKeys?: string[] | null
-): string[] {
-  const clientKeys = parseGeminiKeyList(clientApiKey, clientApiKeys);
-  const serverKeys = getServerEnvGeminiKeys().filter((k) => !clientKeys.includes(k));
-  if (clientKeys.length === 0) {
-    return rotateHealthyFirst(serverKeys);
-  }
-  return [...rotateHealthyFirst(clientKeys), ...rotateHealthyFirst(serverKeys)];
-}
-
-export function isModelCooledDown(key: string, model: string): boolean {
-  const until = modelCooldowns.get(`${key}::${model}`);
-  if (!until) return false;
-  if (until <= Date.now()) {
-    modelCooldowns.delete(`${key}::${model}`);
-    return false;
-  }
-  return true;
-}
-
-export function markModelCooldown(
-  key: string,
-  model: string,
-  kind: 'rate_limit' | 'not_found'
-): void {
-  const ttlMs = kind === 'not_found' ? 10 * 60 * 1000 : 45 * 1000;
-  modelCooldowns.set(`${key}::${model}`, Date.now() + ttlMs);
-}
-
 export function markKeySuccess(key: string): void {
   keyCooldowns.delete(key);
-}
-
-export function clearKeyCooldowns(key: string): void {
-  keyCooldowns.delete(key);
-  const prefix = `${key}::`;
-  for (const k of modelCooldowns.keys()) {
-    if (k.startsWith(prefix)) {
-      modelCooldowns.delete(k);
-    }
-  }
 }
 
 export function markKeyFailure(
@@ -150,8 +99,8 @@ export function markKeyFailure(
   if (kind === 'other') return;
   const prev = keyCooldowns.get(key);
   const consecutiveFailures = (prev?.consecutiveFailures ?? 0) + 1;
-  const baseMs = kind === 'invalid_key' ? 10 * 60 * 1000 : 45 * 1000;
-  const backoffMs = Math.min(10 * 60 * 1000, baseMs * Math.min(4, consecutiveFailures));
+  const baseMs = kind === 'invalid_key' ? 10 * 60 * 1000 : 65 * 1000;
+  const backoffMs = Math.min(15 * 60 * 1000, baseMs * Math.min(4, consecutiveFailures));
   keyCooldowns.set(key, {
     until: Date.now() + backoffMs,
     consecutiveFailures
@@ -171,7 +120,6 @@ export function classifyKeyError(
     lower.includes('api key not valid') ||
     lower.includes('invalid api key') ||
     lower.includes('api key expired') ||
-    lower.includes('access_token_type_unsupported') ||
     status === 401 ||
     (status === 403 && (lower.includes('key') || lower.includes('permission')))
   ) {
@@ -199,8 +147,9 @@ export function classifyStatusFailure(
   if (
     status === 401 ||
     status === 403 ||
-    lower.includes('api key সঠিক নয়') ||
-    lower.includes('invalid api key')
+    lower.includes('api key') ||
+    lower.includes('সঠিক নয়') ||
+    lower.includes('invalid')
   ) {
     return 'invalid_key';
   }
@@ -208,7 +157,6 @@ export function classifyStatusFailure(
     status === 429 ||
     lower.includes('429') ||
     lower.includes('কোটা') ||
-    lower.includes('লিমিট') ||
     lower.includes('quota') ||
     lower.includes('rate')
   ) {

@@ -2,11 +2,10 @@ import 'dotenv/config';
 import { FunctionDeclaration, GoogleGenAI, ThinkingLevel, Type } from '@google/genai';
 import {
   classifyStatusFailure,
-  getPrioritizedKeyPool,
-  isModelCooledDown,
+  getOrderedKeyPool,
   markKeyFailure,
   markKeySuccess,
-  markModelCooldown
+  resolveKeyPool
 } from './gemini-keys.ts';
 
 export interface TradingTalkHistoryItem {
@@ -219,8 +218,8 @@ export async function processTradingTalk(
     return { status: 400, body: { error: 'Message is required.' } };
   }
 
-  const orderedKeys = getPrioritizedKeyPool(payload?.apiKey, payload?.apiKeys);
-  if (orderedKeys.length === 0) {
+  const keyPool = resolveKeyPool(payload?.apiKey, payload?.apiKeys);
+  if (keyPool.length === 0) {
     return {
       status: 400,
       body: {
@@ -244,25 +243,9 @@ export async function processTradingTalk(
     }
   ];
 
-  const isModelNotFoundErr = (err: unknown): boolean => {
-    const raw = (err instanceof Error ? err.message : String(err)).toLowerCase();
-    return (
-      /\b404\b/.test(raw) ||
-      raw.includes('not_found') ||
-      raw.includes('not found') ||
-      raw.includes('is not supported for generatecontent')
-    );
-  };
-
-  const TALK_MODELS: Array<{ model: string; mode: 'flash25' | 'lite3' | 'hydrogen' }> = [
-    { model: 'gemini-2.5-flash-lite', mode: 'flash25' },
-    { model: 'gemini-3.1-flash-lite', mode: 'lite3' },
-    { model: 'gemini-2.5-flash', mode: 'flash25' },
-    { model: 'gemini-4-hydrogen', mode: 'hydrogen' }
-  ];
-
-  const runTalkWithKey = async (activeKey: string, budgetMs: number): Promise<TradingTalkResult> => {
-    const stdAi = new GoogleGenAI({
+  const orderedKeys = getOrderedKeyPool(keyPool);
+  const runTalkWithKey = (activeKey: string, budgetMs: number): Promise<TradingTalkResult> => {
+    const ai = new GoogleGenAI({
       apiKey: activeKey,
       httpOptions: {
         headers: {
@@ -271,260 +254,217 @@ export async function processTradingTalk(
       }
     });
 
-    const isAqKey = activeKey.startsWith('AQ.');
-    let vertexAi: GoogleGenAI | null = null;
-    const getVertexAi = () => {
-      if (!vertexAi) {
-        vertexAi = new GoogleGenAI({
-          apiKey: activeKey,
-          vertexai: true,
-          httpOptions: {
-            headers: {
-              'User-Agent': 'aistudio-build'
-            }
-          }
-        });
+  const callTalkModel = async (
+    model: string,
+    isHydrogen: boolean,
+    timeoutMs: number
+  ): Promise<TradingTalkResult> => {
+    const response = await ai.models.generateContent({
+      model,
+      contents,
+      config: {
+        abortSignal: AbortSignal.timeout(timeoutMs),
+        ...(isHydrogen
+          ? { thinkingConfig: { thinkingLevel: ThinkingLevel.LOW } }
+          : {
+              temperature: 0.1,
+              maxOutputTokens: 220,
+              thinkingConfig: { thinkingLevel: ThinkingLevel.MINIMAL }
+            }),
+        systemInstruction: buildTradingSystemInstruction(
+          lang,
+          payload?.lastTrade,
+          payload?.currentState
+        ),
+        tools: [{ functionDeclarations: TRADING_TOOL_DECLARATIONS }]
       }
-      return vertexAi;
+    });
+
+    const calls = (response.functionCalls ?? [])
+      .filter((c) => c && typeof c.name === 'string')
+      .map((c) => ({
+        id: c.id,
+        name: c.name as string,
+        args: (c.args && typeof c.args === 'object' ? c.args : {}) as Record<string, unknown>
+      }));
+
+    const reply = (response.text ?? '').trim();
+    if (!reply && calls.length === 0) {
+      throw new Error('Empty response received from Gemini API.');
+    }
+
+    return {
+      status: 200,
+      body: {
+        ...(reply ? { reply } : {}),
+        ...(calls.length > 0 ? { toolCalls: calls } : {})
+      }
     };
+  };
 
-    const callTalkModel = async (
-      model: string,
-      mode: 'lite3' | 'hydrogen' | 'flash25',
-      timeoutMs: number,
-      useVertex = false
-    ): Promise<TradingTalkResult> => {
-      const client = useVertex ? getVertexAi() : stdAi;
-      const response = await client.models.generateContent({
-        model,
-        contents,
-        config: {
-          abortSignal: AbortSignal.timeout(timeoutMs),
-          ...(mode === 'hydrogen'
-            ? { thinkingConfig: { thinkingLevel: ThinkingLevel.LOW } }
-            : mode === 'lite3'
-            ? {
-                temperature: 0.1,
-                maxOutputTokens: 220,
-                thinkingConfig: { thinkingLevel: ThinkingLevel.MINIMAL }
-              }
-            : {
-                temperature: 0.1,
-                maxOutputTokens: 220,
-                thinkingConfig: { thinkingBudget: 0 }
-              }),
-          systemInstruction: buildTradingSystemInstruction(
-            lang,
-            payload?.lastTrade,
-            payload?.currentState
-          ),
-          tools: [{ functionDeclarations: TRADING_TOOL_DECLARATIONS }]
-        }
-      });
+  const mapTalkError = (err: unknown): { res: TradingTalkResult; isBadKey: boolean } => {
+    const raw = err instanceof Error ? err.message : String(err);
+    const statusMatch = /\b(400|401|403|404|429|500|502|503|504)\b/.exec(raw);
+    const httpStatus = statusMatch ? Number(statusMatch[1]) : 500;
+    const lower = raw.toLowerCase();
 
-      const calls = (response.functionCalls ?? [])
-        .filter((c) => c && typeof c.name === 'string')
-        .map((c) => ({
-          id: c.id,
-          name: c.name as string,
-          args: (c.args && typeof c.args === 'object' ? c.args : {}) as Record<string, unknown>
-        }));
+    const isBadKey =
+      lower.includes('api_key_invalid') ||
+      lower.includes('api key not valid') ||
+      lower.includes('invalid api key') ||
+      lower.includes('api key expired') ||
+      httpStatus === 401 ||
+      (httpStatus === 403 && (lower.includes('key') || lower.includes('permission')));
 
-      const reply = (response.text ?? '').trim();
-      if (!reply && calls.length === 0) {
-        throw new Error('Empty response received from Gemini API.');
-      }
-
+    if (isBadKey) {
       return {
-        status: 200,
-        body: {
-          ...(reply ? { reply } : {}),
-          ...(calls.length > 0 ? { toolCalls: calls } : {})
+        isBadKey: true,
+        res: {
+          status: httpStatus === 500 ? 401 : httpStatus,
+          body: {
+            error:
+              lang === 'bn'
+                ? 'API Key সঠিক নয়। সেটিংস (⚙) থেকে সঠিক Gemini API Key দিন।'
+                : 'Invalid API Key. Please update your Gemini API Key in Settings.'
+          }
         }
       };
-    };
+    }
 
-    const mapTalkError = (err: unknown): { res: TradingTalkResult; isBadKey: boolean } => {
-      const raw = err instanceof Error ? err.message : String(err);
-      const statusMatch = /\b(400|401|403|404|429|500|502|503|504)\b/.exec(raw);
-      const httpStatus = statusMatch ? Number(statusMatch[1]) : 500;
-      const lower = raw.toLowerCase();
-
-      const isBadKey =
-        lower.includes('api_key_invalid') ||
-        lower.includes('api key not valid') ||
-        lower.includes('invalid api key') ||
-        lower.includes('api key expired') ||
-        lower.includes('access_token_type_unsupported') ||
-        httpStatus === 401 ||
-        (httpStatus === 403 && (lower.includes('key') || lower.includes('permission')));
-
-      if (isBadKey) {
-        return {
-          isBadKey: true,
-          res: {
-            status: httpStatus === 500 ? 401 : httpStatus,
-            body: {
-              error:
-                lang === 'bn'
-                  ? 'API Key সঠিক নয়। সেটিংস (⚙) থেকে সঠিক Gemini API Key দিন।'
-                  : 'Invalid API Key. Please update your Gemini API Key in Settings.'
-            }
-          }
-        };
-      }
-
-      if (
-        httpStatus === 429 ||
-        lower.includes('resource_exhausted') ||
-        lower.includes('quota') ||
-        lower.includes('rate-limit') ||
-        lower.includes('exceeded')
-      ) {
-        return {
-          isBadKey: false,
-          res: {
-            status: 429,
-            body: {
-              error:
-                lang === 'bn'
-                  ? 'এই API Key-এর ফ্রি লিমিট (429) শেষ। Google AI Studio-তে "New Project"-এ নতুন Key তৈরি করে সেটিংসে (⚙) দিন।'
-                  : 'Free quota limit (429) reached. Create a key in a New Project in Google AI Studio and set it in Settings.'
-            }
-          }
-        };
-      }
-
-      const isTimeout =
-        (err instanceof Error && /abort|timeout/i.test(err.name + ' ' + err.message)) ||
-        lower.includes('abort') ||
-        lower.includes('timeout') ||
-        httpStatus === 502 ||
-        httpStatus === 503 ||
-        httpStatus === 504 ||
-        lower.includes('unavailable');
-
-      if (isTimeout) {
-        return {
-          isBadKey: false,
-          res: {
-            status: lower.includes('abort') || lower.includes('timeout') ? 504 : httpStatus === 502 ? 502 : 503,
-            body: {
-              error:
-                lang === 'bn'
-                  ? 'সার্ভারে সাময়িক চাপ বেশি — অনুগ্রহ করে আবার বলুন।'
-                  : 'Server busy — please try again.'
-            }
-          }
-        };
-      }
-
-      let cleanMsg = raw;
-      if (raw.trim().startsWith('{')) {
-        try {
-          const parsedErr = JSON.parse(raw) as { error?: { message?: string }; message?: string };
-          cleanMsg = parsedErr?.error?.message || parsedErr?.message || raw;
-        } catch {
-          cleanMsg = raw;
-        }
-      }
-      if (cleanMsg.length > 140) {
-        cleanMsg = cleanMsg.slice(0, 137) + '...';
-      }
-
+    if (
+      httpStatus === 429 ||
+      lower.includes('resource_exhausted') ||
+      lower.includes('quota') ||
+      lower.includes('rate-limit') ||
+      lower.includes('exceeded')
+    ) {
       return {
         isBadKey: false,
         res: {
-          status: httpStatus,
+          status: 429,
           body: {
             error:
-              cleanMsg ||
-              (lang === 'bn' ? 'Gemini সংযোগে সমস্যা হয়েছে — আবার বলুন।' : 'Gemini API request failed.')
+              lang === 'bn'
+                ? 'এই API Key-এর আজকের ফ্রি কোটা (429) শেষ। সেটিংস (⚙) থেকে অন্য Key দিন।'
+                : 'Free quota exceeded (429) for this API Key. Switch key in Settings or try later.'
           }
         }
       };
-    };
-
-    const startMs = Date.now();
-    let lastErr: unknown = null;
-    const recordErr = (err: unknown) => {
-      if (!lastErr || isModelNotFoundErr(lastErr)) {
-        lastErr = err;
-      }
-    };
-
-    const available = TALK_MODELS.filter((m) => !isModelCooledDown(activeKey, m.model));
-    const modelsToTry =
-      available.length > 0
-        ? available
-        : [
-            { model: 'gemini-2.5-flash-lite', mode: 'flash25' as const },
-            { model: 'gemini-2.5-flash', mode: 'flash25' as const }
-          ];
-
-    let vertexTried = false;
-
-    for (const m of modelsToTry) {
-      const remaining = budgetMs - (Date.now() - startMs);
-      if (remaining < 1100) break;
-      const attemptTimeout = Math.max(1400, Math.min(3400, remaining));
-
-      try {
-        return await callTalkModel(m.model, m.mode, attemptTimeout, false);
-      } catch (err) {
-        recordErr(err);
-
-        if (isModelNotFoundErr(err)) {
-          markModelCooldown(activeKey, m.model, 'not_found');
-          continue;
-        }
-
-        const mapped = mapTalkError(err);
-
-        if (mapped.isBadKey) {
-          if (isAqKey && !vertexTried) {
-            vertexTried = true;
-            for (const vxModel of ['gemini-2.5-flash-lite', 'gemini-2.5-flash']) {
-              const vxLeft = budgetMs - (Date.now() - startMs);
-              if (vxLeft < 1100) break;
-              try {
-                return await callTalkModel(vxModel, 'flash25', Math.max(1400, Math.min(3400, vxLeft)), true);
-              } catch (vErr) {
-                recordErr(vErr);
-                const vMapped = mapTalkError(vErr);
-                if (vMapped.res.status === 429) {
-                  markModelCooldown(activeKey, vxModel, 'rate_limit');
-                  continue;
-                }
-                if (vMapped.isBadKey) {
-                  return vMapped.res;
-                }
-              }
-            }
-            return mapTalkError(lastErr || err).res;
-          }
-          return mapped.res;
-        }
-
-        if (mapped.res.status === 429) {
-          markModelCooldown(activeKey, m.model, 'rate_limit');
-          continue;
-        }
-
-        if (
-          mapped.res.status === 502 ||
-          mapped.res.status === 503 ||
-          mapped.res.status === 504 ||
-          mapped.res.status === 500
-        ) {
-          continue;
-        }
-
-        return mapped.res;
-      }
     }
 
-    return mapTalkError(lastErr || new Error('Request timeout')).res;
+    const isTimeout =
+      (err instanceof Error && /abort|timeout/i.test(err.name + ' ' + err.message)) ||
+      lower.includes('abort') ||
+      lower.includes('timeout') ||
+      httpStatus === 502 ||
+      httpStatus === 503 ||
+      httpStatus === 504 ||
+      lower.includes('unavailable');
+
+    if (isTimeout) {
+      return {
+        isBadKey: false,
+        res: {
+          status: lower.includes('abort') || lower.includes('timeout') ? 504 : httpStatus === 502 ? 502 : 503,
+          body: {
+            error:
+              lang === 'bn'
+                ? 'সার্ভারে সাময়িক চাপ বেশি — অনুগ্রহ করে আবার বলুন।'
+                : 'Server busy — please try again.'
+          }
+        }
+      };
+    }
+
+    let cleanMsg = raw;
+    if (raw.trim().startsWith('{')) {
+      try {
+        const parsedErr = JSON.parse(raw) as { error?: { message?: string }; message?: string };
+        cleanMsg = parsedErr?.error?.message || parsedErr?.message || raw;
+      } catch {
+        cleanMsg = raw;
+      }
+    }
+    if (cleanMsg.length > 140) {
+      cleanMsg = cleanMsg.slice(0, 137) + '...';
+    }
+
+    return {
+      isBadKey: false,
+      res: {
+        status: httpStatus,
+        body: {
+          error:
+            cleanMsg ||
+            (lang === 'bn' ? 'Gemini সংযোগে সমস্যা হয়েছে — আবার বলুন।' : 'Gemini API request failed.')
+        }
+      }
+    };
+  };
+
+  let settled = false;
+  let hedgeStarted = false;
+  let hedgeTimer: ReturnType<typeof setTimeout> | null = null;
+  let deadlineTimer: ReturnType<typeof setTimeout> | null = null;
+
+  return new Promise<TradingTalkResult>((resolve) => {
+    let lastErr: unknown = null;
+    let pendingCount = 1;
+
+    const finish = (res: TradingTalkResult) => {
+      if (settled) return;
+      settled = true;
+      if (hedgeTimer) {
+        clearTimeout(hedgeTimer);
+        hedgeTimer = null;
+      }
+      if (deadlineTimer) {
+        clearTimeout(deadlineTimer);
+        deadlineTimer = null;
+      }
+      resolve(res);
+    };
+
+    const startHedge = () => {
+      if (settled || hedgeStarted) return;
+      hedgeStarted = true;
+      pendingCount += 1;
+      callTalkModel('gemini-4-hydrogen', true, Math.max(2500, budgetMs - 1400))
+        .then(finish)
+        .catch((err) => {
+          lastErr = err;
+          pendingCount -= 1;
+          if (pendingCount <= 0 && !settled) {
+            finish(mapTalkError(lastErr).res);
+          }
+        });
+    };
+
+    deadlineTimer = setTimeout(() => {
+      finish(mapTalkError(lastErr || new Error('Request timeout after 8.2s')).res);
+    }, budgetMs);
+
+    hedgeTimer = setTimeout(startHedge, Math.min(1400, Math.floor(budgetMs * 0.35)));
+
+    callTalkModel('gemini-3.1-flash-lite', false, Math.min(5200, budgetMs))
+      .then(finish)
+      .catch((err) => {
+        lastErr = err;
+        pendingCount -= 1;
+        const mapped = mapTalkError(err);
+        if (mapped.isBadKey) {
+          finish(mapped.res);
+          return;
+        }
+        if (!hedgeStarted) {
+          startHedge();
+          return;
+        }
+        if (pendingCount <= 0 && !settled) {
+          finish(mapped.res);
+        }
+      });
+  });
   };
 
   const overallStart = Date.now();
@@ -535,12 +475,9 @@ export async function processTradingTalk(
 
   for (let i = 0; i < orderedKeys.length; i++) {
     const elapsed = Date.now() - overallStart;
-    const remaining = 9000 - elapsed;
-    if (remaining < 1200 && i > 0) break;
-    const perKeyBudget =
-      orderedKeys.length > 1
-        ? Math.max(2200, Math.min(4400, remaining))
-        : Math.max(2500, Math.min(8600, remaining));
+    const remaining = 8600 - elapsed;
+    if (remaining < 1500 && i > 0) break;
+    const perKeyBudget = Math.max(2500, Math.min(8200, remaining));
     const currentKey = orderedKeys[i];
     const result = await runTalkWithKey(currentKey, perKeyBudget);
     if (result.status === 200) {
@@ -551,12 +488,6 @@ export async function processTradingTalk(
     const failureKind = classifyStatusFailure(result.status, result.body.error);
     if (failureKind === 'rate_limit' || failureKind === 'invalid_key') {
       markKeyFailure(currentKey, failureKind);
-      continue;
-    }
-    if (
-      i < orderedKeys.length - 1 &&
-      (result.status === 502 || result.status === 503 || result.status === 504 || result.status === 404 || result.status === 500)
-    ) {
       continue;
     }
     break;

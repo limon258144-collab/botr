@@ -949,11 +949,11 @@ export function generateStandaloneBotCode(
   function normalizeWidgetError(raw, fallbackMsg) {
     var msg = (raw || '').toString().trim();
     if (!msg) return fallbackMsg;
-    if (/api_key_invalid|api key not valid|invalid api key|\\b(401|403)\\b/i.test(msg)) {
+    if (/api_key_invalid|api key not valid|invalid api key|\b(401|403)\b/i.test(msg)) {
       return 'API Key সঠিক নয়। সেটিংস (⚙) থেকে সঠিক Key দিন।';
     }
     if (/429|resource_exhausted|quota|rate-limit|exceeded/i.test(msg)) {
-      return 'এই API Key-এর ফ্রি লিমিট (429) শেষ। Google AI Studio-তে "New Project"-এ নতুন Key তৈরি করে সেটিংসে (⚙) দিন।';
+      return 'এই API Key-এর আজকের ফ্রি কোটা (429) শেষ। অন্য Key দিন।';
     }
     if (/abort|timeout|timed out|504|gateway/i.test(msg)) {
       return 'সার্ভারে সাময়িক চাপ বেশি — অনুগ্রহ করে আবার চেষ্টা করুন।';
@@ -970,143 +970,6 @@ export function generateStandaloneBotCode(
       return fallbackMsg;
     }
     return msg.length > 120 ? msg.slice(0, 117) + '...' : msg;
-  }
-
-  function normalizeBnDigitsWidget(str) {
-    var map = { '০': '0', '১': '1', '২': '2', '৩': '3', '৪': '4', '৫': '5', '৬': '6', '৭': '7', '৮': '8', '৯': '9' };
-    return (str || '').replace(/[০-৯]/g, function (ch) { return map[ch] || ch; });
-  }
-
-  function tryFastLocalWidgetCommand(rawText) {
-    var clean = (rawText || '').replace(/^\\s+|\\s+$/g, '');
-    if (!clean || clean.indexOf('?') !== -1 || clean.indexOf('？') !== -1) return null;
-
-    if (/\\b(why|how|what|when|which|explain|should|reason|think|hello|hi)\\b|কেন|কিভাবে|কীভাবে|কেমন|ব্যাখ্যা|কারণ|উচিত|মনে\\s*হয়|মনে\\s*হয়|সম্পর্কে|বিস্তারিত|হ্যালো|হাই/i.test(clean)) {
-      return null;
-    }
-
-    var norm = normalizeBnDigitsWidget(clean);
-    var tf = null;
-    var countSearch = norm;
-
-    var tfMinMatch = /\\b(1\\s*(?:m|min|minute)|60\\s*(?:s|sec|seconds?))\\b|এক\\s*মিনিট|1\\s*মিনিট/i.exec(norm);
-    if (tfMinMatch) {
-      tf = '1m';
-      countSearch = countSearch.replace(tfMinMatch[0], ' ');
-    } else {
-      var tfSecMatch = /\\b(5|10|15|20|30)\\s*(?:s|sec|seconds?)\\b|(5|10|15|20|30)\\s*(?:সেকেন্ড|সে\\.?)/i.exec(norm);
-      if (tfSecMatch) {
-        var secVal = tfSecMatch[1] || tfSecMatch[2];
-        var cand = secVal + 's';
-        if (TIMEFRAMES.indexOf(cand) !== -1) {
-          tf = cand;
-          countSearch = countSearch.replace(tfSecMatch[0], ' ');
-        }
-      } else if (/পাঁচ\\s*সেকেন্ড/.test(norm)) {
-        tf = '5s';
-        countSearch = countSearch.replace(/পাঁচ\\s*সেকেন্ড/g, ' ');
-      } else if (/দশ\\s*সেকেন্ড/.test(norm)) {
-        tf = '10s';
-        countSearch = countSearch.replace(/দশ\\s*সেকেন্ড/g, ' ');
-      } else if (/পনেরো?\\s*সেকেন্ড/.test(norm)) {
-        tf = '15s';
-        countSearch = countSearch.replace(/পনেরো?\\s*সেকেন্ড/g, ' ');
-      } else if (/বিশ\\s*সেকেন্ড/.test(norm)) {
-        tf = '20s';
-        countSearch = countSearch.replace(/বিশ\\s*সেকেন্ড/g, ' ');
-      } else if (/ত্রিশ\\s*সেকেন্ড/.test(norm)) {
-        tf = '30s';
-        countSearch = countSearch.replace(/ত্রিশ\\s*সেকেন্ড/g, ' ');
-      }
-    }
-
-    var tradeCountVal = null;
-    if (/পাঁচটা|পাঁচটি|5টা|5টি|\\b5x\\b|\\b5\\s*trades?\\b|\\bfive\\b/i.test(countSearch)) {
-      tradeCountVal = 5;
-    } else if (/চারটা|চারটি|4টা|4টি|\\b4x\\b|\\b4\\s*trades?\\b|\\bfour\\b/i.test(countSearch)) {
-      tradeCountVal = 4;
-    } else if (/তিনটা|তিনটি|3টা|3টি|\\b3x\\b|\\b3\\s*trades?\\b|\\bthree\\b/i.test(countSearch)) {
-      tradeCountVal = 3;
-    } else if (/দুইটা|দুটি|দুটো|2টা|2টি|\\b2x\\b|\\b2\\s*trades?\\b|\\btwo\\b/i.test(countSearch)) {
-      tradeCountVal = 2;
-    } else if (/একটা|একটি|1টা|1টি|\\b1x\\b|\\b1\\s*trade\\b|\\bone\\b/i.test(countSearch)) {
-      tradeCountVal = 1;
-    } else {
-      var digitTradeMatch = /(?:^|\\s)([1-5])\\s*(?:টা|টি|x|ট্রেড|trades?)\\b/i.exec(countSearch);
-      if (digitTradeMatch) {
-        tradeCountVal = parseInt(digitTradeMatch[1], 10);
-      }
-    }
-
-    var autoVal = null;
-    if (/অটো\\s*(?:ট্রেড\\s*)?(?:অফ|বন্ধ)|auto\\s*(?:trade\\s*)?off|disable\\s*auto/i.test(norm)) {
-      autoVal = false;
-    } else if (/অটো\\s*(?:ট্রেড\\s*)?(?:অন|চালু|শুরু)|auto\\s*(?:trade\\s*)?on|enable\\s*auto/i.test(norm)) {
-      autoVal = true;
-    }
-
-    var marketTarget = null;
-    if (/\\bbtc\\b|bitcoin|বিটকয়েন|বিটকয়েন/i.test(norm)) {
-      marketTarget = 'BTC/USD';
-    } else if (/\\bxau\\b|\\bgold\\b|গোল্ড|সোনা/i.test(norm)) {
-      marketTarget = 'XAU/USD';
-    } else if (/gbp\\s*\\/?\\s*jpy|gbpjpy|জিবিপি/i.test(norm)) {
-      marketTarget = 'GBP/JPY (OTC)';
-    } else if (/usd\\s*\\/?\\s*jpy|usdjpy/i.test(norm)) {
-      marketTarget = 'USD/JPY (OTC)';
-    } else if (/aud\\s*\\/?\\s*usd|audusd|এইউডি/i.test(norm)) {
-      marketTarget = 'AUD/USD (OTC)';
-    } else if (/eur\\s*\\/?\\s*usd|eurusd|ইউরো/i.test(norm)) {
-      marketTarget = 'EUR/USD (OTC)';
-    } else if (/মার্কেট\\s*(?:চেঞ্জ|পরিবর্তন|বদলাও|বদল|পাল্টাও|সুইচ)|পরের\\s*মার্কেট|\\b(?:next|change|switch)\\s*market\\b/i.test(norm)) {
-      marketTarget = 'next';
-    }
-
-    var hasScanIntent = /স্ক্যান|এনালাইজ|অ্যানালাইজ|বিশ্লেষণ|সিগন্যাল|\\bscan\\b|\\banaly[sz]e\\b|\\bsignal\\b/i.test(norm);
-    var wantsUp = /(?:\\b(?:up|buy|call)\\b|আপ\\s+ট্রেড|বাই\\s+ট্রেড|উপরে(?:র)?\\s*ট্রেড|আপ\\s+নাও)/i.test(norm);
-    var wantsDown = /(?:\\b(?:down|sell|put)\\b|ডাউন\\s+ট্রেড|সেল\\s+ট্রেড|নিচে(?:র)?\\s*ট্রেড|ডাউন\\s+নাও)/i.test(norm);
-    var hasTradeAction = /ট্রেড\\s*(?:নাও|করো|কর|দাও|প্লেস|মারো|নে|দিন|নিবেন|করুন)|place\\s*trade|take\\s*(?:\\d+\\s*)?trades?|\\btrade\\b/i.test(norm);
-
-    var scanArgs = { autoTrade: autoVal !== null ? autoVal : true };
-    if (tf) scanArgs.timeframe = tf;
-    if (tradeCountVal) scanArgs.tradeCount = tradeCountVal;
-
-    if (marketTarget && (hasScanIntent || hasTradeAction)) {
-      return [
-        { name: 'change_market', args: { asset: marketTarget } },
-        { name: 'scan_market', args: scanArgs }
-      ];
-    }
-
-    if (hasScanIntent || (hasTradeAction && !wantsUp && !wantsDown)) {
-      return [{ name: 'scan_market', args: scanArgs }];
-    }
-
-    if (wantsUp && !wantsDown) {
-      var upArgs = { direction: 'UP' };
-      if (tradeCountVal) upArgs.tradeCount = tradeCountVal;
-      return [{ name: 'place_manual_trade', args: upArgs }];
-    }
-
-    if (wantsDown && !wantsUp) {
-      var downArgs = { direction: 'DOWN' };
-      if (tradeCountVal) downArgs.tradeCount = tradeCountVal;
-      return [{ name: 'place_manual_trade', args: downArgs }];
-    }
-
-    if (marketTarget) {
-      return [{ name: 'change_market', args: { asset: marketTarget } }];
-    }
-
-    if ((tf || tradeCountVal || autoVal !== null) && /সেট|করো|কর|অফ|অন|বন্ধ|চালু|\\bset\\b|\\bchange\\b|\\bturn\\b|\\bauto\\b|টাইমফ্রেম/i.test(norm)) {
-      var setArgs = {};
-      if (tf) setArgs.timeframe = tf;
-      if (tradeCountVal) setArgs.tradeCount = tradeCountVal;
-      if (autoVal !== null) setArgs.autoTrade = autoVal;
-      return [{ name: 'set_trade_settings', args: setArgs }];
-    }
-
-    return null;
   }
 
   function askGeminiTrading(txt) {
@@ -1131,23 +994,6 @@ export function generateStandaloneBotCode(
     if (state.chatMessages.length > 26) state.chatMessages = state.chatMessages.slice(-26);
     playFx(540, 860, 0.06);
     renderPanel();
-
-    var fastCalls = tryFastLocalWidgetCommand(clean);
-    if (fastCalls && fastCalls.length > 0) {
-      executeWidgetToolCalls(fastCalls, function (toolSummary) {
-        state.talkThinking = false;
-        if (!state.talkMuted && state.talkActive) state.talkSeconds = 10;
-        if (toolSummary) {
-          state.chatMessages.push({ sender: 'bot', text: toolSummary });
-          if (state.chatMessages.length > 26) state.chatMessages = state.chatMessages.slice(-26);
-          if (state.soundEnabled && state.talkMode) {
-            speakBn(toolSummary);
-          }
-        }
-        renderPanel();
-      });
-      return;
-    }
 
     var historyPayload = state.chatMessages.slice(-6).map(function (m) {
       return { sender: m.sender, text: m.text };
@@ -1176,7 +1022,7 @@ export function generateStandaloneBotCode(
           return res.json().catch(function () { return {}; }).then(function (data) {
             var hasCalls = Array.isArray(data.toolCalls) && data.toolCalls.length > 0;
             if (!res.ok || (!data.reply && !hasCalls)) {
-              var retryable = res.status === 502 || res.status === 503 || res.status === 504;
+              var retryable = res.status === 502 || res.status === 503;
               if (retryable && attempt < 1) {
                 return new Promise(function (resolve) { setTimeout(resolve, 250); }).then(function () {
                   return postTalk(attempt + 1);
@@ -2163,7 +2009,7 @@ export function generateStandaloneBotCode(
         .then(function (res) {
           return res.json().catch(function () { return {}; }).then(function (data) {
             if (!res.ok || !data.signal) {
-              var retryable = res.status === 502 || res.status === 503 || res.status === 504;
+              var retryable = res.status === 502 || res.status === 503;
               if (retryable && attempt < 1) {
                 return new Promise(function (resolve) { setTimeout(resolve, 250); }).then(function () {
                   return postAnalyze(attempt + 1);
