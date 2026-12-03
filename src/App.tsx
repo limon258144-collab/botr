@@ -190,6 +190,7 @@ export default function App() {
   const [talkSecondsLeft, setTalkSecondsLeft] = useState(0);
   const [isBotThinking, setIsBotThinking] = useState(false);
   const [talkError, setTalkError] = useState<string | null>(null);
+  const [micArmSeq, setMicArmSeq] = useState(0);
   const talkMutedRef = useRef(true);
   talkMutedRef.current = talkMuted;
   const chatMessagesRef = useRef<BotChatMessage[]>(chatMessages);
@@ -749,6 +750,7 @@ export default function App() {
     setTalkActive(false);
     setTalkMuted(true);
     setTalkSecondsLeft(0);
+    setMicArmSeq(0);
     geminiLive.stopLive();
     stopSpeaking();
   }, [geminiLive]);
@@ -787,7 +789,8 @@ export default function App() {
       tfOverride?: Timeframe,
       countOverride?: TradeCount,
       autoOverride?: boolean,
-      silentVoice = false
+      silentVoice = false,
+      assetOverride?: string
     ): Promise<{
       ok: boolean;
       direction?: SignalDirection;
@@ -815,13 +818,14 @@ export default function App() {
       const autoSnapshot: boolean =
         typeof autoOverride === 'boolean' ? autoOverride : snap.autoTrade;
       const soundSnapshot = snap.soundEnabled;
-      const assetSnapshot = snap.selectedAsset;
+      const assetSnapshot = assetOverride || snap.selectedAsset;
       const langSnapshot = snap.lang;
       const voiceSnapshot = !silentVoice && snap.voiceEnabled;
       const candlesSnapshot = latestCandlesRef.current.slice(-16);
       const priceSnapshot = latestPriceRef.current;
 
       playSoundFx('launch', soundSnapshot);
+      setMicArmSeq(0);
       stopLiveMicRef.current();
       setSelectedTimeframe(tfSnapshot);
       setSelectedTradeCount(count);
@@ -1025,6 +1029,10 @@ export default function App() {
   const executeLiveToolCalls = useCallback(
     async (calls: LiveToolCall[]): Promise<LiveToolResponseItem[]> => {
       const responses: LiveToolResponseItem[] = [];
+      let effectiveAsset = latestAppStateRef.current.selectedAsset;
+      let effectiveTf: Timeframe = latestAppStateRef.current.selectedTimeframe || '5s';
+      let effectiveCount: TradeCount = latestAppStateRef.current.selectedTradeCount || 1;
+      let effectiveAuto = latestAppStateRef.current.autoTrade;
 
       for (const call of calls) {
         const args = call.args || {};
@@ -1034,17 +1042,22 @@ export default function App() {
           const rawTf = typeof args.timeframe === 'string' ? args.timeframe.trim() : '';
           const validTf = VALID_TIMEFRAMES.includes(rawTf as Timeframe)
             ? (rawTf as Timeframe)
-            : undefined;
+            : effectiveTf;
           const rawCnt = Number(args.tradeCount);
           const validCnt =
             Number.isFinite(rawCnt) && rawCnt >= 1 && rawCnt <= 5
               ? (Math.round(rawCnt) as TradeCount)
-              : undefined;
+              : effectiveCount;
           const autoOverride = typeof args.autoTrade === 'boolean' ? args.autoTrade : true;
-          if (typeof args.autoTrade === 'boolean') {
-            setAutoTrade(args.autoTrade);
-          }
-          const result = await executeScanForSignal(validTf, validCnt, autoOverride, true);
+          setAutoTrade(autoOverride);
+          latestAppStateRef.current.autoTrade = autoOverride;
+          const result = await executeScanForSignal(
+            validTf,
+            validCnt,
+            autoOverride,
+            true,
+            effectiveAsset
+          );
           responses.push({
             id: call.id,
             name: call.name,
@@ -1054,7 +1067,10 @@ export default function App() {
         }
 
         if (call.name === 'change_market') {
-          const targetAsset = resolveMarketSymbol(args.asset, snap.selectedAsset);
+          const prevAsset = effectiveAsset;
+          const targetAsset = resolveMarketSymbol(args.asset, prevAsset);
+          effectiveAsset = targetAsset;
+          latestAppStateRef.current.selectedAsset = targetAsset;
           setSelectedAsset(targetAsset);
           playSoundFx('select', snap.soundEnabled);
           responses.push({
@@ -1062,7 +1078,7 @@ export default function App() {
             name: call.name,
             response: {
               ok: true,
-              previousAsset: snap.selectedAsset,
+              previousAsset: prevAsset,
               selectedAsset: targetAsset,
               availableMarkets: ASSETS.map((a) => a.symbol)
             }
@@ -1071,15 +1087,17 @@ export default function App() {
         }
 
         if (call.name === 'set_trade_settings') {
-          let nextTf = snap.selectedTimeframe || '5s';
-          let nextCnt = snap.selectedTradeCount || 1;
-          let nextAuto = snap.autoTrade;
+          let nextTf = effectiveTf;
+          let nextCnt = effectiveCount;
+          let nextAuto = effectiveAuto;
           let nextAmount = snap.tradeAmount;
 
           if (typeof args.timeframe === 'string') {
             const tfCand = args.timeframe.trim() as Timeframe;
             if (VALID_TIMEFRAMES.includes(tfCand)) {
               nextTf = tfCand;
+              effectiveTf = tfCand;
+              latestAppStateRef.current.selectedTimeframe = tfCand;
               setSelectedTimeframe(tfCand);
             }
           }
@@ -1087,17 +1105,22 @@ export default function App() {
             const cnt = Math.round(Number(args.tradeCount));
             if (cnt >= 1 && cnt <= 5) {
               nextCnt = cnt as TradeCount;
+              effectiveCount = nextCnt;
+              latestAppStateRef.current.selectedTradeCount = nextCnt;
               setSelectedTradeCount(nextCnt);
             }
           }
           if (typeof args.autoTrade === 'boolean') {
             nextAuto = args.autoTrade;
+            effectiveAuto = nextAuto;
+            latestAppStateRef.current.autoTrade = nextAuto;
             setAutoTrade(nextAuto);
           }
           if (args.tradeAmount !== undefined) {
             const amt = Math.round(Number(args.tradeAmount));
             if (Number.isFinite(amt) && amt >= 1 && amt <= 5000) {
               nextAmount = amt;
+              latestAppStateRef.current.tradeAmount = amt;
               setTradeAmount(amt);
             }
           }
@@ -1212,6 +1235,7 @@ export default function App() {
           talkMutedRef.current = true;
           setTalkActive(false);
           setTalkMuted(true);
+          setMicArmSeq(0);
           liveUserMsgIdRef.current = null;
           liveBotMsgIdRef.current = null;
           geminiLive.stopLive();
@@ -1225,7 +1249,7 @@ export default function App() {
   }, [talkActive, talkMuted, geminiLive.stopLive]);
 
   const handleStartTalkSession = useCallback(
-    (withMic = false) => {
+    (withMic = true) => {
       if (!confirmedApiKey) return;
       talkMutedRef.current = false;
       liveUserMsgIdRef.current = null;
@@ -1234,6 +1258,7 @@ export default function App() {
       setTalkMuted(false);
       setTalkSecondsLeft(10);
       setTalkActive(true);
+      setMicArmSeq((prev) => (withMic ? prev + 1 : 0));
       geminiLive.startLive(withMic);
     },
     [confirmedApiKey, geminiLive.startLive]
@@ -1246,6 +1271,7 @@ export default function App() {
     setTalkActive(false);
     setTalkMuted(true);
     setTalkSecondsLeft(0);
+    setMicArmSeq(0);
     geminiLive.stopLive();
     stopSpeaking();
   }, [geminiLive.stopLive]);
@@ -1253,8 +1279,11 @@ export default function App() {
   const handleAskBotQuestion = useCallback(
     async (questionText: string) => {
       const clean = questionText.trim();
-      if (!clean || talkMutedRef.current) return;
+      if (!clean || !confirmedApiKey) return;
 
+      talkMutedRef.current = false;
+      setTalkMuted(false);
+      setTalkActive(true);
       setTalkSecondsLeft(10);
       liveUserMsgIdRef.current = null;
       liveBotMsgIdRef.current = null;
@@ -1680,6 +1709,7 @@ export default function App() {
               isLiveSpeaking={geminiLive.isSpeaking}
               liveError={geminiLive.liveError}
               onToggleLiveMic={geminiLive.toggleMic}
+              micArmSeq={micArmSeq}
               confirmedApiKey={confirmedApiKey}
               isConfirmingApiKey={isConfirmingApiKey}
               apiKeyError={apiKeyError}
@@ -1784,6 +1814,7 @@ export default function App() {
         isLiveSpeaking={geminiLive.isSpeaking}
         liveError={geminiLive.liveError}
         onToggleLiveMic={geminiLive.toggleMic}
+        micArmSeq={micArmSeq}
         confirmedApiKey={confirmedApiKey}
         isConfirmingApiKey={isConfirmingApiKey}
         apiKeyError={apiKeyError}

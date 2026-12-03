@@ -739,7 +739,7 @@ export function generateStandaloneBotCode(
           : state.timeframe;
         var cntNum = parseInt(args.tradeCount, 10);
         var cnt = (cntNum >= 1 && cntNum <= 5) ? cntNum : state.tradeCount;
-        if (typeof args.autoTrade === 'boolean') state.autoTrade = args.autoTrade;
+        state.autoTrade = typeof args.autoTrade === 'boolean' ? args.autoTrade : true;
         state.timeframe = tf;
         state.tradeCount = cnt;
         state.cooldown = 0;
@@ -758,7 +758,7 @@ export function generateStandaloneBotCode(
         var switched = trySwitchQuotexMarket(args.asset);
         playFx(620, 920, 0.06);
         messages.push('মার্কেট পরিবর্তন করে ' + switched + ' সিলেক্ট করা হয়েছে।');
-        next();
+        setTimeout(next, 350);
         return;
       }
 
@@ -846,6 +846,11 @@ export function generateStandaloneBotCode(
   function askGeminiTrading(txt) {
     var clean = (txt || '').trim();
     if (!clean || state.talkThinking) return;
+    if (!state.apiKey) {
+      state.talkError = 'প্রথমে সেটিংস (⚙) থেকে Gemini API Key দিন।';
+      renderPanel();
+      return;
+    }
     if (talkErrTimer) {
       clearTimeout(talkErrTimer);
       talkErrTimer = null;
@@ -973,8 +978,15 @@ export function generateStandaloneBotCode(
       };
       rec.onerror = function (ev) {
         state.micListening = false;
-        if (ev && (ev.error === 'not-allowed' || ev.error === 'service-not-allowed')) {
-          state.micNote = 'মাইক্রোফোন অনুমতি পাওয়া যায়নি—লিখে প্রশ্ন করুন।';
+        var errCode = ev && ev.error ? ev.error : '';
+        if (errCode === 'not-allowed' || errCode === 'service-not-allowed') {
+          state.micNote = 'মাইক্রোফোন অনুমতি পাওয়া যায়নি—ব্রাউজার থেকে Allow করুন বা লিখে বলুন।';
+        } else if (errCode === 'audio-capture') {
+          state.micNote = 'মাইক্রোফোন ডিভাইস পাওয়া যায়নি—মাইক চেক করুন।';
+        } else if (errCode === 'no-speech') {
+          state.micNote = 'কোনো কথা শোনা যায়নি—আবার 🎤 ক্লিক করে বলুন।';
+        } else if (errCode === 'network') {
+          state.micNote = 'ভয়েস নেটওয়ার্ক সমস্যা—আবার 🎤 ক্লিক করুন বা লিখুন।';
         }
         renderPanel();
       };
@@ -998,12 +1010,13 @@ export function generateStandaloneBotCode(
       renderPanel();
       return;
     }
+    var shouldStartMic = withMic !== false;
     state.talkMuted = false;
     state.talkActive = true;
     state.talkSeconds = 10;
     state.talkError = '';
     playFx(600, 960, 0.08);
-    if (withMic) {
+    if (shouldStartMic) {
       startTalkMic();
     } else {
       stopTalkMic();
@@ -1363,7 +1376,7 @@ export function generateStandaloneBotCode(
           '</div>' +
           '<div style="border-radius:6px;padding:3.5px 5px;border:1px solid ' + (isLiveTalk ? 'rgba(34,211,238,0.5)' : 'rgba(255,255,255,0.14)') + ';background:' + (isLiveTalk ? 'linear-gradient(90deg,#0b2342,#131d44,#1d123b)' : '#080f1f') + '">' +
             '<div style="display:flex;align-items:center;justify-content:space-between;gap:3px">' +
-              '<div id="tl-talk-status" style="font-size:8.5px;font-weight:800;color:#fff;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">' + (isLiveTalk ? '🎙️ শুনছি · ' + state.talkSeconds + 's' : '🔇 মিউট (১০সে)') + '</div>' +
+              '<div id="tl-talk-status" style="font-size:8.5px;font-weight:800;color:#fff;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">' + (isLiveTalk ? (state.micListening ? '🎙️ শুনছি · ' + state.talkSeconds + 's' : '🎤 মাইক অফ (ক্লিক) · ' + state.talkSeconds + 's') : '🔇 মিউট (১০সে)') + '</div>' +
               '<button id="tl-talk-toggle" class="tl-paste-btn" style="flex-shrink:0;padding:1px 5px;font-size:7px;' + (isLiveTalk ? 'background:rgba(239,68,68,0.2);border-color:rgba(239,68,68,0.6);color:#fca5a5' : 'background:linear-gradient(180deg,#38bdf8,#0284c7);color:#04101f;border-color:#67e8f9') + '">' +
                 (isLiveTalk ? 'মিউট (' + state.talkSeconds + 's)' : 'অন (১০সে)') +
               '</button>' +
@@ -1464,7 +1477,7 @@ export function generateStandaloneBotCode(
           renderPanel();
         } else {
           state.talkMode = true;
-          startTalkSession();
+          startTalkSession(true);
         }
       };
     }
@@ -1667,7 +1680,7 @@ export function generateStandaloneBotCode(
           playFx(480, 360, 0.06);
           muteTalkSession();
         } else {
-          startTalkSession();
+          startTalkSession(true);
         }
       };
       var hearBtn = document.getElementById('tl-hear-reason');
@@ -1723,7 +1736,7 @@ export function generateStandaloneBotCode(
 
     document.getElementById('tl-auto-on').onclick = function () { playFx(480, 760, 0.07); state.autoTrade = true; renderPanel(); };
     document.getElementById('tl-auto-off').onclick = function () { playFx(480, 760, 0.07); state.autoTrade = false; renderPanel(); };
-    document.getElementById('tl-talk-open').onclick = function () { state.settingsMode = false; state.talkMode = true; startTalkSession(); };
+    document.getElementById('tl-talk-open').onclick = function () { state.settingsMode = false; state.talkMode = true; startTalkSession(true); };
 
     var cntBtns = panel.querySelectorAll('.tl-cnt');
     for (var j = 0; j < cntBtns.length; j++) {
@@ -1973,7 +1986,7 @@ export function generateStandaloneBotCode(
         state.talkSeconds -= 1;
         if (state.expanded && state.talkMode) {
           var stEl = document.getElementById('tl-talk-status');
-          if (stEl) stEl.textContent = '🎙️ শুনছি · ' + state.talkSeconds + 's';
+          if (stEl) stEl.textContent = (state.micListening ? '🎙️ শুনছি · ' : '🎤 মাইক অফ (ক্লিক) · ') + state.talkSeconds + 's';
           var tgEl = document.getElementById('tl-talk-toggle');
           if (tgEl) tgEl.textContent = 'মিউট (' + state.talkSeconds + 's)';
           var barEl = document.getElementById('tl-talk-bar');

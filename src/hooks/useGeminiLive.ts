@@ -276,7 +276,12 @@ export function useGeminiLive({
       }
 
       const AudioCtx = window.AudioContext;
-      const inputCtx = new AudioCtx({ sampleRate: 16000 });
+      let inputCtx: AudioContext;
+      try {
+        inputCtx = new AudioCtx({ sampleRate: 16000 });
+      } catch {
+        inputCtx = new AudioCtx();
+      }
       if (inputCtx.state === 'suspended') {
         await inputCtx.resume();
       }
@@ -315,7 +320,7 @@ export function useGeminiLive({
     }
   }, [stopMicCapture]);
 
-  const startLive = useCallback((withMic = false) => {
+  const startLive = useCallback((withMic = true) => {
     stopLive();
     activeRef.current = true;
     readyRef.current = false;
@@ -445,9 +450,32 @@ export function useGeminiLive({
       if (msg.type === 'error') {
         clearConnectTimer();
         const errText = msg.error || 'Gemini Live error';
-        setLiveError(errText);
-        if (!readyRef.current) {
-          setLiveStatus('fallback');
+        const lowerErr = errText.toLowerCase();
+        const isKeyOrQuotaError =
+          lowerErr.includes('api_key_invalid') ||
+          lowerErr.includes('api key not valid') ||
+          lowerErr.includes('invalid api key') ||
+          lowerErr.includes('401') ||
+          lowerErr.includes('403') ||
+          lowerErr.includes('429') ||
+          lowerErr.includes('quota') ||
+          lowerErr.includes('resource_exhausted') ||
+          lowerErr.includes('সঠিক নয়');
+
+        readyRef.current = false;
+        stopMicCapture();
+
+        if (isKeyOrQuotaError) {
+          setLiveError(errText);
+          if (activeRef.current) {
+            setLiveStatus('error');
+          }
+        } else {
+          // Live WebSocket unavailable for this model/key — fall back seamlessly to SpeechRecognition + /api/trading-talk
+          setLiveError(null);
+          if (activeRef.current) {
+            setLiveStatus('fallback');
+          }
         }
         return;
       }
@@ -465,17 +493,17 @@ export function useGeminiLive({
     ws.onerror = () => {
       clearConnectTimer();
       if (!activeRef.current) return;
-      if (!readyRef.current) {
-        setLiveStatus('fallback');
-      }
+      readyRef.current = false;
+      stopMicCapture();
+      setLiveStatus('fallback');
     };
 
     ws.onclose = () => {
       clearConnectTimer();
       if (!activeRef.current) return;
-      if (!readyRef.current) {
-        setLiveStatus('fallback');
-      }
+      readyRef.current = false;
+      stopMicCapture();
+      setLiveStatus('fallback');
     };
     },
     [clearConnectTimer, schedulePcmPlayback, startMicCapture, stopLive, stopMicCapture, stopOutputPlayback]

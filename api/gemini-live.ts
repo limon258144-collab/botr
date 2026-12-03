@@ -132,7 +132,7 @@ export function setupGeminiLiveWs(httpServer: HttpServer): void {
             },
             callbacks: {
               onopen: () => {
-                sendJson({ type: 'ready' });
+                // Wait until connect() resolves and liveSession is assigned before signaling ready
               },
               onmessage: (message: LiveServerMessage) => {
                 const toolCalls = message.toolCall?.functionCalls;
