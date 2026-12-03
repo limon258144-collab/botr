@@ -16,15 +16,13 @@ interface LiveBotTalkPanelProps {
   talkSecondsLeft: number;
   isThinking: boolean;
   talkError: string | null;
-  onStartTalkSession: (withMic?: boolean) => void;
+  onStartTalkSession: () => void;
   onMuteTalkSession: () => void;
-  isScanning?: boolean;
   liveStatus?: GeminiLiveStatus;
   liveMicActive?: boolean;
   isLiveSpeaking?: boolean;
   liveError?: string | null;
   onToggleLiveMic?: () => void;
-  micArmSeq?: number;
   compact?: boolean;
 }
 
@@ -69,13 +67,11 @@ export const LiveBotTalkPanel: React.FC<LiveBotTalkPanelProps> = ({
   talkError,
   onStartTalkSession,
   onMuteTalkSession,
-  isScanning = false,
   liveStatus = 'idle',
   liveMicActive = false,
   isLiveSpeaking = false,
   liveError = null,
   onToggleLiveMic,
-  micArmSeq = 0,
   compact = false
 }) => {
   const [input, setInput] = useState('');
@@ -83,14 +79,14 @@ export const LiveBotTalkPanel: React.FC<LiveBotTalkPanelProps> = ({
   const [micNote, setMicNote] = useState<string | null>(null);
   const listRef = useRef<HTMLDivElement | null>(null);
   const recognitionRef = useRef<SpeechRecognitionInstance | null>(null);
-  const lastConsumedArmSeqRef = useRef(0);
-  const explicitlyMutedRef = useRef(false);
+  const activeSessionRef = useRef(false);
   const onAskRef = useRef(onAskQuestion);
 
   onAskRef.current = onAskQuestion;
   const isLive = talkActive && !talkMuted && talkSecondsLeft > 0;
   const usingNativeLive = liveStatus === 'connecting' || liveStatus === 'live';
   const listening = usingNativeLive ? liveMicActive : fallbackListening;
+  activeSessionRef.current = isLive && liveStatus === 'fallback';
 
   useEffect(() => {
     if (listRef.current) {
@@ -134,8 +130,7 @@ export const LiveBotTalkPanel: React.FC<LiveBotTalkPanelProps> = ({
 
       rec.onresult = (ev) => {
         const spoken = ev.results?.[0]?.[0]?.transcript?.trim();
-        stopFallbackMic();
-        if (spoken && !explicitlyMutedRef.current) {
+        if (spoken && activeSessionRef.current) {
           onAskRef.current(spoken);
         }
       };
@@ -146,26 +141,8 @@ export const LiveBotTalkPanel: React.FC<LiveBotTalkPanelProps> = ({
         if (errCode === 'not-allowed' || errCode === 'service-not-allowed') {
           setMicNote(
             lang === 'bn'
-              ? 'মাইক্রোফোন অনুমতি পাওয়া যায়নি—ব্রাউজার থেকে Allow করুন বা লিখে বলুন।'
-              : 'Microphone permission denied—allow mic or type your command.'
-          );
-        } else if (errCode === 'audio-capture') {
-          setMicNote(
-            lang === 'bn'
-              ? 'মাইক্রোফোন ডিভাইস পাওয়া যায়নি—মাইক চেক করুন।'
-              : 'No microphone device found.'
-          );
-        } else if (errCode === 'no-speech') {
-          setMicNote(
-            lang === 'bn'
-              ? 'কোনো কথা শোনা যায়নি—আবার 🎤 ক্লিক করে বলুন।'
-              : 'No speech detected—click 🎤 to speak again.'
-          );
-        } else if (errCode === 'network') {
-          setMicNote(
-            lang === 'bn'
-              ? 'ভয়েস নেটওয়ার্ক সমস্যা—আবার 🎤 ক্লিক করুন বা লিখুন।'
-              : 'Speech recognition network issue—click 🎤 again or type.'
+              ? 'মাইক্রোফোন অনুমতি পাওয়া যায়নি—লিখে প্রশ্ন করুন।'
+              : 'Microphone permission denied—type your trading question.'
           );
         }
       };
@@ -173,10 +150,16 @@ export const LiveBotTalkPanel: React.FC<LiveBotTalkPanelProps> = ({
       rec.onend = () => {
         recognitionRef.current = null;
         setFallbackListening(false);
+        if (activeSessionRef.current) {
+          window.setTimeout(() => {
+            if (activeSessionRef.current && !recognitionRef.current) {
+              startFallbackMic();
+            }
+          }, 180);
+        }
       };
 
       recognitionRef.current = rec;
-      explicitlyMutedRef.current = false;
       setMicNote(null);
       setFallbackListening(true);
       rec.start();
@@ -187,28 +170,15 @@ export const LiveBotTalkPanel: React.FC<LiveBotTalkPanelProps> = ({
   };
 
   useEffect(() => {
-    if (micArmSeq === 0) {
-      lastConsumedArmSeqRef.current = 0;
-    }
-    if (!isLive || liveStatus !== 'fallback' || isScanning) {
-      stopFallbackMic();
-      if (isScanning) {
-        lastConsumedArmSeqRef.current = micArmSeq;
-      }
-      return;
-    }
-    explicitlyMutedRef.current = false;
-    if (micArmSeq > lastConsumedArmSeqRef.current) {
-      lastConsumedArmSeqRef.current = micArmSeq;
+    if (isLive && liveStatus === 'fallback') {
       startFallbackMic();
+    } else {
+      stopFallbackMic();
     }
-  }, [isLive, liveStatus, isScanning, micArmSeq, lang]);
-
-  useEffect(() => {
     return () => {
       stopFallbackMic();
     };
-  }, []);
+  }, [isLive, liveStatus, lang]);
 
   const handleSend = (raw?: string) => {
     if (!isLive || isThinking) return;
@@ -221,29 +191,12 @@ export const LiveBotTalkPanel: React.FC<LiveBotTalkPanelProps> = ({
 
   const handleToggleLiveSession = () => {
     if (isLive) {
-      explicitlyMutedRef.current = true;
-      lastConsumedArmSeqRef.current = micArmSeq;
       playSoundFx('select', soundEnabled);
       stopFallbackMic();
       onMuteTalkSession();
     } else {
-      explicitlyMutedRef.current = false;
       playSoundFx('orb', soundEnabled);
-      onStartTalkSession(true);
-    }
-  };
-
-  const handleMicButtonClick = () => {
-    explicitlyMutedRef.current = false;
-    if (!isLive) {
-      playSoundFx('orb', soundEnabled);
-      onStartTalkSession(true);
-    } else if (usingNativeLive) {
-      onToggleLiveMic?.();
-    } else if (fallbackListening) {
-      stopFallbackMic();
-    } else {
-      startFallbackMic();
+      onStartTalkSession();
     }
   };
 
@@ -271,21 +224,13 @@ export const LiveBotTalkPanel: React.FC<LiveBotTalkPanelProps> = ({
         ? `Gemini বলছে · ${talkSecondsLeft}s`
         : `Gemini কথা বলছে · ${talkSecondsLeft} সেকেন্ড বাকি`
       : `Gemini Speaking · ${talkSecondsLeft}s`
-    : !listening
-    ? lang === 'bn'
-      ? compact
-        ? `মাইক অফ · ${talkSecondsLeft}s`
-        : `মাইক অফ — বলতে 🎤 ক্লিক করুন (${talkSecondsLeft}s)`
-      : compact
-      ? `Mic Off · ${talkSecondsLeft}s`
-      : `Mic Off — Click 🎤 (${talkSecondsLeft}s)`
     : lang === 'bn'
     ? compact
       ? `শুনছি · ${talkSecondsLeft} সে.`
-      : `শুনছি · সরাসরি কথা বলুন (${talkSecondsLeft}s)`
+      : `Gemini লাইভ চালু · সরাসরি কথা বলুন (${talkSecondsLeft}s)`
     : compact
     ? `Listening · ${talkSecondsLeft}s`
-    : `Listening · Speak Now (${talkSecondsLeft}s)`;
+    : `Gemini Live · Speak Now (${talkSecondsLeft}s)`;
 
   const lastBotOrUserMsg = messages.length > 0 ? messages[messages.length - 1] : null;
 
@@ -389,7 +334,17 @@ export const LiveBotTalkPanel: React.FC<LiveBotTalkPanelProps> = ({
         >
           <button
             type="button"
-            onClick={handleMicButtonClick}
+            onClick={() => {
+              if (!isLive) {
+                handleToggleLiveSession();
+              } else if (usingNativeLive) {
+                onToggleLiveMic?.();
+              } else if (fallbackListening) {
+                stopFallbackMic();
+              } else {
+                startFallbackMic();
+              }
+            }}
             className={`flex h-6.5 w-6.5 shrink-0 items-center justify-center rounded-md border transition-all active:translate-y-0.5 ${
               isLive && listening
                 ? 'border-[#ef4444] bg-[#ef4444] text-white'
@@ -612,7 +567,17 @@ export const LiveBotTalkPanel: React.FC<LiveBotTalkPanelProps> = ({
       >
         <button
           type="button"
-          onClick={handleMicButtonClick}
+          onClick={() => {
+            if (!isLive) {
+              handleToggleLiveSession();
+            } else if (usingNativeLive) {
+              onToggleLiveMic?.();
+            } else if (fallbackListening) {
+              stopFallbackMic();
+            } else {
+              startFallbackMic();
+            }
+          }}
           title={
             isLive
               ? lang === 'bn'

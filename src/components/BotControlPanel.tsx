@@ -65,14 +65,13 @@ interface BotControlPanelProps {
   talkSecondsLeft: number;
   isBotThinking: boolean;
   talkError: string | null;
-  onStartTalkSession: (withMic?: boolean) => void;
+  onStartTalkSession: () => void;
   onMuteTalkSession: () => void;
   liveStatus?: GeminiLiveStatus;
   liveMicActive?: boolean;
   isLiveSpeaking?: boolean;
   liveError?: string | null;
   onToggleLiveMic?: () => void;
-  micArmSeq?: number;
   confirmedApiKey: string;
   isConfirmingApiKey: boolean;
   apiKeyError: string | null;
@@ -120,7 +119,6 @@ export const BotControlPanel: React.FC<BotControlPanelProps> = ({
   isLiveSpeaking,
   liveError,
   onToggleLiveMic,
-  micArmSeq = 0,
   confirmedApiKey,
   isConfirmingApiKey,
   apiKeyError,
@@ -275,7 +273,7 @@ export const BotControlPanel: React.FC<BotControlPanelProps> = ({
               onClick={() => {
                 if (!showTalkPanel) {
                   setShowTalkPanel(true);
-                  onStartTalkSession(true);
+                  onStartTalkSession();
                 } else {
                   setShowTalkPanel(false);
                   onMuteTalkSession();
@@ -501,7 +499,7 @@ export const BotControlPanel: React.FC<BotControlPanelProps> = ({
                   type="button"
                   onClick={() => {
                     setShowTalkPanel(true);
-                    onStartTalkSession(true);
+                    onStartTalkSession();
                   }}
                   className="font-bold text-[#c084fc] hover:underline whitespace-nowrap"
                 >
@@ -527,13 +525,11 @@ export const BotControlPanel: React.FC<BotControlPanelProps> = ({
                 talkError={talkError}
                 onStartTalkSession={onStartTalkSession}
                 onMuteTalkSession={onMuteTalkSession}
-                isScanning={isScanning}
                 liveStatus={liveStatus}
                 liveMicActive={liveMicActive}
                 isLiveSpeaking={isLiveSpeaking}
                 liveError={liveError}
                 onToggleLiveMic={onToggleLiveMic}
-                micArmSeq={micArmSeq}
               />
             </div>
           )}

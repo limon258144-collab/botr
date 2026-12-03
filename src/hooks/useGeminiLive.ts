@@ -103,7 +103,6 @@ export function useGeminiLive({
   const wsRef = useRef<WebSocket | null>(null);
   const readyRef = useRef(false);
   const activeRef = useRef(false);
-  const pendingMicStartRef = useRef(false);
   const connectTimerRef = useRef<number | null>(null);
   const micStreamRef = useRef<MediaStream | null>(null);
   const inputCtxRef = useRef<AudioContext | null>(null);
@@ -184,7 +183,6 @@ export function useGeminiLive({
   const stopLive = useCallback(() => {
     activeRef.current = false;
     readyRef.current = false;
-    pendingMicStartRef.current = false;
     clearConnectTimer();
     stopMicCapture();
     stopOutputPlayback();
@@ -276,12 +274,7 @@ export function useGeminiLive({
       }
 
       const AudioCtx = window.AudioContext;
-      let inputCtx: AudioContext;
-      try {
-        inputCtx = new AudioCtx({ sampleRate: 16000 });
-      } catch {
-        inputCtx = new AudioCtx();
-      }
+      const inputCtx = new AudioCtx({ sampleRate: 16000 });
       if (inputCtx.state === 'suspended') {
         await inputCtx.resume();
       }
@@ -320,11 +313,10 @@ export function useGeminiLive({
     }
   }, [stopMicCapture]);
 
-  const startLive = useCallback((withMic = true) => {
+  const startLive = useCallback(() => {
     stopLive();
     activeRef.current = true;
     readyRef.current = false;
-    pendingMicStartRef.current = Boolean(withMic);
     setLiveError(null);
     setLiveStatus('connecting');
 
@@ -356,7 +348,7 @@ export function useGeminiLive({
         wsRef.current = null;
       }
       setLiveStatus('fallback');
-    }, 2000);
+    }, 4000);
 
     ws.onopen = () => {
       if (!activeRef.current) {
@@ -394,19 +386,12 @@ export function useGeminiLive({
         if (!readyRef.current) {
           readyRef.current = true;
           setLiveStatus('live');
-          if (pendingMicStartRef.current) {
-            pendingMicStartRef.current = false;
-            void startMicCapture();
-          }
+          void startMicCapture();
         }
         return;
       }
 
       if (msg.type === 'toolCall' && Array.isArray(msg.calls) && msg.calls.length > 0) {
-        if (msg.calls.some((c) => c.name === 'scan_market')) {
-          pendingMicStartRef.current = false;
-          stopMicCapture();
-        }
         if (onToolCallRef.current) {
           void onToolCallRef.current(msg.calls)
             .then((responses) => {
@@ -450,32 +435,9 @@ export function useGeminiLive({
       if (msg.type === 'error') {
         clearConnectTimer();
         const errText = msg.error || 'Gemini Live error';
-        const lowerErr = errText.toLowerCase();
-        const isKeyOrQuotaError =
-          lowerErr.includes('api_key_invalid') ||
-          lowerErr.includes('api key not valid') ||
-          lowerErr.includes('invalid api key') ||
-          lowerErr.includes('401') ||
-          lowerErr.includes('403') ||
-          lowerErr.includes('429') ||
-          lowerErr.includes('quota') ||
-          lowerErr.includes('resource_exhausted') ||
-          lowerErr.includes('সঠিক নয়');
-
-        readyRef.current = false;
-        stopMicCapture();
-
-        if (isKeyOrQuotaError) {
-          setLiveError(errText);
-          if (activeRef.current) {
-            setLiveStatus('error');
-          }
-        } else {
-          // Live WebSocket unavailable for this model/key — fall back seamlessly to SpeechRecognition + /api/trading-talk
-          setLiveError(null);
-          if (activeRef.current) {
-            setLiveStatus('fallback');
-          }
+        setLiveError(errText);
+        if (!readyRef.current) {
+          setLiveStatus('fallback');
         }
         return;
       }
@@ -493,21 +455,19 @@ export function useGeminiLive({
     ws.onerror = () => {
       clearConnectTimer();
       if (!activeRef.current) return;
-      readyRef.current = false;
-      stopMicCapture();
-      setLiveStatus('fallback');
+      if (!readyRef.current) {
+        setLiveStatus('fallback');
+      }
     };
 
     ws.onclose = () => {
       clearConnectTimer();
       if (!activeRef.current) return;
-      readyRef.current = false;
-      stopMicCapture();
-      setLiveStatus('fallback');
+      if (!readyRef.current) {
+        setLiveStatus('fallback');
+      }
     };
-    },
-    [clearConnectTimer, schedulePcmPlayback, startMicCapture, stopLive, stopMicCapture, stopOutputPlayback]
-  );
+  }, [clearConnectTimer, schedulePcmPlayback, startMicCapture, stopLive, stopOutputPlayback]);
 
   const sendLiveText = useCallback((text: string): boolean => {
     const clean = text.trim();
@@ -519,25 +479,14 @@ export function useGeminiLive({
     return true;
   }, []);
 
-  const requestMicOn = useCallback(() => {
-    if (!activeRef.current) return;
-    if (readyRef.current) {
-      pendingMicStartRef.current = false;
-      void startMicCapture();
-    } else {
-      pendingMicStartRef.current = true;
-    }
-  }, [startMicCapture]);
-
   const toggleMic = useCallback(() => {
     if (!activeRef.current) return;
     if (micActive) {
-      pendingMicStartRef.current = false;
       stopMicCapture();
     } else {
-      requestMicOn();
+      void startMicCapture();
     }
-  }, [micActive, requestMicOn, stopMicCapture]);
+  }, [micActive, startMicCapture, stopMicCapture]);
 
   useEffect(() => {
     return () => {
@@ -552,8 +501,6 @@ export function useGeminiLive({
     liveError,
     startLive,
     stopLive,
-    stopMicCapture,
-    requestMicOn,
     toggleMic,
     sendLiveText
   };

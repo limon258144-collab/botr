@@ -59,14 +59,13 @@ interface DraggableFloatingOrbProps {
   talkSecondsLeft: number;
   isBotThinking: boolean;
   talkError: string | null;
-  onStartTalkSession: (withMic?: boolean) => void;
+  onStartTalkSession: () => void;
   onMuteTalkSession: () => void;
   liveStatus?: GeminiLiveStatus;
   liveMicActive?: boolean;
   isLiveSpeaking?: boolean;
   liveError?: string | null;
   onToggleLiveMic?: () => void;
-  micArmSeq?: number;
   confirmedApiKey: string;
   isConfirmingApiKey: boolean;
   apiKeyError: string | null;
@@ -110,7 +109,6 @@ export const DraggableFloatingOrb: React.FC<DraggableFloatingOrbProps> = ({
   isLiveSpeaking,
   liveError,
   onToggleLiveMic,
-  micArmSeq = 0,
   confirmedApiKey,
   isConfirmingApiKey,
   apiKeyError,
@@ -368,7 +366,7 @@ export const DraggableFloatingOrb: React.FC<DraggableFloatingOrbProps> = ({
                         setTalkMode(false);
                       } else {
                         setTalkMode(true);
-                        onStartTalkSession(true);
+                        onStartTalkSession();
                       }
                     }}
                     title={lang === 'bn' ? 'কথা বলুন (ভয়েস কন্ট্রোল)' : 'Talk Live (Voice Control)'}
@@ -825,13 +823,11 @@ export const DraggableFloatingOrb: React.FC<DraggableFloatingOrbProps> = ({
                     talkError={talkError}
                     onStartTalkSession={onStartTalkSession}
                     onMuteTalkSession={onMuteTalkSession}
-                    isScanning={isScanning}
                     liveStatus={liveStatus}
                     liveMicActive={liveMicActive}
                     isLiveSpeaking={isLiveSpeaking}
                     liveError={liveError}
                     onToggleLiveMic={onToggleLiveMic}
-                    micArmSeq={micArmSeq}
                     compact
                   />
                 </div>
@@ -1023,7 +1019,7 @@ export const DraggableFloatingOrb: React.FC<DraggableFloatingOrbProps> = ({
                         playSoundFx('orb', soundEnabled);
                         setSettingsMode(false);
                         setTalkMode(true);
-                        onStartTalkSession(true);
+                        onStartTalkSession();
                       }}
                       className="flex shrink-0 items-center justify-center gap-0.5 rounded-[7px] border border-[#c084fc]/60 bg-gradient-to-b from-[#a855f7] to-[#7e22ce] px-1.5 py-1 text-[8.5px] font-black text-white shadow-[0_2px_0_#581c87,0_4px_10px_rgba(168,85,247,0.35)] transition-transform hover:brightness-110 active:translate-y-0.5 whitespace-nowrap"
                     >

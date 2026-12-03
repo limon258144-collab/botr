@@ -94,10 +94,11 @@ export function setupGeminiLiveWs(httpServer: HttpServer): void {
         }
 
         const userKey = typeof msg.apiKey === 'string' ? msg.apiKey.trim() : '';
-        if (!userKey || userKey === 'MY_GEMINI_API_KEY') {
+        const apiKey = userKey || process.env.GEMINI_API_KEY;
+        if (!apiKey || apiKey === 'MY_GEMINI_API_KEY') {
           sendJson({
             type: 'error',
-            error: 'আপনার নিজের Gemini API Key দিয়ে Confirm করুন।'
+            error: 'বটের প্যানেলে Gemini API Key দিয়ে Confirm করুন।'
           });
           return;
         }
@@ -106,7 +107,7 @@ export function setupGeminiLiveWs(httpServer: HttpServer): void {
 
         try {
           const ai = new GoogleGenAI({
-            apiKey: userKey,
+            apiKey,
             httpOptions: {
               headers: {
                 'User-Agent': 'aistudio-build'
@@ -132,7 +133,7 @@ export function setupGeminiLiveWs(httpServer: HttpServer): void {
             },
             callbacks: {
               onopen: () => {
-                // Wait until connect() resolves and liveSession is assigned before signaling ready
+                sendJson({ type: 'ready' });
               },
               onmessage: (message: LiveServerMessage) => {
                 const toolCalls = message.toolCall?.functionCalls;
