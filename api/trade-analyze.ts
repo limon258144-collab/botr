@@ -1,5 +1,15 @@
 import 'dotenv/config';
 import { GoogleGenAI, ThinkingLevel, Type } from '@google/genai';
+import {
+  classifyStatusFailure,
+  getOrderedKeyPool,
+  getServerEnvGeminiKeys,
+  looksLikeGeminiKey,
+  markKeyFailure,
+  markKeySuccess,
+  parseGeminiKeyList,
+  resolveKeyPool
+} from './gemini-keys.ts';
 
 export interface CandleSummaryItem {
   time?: number;
@@ -10,8 +20,9 @@ export interface CandleSummaryItem {
 }
 
 export interface TradeAnalyzeRequestBody {
-  mode?: 'verify' | 'analyze';
+  mode?: 'verify' | 'analyze' | 'status';
   apiKey?: string;
+  apiKeys?: string[];
   lang?: 'bn' | 'en';
   asset?: string;
   timeframe?: string;
@@ -35,6 +46,8 @@ export interface TradeAnalyzeResult {
   status: number;
   body: {
     ok?: boolean;
+    serverConfigured?: boolean;
+    keyCount?: number;
     signal?: AnalyzedSignalPayload;
     error?: string;
   };
@@ -186,66 +199,104 @@ function cleanJsonResponseText(raw: string): string {
 export async function processTradeAnalyze(
   payload: TradeAnalyzeRequestBody
 ): Promise<TradeAnalyzeResult> {
-  const userKey = typeof payload?.apiKey === 'string' ? payload.apiKey.trim() : '';
-  const envKey = typeof process.env.GEMINI_API_KEY === 'string' ? process.env.GEMINI_API_KEY.trim() : '';
-  const apiKey = userKey || (envKey && envKey !== 'MY_GEMINI_API_KEY' ? envKey : '');
+  const mode =
+    payload?.mode === 'verify'
+      ? 'verify'
+      : payload?.mode === 'status'
+      ? 'status'
+      : 'analyze';
 
-  if (!apiKey || apiKey === 'MY_GEMINI_API_KEY') {
+  const serverKeys = getServerEnvGeminiKeys();
+  if (mode === 'status') {
+    return {
+      status: 200,
+      body: {
+        ok: true,
+        serverConfigured: serverKeys.length > 0,
+        keyCount: serverKeys.length
+      }
+    };
+  }
+
+  const clientKeys = parseGeminiKeyList(payload?.apiKey, payload?.apiKeys);
+  const keyPool = resolveKeyPool(payload?.apiKey, payload?.apiKeys);
+
+  if (mode === 'verify') {
+    const keysToCheck = clientKeys.length > 0 ? clientKeys : serverKeys;
+    if (keysToCheck.length === 0) {
+      return {
+        status: 400,
+        body: { error: 'আপনার নিজের Gemini API Key দিন এবং Confirm করুন।' }
+      };
+    }
+
+    let lastVerifyErr: { status: number; message: string; isBadKey: boolean } | null = null;
+    let validCount = 0;
+
+    for (const candidateKey of keysToCheck) {
+      let verifyTimer: ReturnType<typeof setTimeout> | null = null;
+      try {
+        const verifyAi = new GoogleGenAI({
+          apiKey: candidateKey,
+          httpOptions: { headers: { 'User-Agent': 'aistudio-build' } }
+        });
+        await Promise.race([
+          verifyAi.models.list({ config: { pageSize: 1 } }),
+          new Promise<never>((_, reject) => {
+            verifyTimer = setTimeout(() => reject(new Error('Verification timeout')), 4000);
+          })
+        ]);
+        markKeySuccess(candidateKey);
+        validCount += 1;
+        break;
+      } catch (err) {
+        const mapped = mapGeminiError(err);
+        lastVerifyErr = mapped;
+        if (!mapped.isBadKey && looksLikeGeminiKey(candidateKey)) {
+          validCount += 1;
+          break;
+        }
+      } finally {
+        if (verifyTimer) clearTimeout(verifyTimer);
+      }
+    }
+
+    if (validCount > 0) {
+      return { status: 200, body: { ok: true, keyCount: keysToCheck.length } };
+    }
+    return {
+      status: lastVerifyErr?.status || 400,
+      body: { error: lastVerifyErr?.message || 'API Key সঠিক নয়। সঠিক Gemini API Key দিন।' }
+    };
+  }
+
+  if (keyPool.length === 0) {
     return {
       status: 400,
       body: {
-        error: 'আপনার নিজের Gemini API Key দিন এবং Confirm করুন।'
+        error: 'আপনার নিজের Gemini API Key দিন অথবা সার্ভারে GEMINI_API_KEYS সেট করুন।'
       }
     };
-  }
-
-  if (apiKey.length < 16 || /\s/.test(apiKey)) {
-    return {
-      status: 400,
-      body: { error: 'API Key সঠিক নয়। স্পেস ছাড়া সঠিক Gemini API Key দিন।' }
-    };
-  }
-
-  const ai = new GoogleGenAI({
-    apiKey,
-    httpOptions: {
-      headers: {
-        'User-Agent': 'aistudio-build'
-      }
-    }
-  });
-
-  const mode = payload?.mode === 'verify' ? 'verify' : 'analyze';
-  const looksLikeGeminiKey = /^AIza[0-9A-Za-z_-]{20,}$/.test(userKey);
-
-  if (mode === 'verify') {
-    let verifyTimer: ReturnType<typeof setTimeout> | null = null;
-    try {
-      await Promise.race([
-        ai.models.list({ config: { pageSize: 1 } }),
-        new Promise<never>((_, reject) => {
-          verifyTimer = setTimeout(() => reject(new Error('Verification timeout')), 4500);
-        })
-      ]);
-      return { status: 200, body: { ok: true } };
-    } catch (err) {
-      const mapped = mapGeminiError(err);
-      if (!mapped.isBadKey && looksLikeGeminiKey) {
-        return { status: 200, body: { ok: true } };
-      }
-      return { status: mapped.status, body: { error: mapped.message } };
-    } finally {
-      if (verifyTimer) clearTimeout(verifyTimer);
-    }
   }
 
   const marketPrompt = summarizeMarketInput(payload);
+  const orderedKeys = getOrderedKeyPool(keyPool);
 
-  const callAnalyzeModel = async (
-    model: string,
-    isHydrogen: boolean,
-    timeoutMs: number
-  ): Promise<TradeAnalyzeResult> => {
+  const runAnalyzeWithKey = (activeKey: string, budgetMs: number): Promise<TradeAnalyzeResult> => {
+    const ai = new GoogleGenAI({
+      apiKey: activeKey,
+      httpOptions: {
+        headers: {
+          'User-Agent': 'aistudio-build'
+        }
+      }
+    });
+
+    const callAnalyzeModel = async (
+      model: string,
+      isHydrogen: boolean,
+      timeoutMs: number
+    ): Promise<TradeAnalyzeResult> => {
     const response = await ai.models.generateContent({
       model,
       contents: marketPrompt,
@@ -381,7 +432,7 @@ export async function processTradeAnalyze(
       if (settled || hedgeStarted) return;
       hedgeStarted = true;
       pendingCount += 1;
-      callAnalyzeModel('gemini-4-hydrogen', true, 6500)
+      callAnalyzeModel('gemini-4-hydrogen', true, Math.max(2500, budgetMs - 1400))
         .then(finish)
         .catch((err) => {
           lastErr = err;
@@ -396,11 +447,11 @@ export async function processTradeAnalyze(
     deadlineTimer = setTimeout(() => {
       const mapped = mapGeminiError(lastErr || new Error('Request timeout after 8.2s'));
       finish({ status: mapped.status, body: { error: mapped.message } });
-    }, 8200);
+    }, budgetMs);
 
-    hedgeTimer = setTimeout(startHedge, 1400);
+    hedgeTimer = setTimeout(startHedge, Math.min(1400, Math.floor(budgetMs * 0.35)));
 
-    callAnalyzeModel('gemini-3.1-flash-lite', false, 5000)
+    callAnalyzeModel('gemini-3.1-flash-lite', false, Math.min(5000, budgetMs))
       .then(finish)
       .catch((err) => {
         lastErr = err;
@@ -419,6 +470,35 @@ export async function processTradeAnalyze(
         }
       });
   });
+  };
+
+  const overallStart = Date.now();
+  let lastResult: TradeAnalyzeResult = {
+    status: 500,
+    body: { error: 'Gemini analysis failed.' }
+  };
+
+  for (let i = 0; i < orderedKeys.length; i++) {
+    const elapsed = Date.now() - overallStart;
+    const remaining = 8600 - elapsed;
+    if (remaining < 1500 && i > 0) break;
+    const perKeyBudget = Math.max(2500, Math.min(8200, remaining));
+    const currentKey = orderedKeys[i];
+    const result = await runAnalyzeWithKey(currentKey, perKeyBudget);
+    if (result.status === 200) {
+      markKeySuccess(currentKey);
+      return result;
+    }
+    lastResult = result;
+    const failureKind = classifyStatusFailure(result.status, result.body.error);
+    if (failureKind === 'rate_limit' || failureKind === 'invalid_key') {
+      markKeyFailure(currentKey, failureKind);
+      continue;
+    }
+    break;
+  }
+
+  return lastResult;
 }
 
 interface VercelReqLike {

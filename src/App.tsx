@@ -10,6 +10,7 @@ import {
   ActiveSession,
   ActiveSignal,
   AdminSettings,
+  ApiKeyHistoryEntry,
   BotChatMessage,
   CandlePoint,
   Language,
@@ -20,6 +21,13 @@ import {
   TradeCount,
   TradeExecutionRecord
 } from './types/trading';
+import {
+  loadActiveApiKey,
+  loadApiKeyHistory,
+  removeApiKeyFromHistory,
+  saveActiveApiKey,
+  upsertApiKeyHistory
+} from './utils/apiKeyHistory';
 import { User } from 'firebase/auth';
 import {
   ADMIN_BOOTSTRAP_EMAIL,
@@ -208,17 +216,37 @@ export default function App() {
     idx: number;
   } | null>(null);
 
-  const GEMINI_API_STORAGE_KEY = 'tradelens_gemini_api_key_v1';
-  const [confirmedApiKey, setConfirmedApiKey] = useState<string>(() => {
-    try {
-      return localStorage.getItem(GEMINI_API_STORAGE_KEY) || '';
-    } catch {
-      return '';
-    }
-  });
+  const [confirmedApiKey, setConfirmedApiKey] = useState<string>(() => loadActiveApiKey());
+  const [apiKeyHistory, setApiKeyHistory] = useState<ApiKeyHistoryEntry[]>(() =>
+    loadApiKeyHistory(loadActiveApiKey())
+  );
+  const [serverKeyCount, setServerKeyCount] = useState<number>(0);
   const [isConfirmingApiKey, setIsConfirmingApiKey] = useState(false);
   const [apiKeyError, setApiKeyError] = useState<string | null>(null);
   const [scanError, setScanError] = useState<string | null>(null);
+  const hasActiveApiAccess = Boolean(confirmedApiKey) || serverKeyCount > 0;
+
+  useEffect(() => {
+    let active = true;
+    fetch('/api/trade-analyze', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ mode: 'status' })
+    })
+      .then((res) => res.json().catch(() => ({})))
+      .then((data: { serverConfigured?: boolean; keyCount?: number }) => {
+        if (!active) return;
+        if (data.serverConfigured && typeof data.keyCount === 'number' && data.keyCount > 0) {
+          setServerKeyCount(data.keyCount);
+        }
+      })
+      .catch(() => {
+        // Ignore status check errors
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
 
   const t = TRANSLATIONS[lang];
 
@@ -581,8 +609,14 @@ export default function App() {
 
   const handleConfirmApiKey = useCallback(
     async (rawKey: string): Promise<boolean> => {
-      const trimmed = rawKey.trim();
-      if (!trimmed) {
+      const tokens = rawKey
+        .split(/[\s,;]+/)
+        .map((k) => k.trim())
+        .filter(Boolean);
+      const uniqueTokens = Array.from(new Set(tokens));
+      const trimmed = uniqueTokens.join(',');
+
+      if (uniqueTokens.length === 0) {
         setApiKeyError(
           lang === 'bn'
             ? 'অনুগ্রহ করে আপনার Gemini API Key দিন।'
@@ -591,16 +625,18 @@ export default function App() {
         return false;
       }
 
-      if (trimmed.length < 16 || /\s/.test(trimmed)) {
+      if (uniqueTokens.some((k) => k.length < 16)) {
         setApiKeyError(
           lang === 'bn'
-            ? 'সঠিক Gemini API Key দিন (কোনো স্পেস ছাড়া)।'
-            : 'Enter a valid Gemini API Key without spaces.'
+            ? 'সঠিক Gemini API Key দিন (প্রতিটি Key কমা বা নতুন লাইনে আলাদা করুন)।'
+            : 'Enter valid Gemini API Key(s) separated by commas or new lines.'
         );
         return false;
       }
 
-      const looksLikeGeminiKey = /^AIza[0-9A-Za-z_-]{20,}$/.test(trimmed);
+      const looksLikeGeminiKey = uniqueTokens.every((k) =>
+        /^(?:AIza|AQ\.)[0-9A-Za-z._-]{20,}$/.test(k)
+      );
       setIsConfirmingApiKey(true);
       setApiKeyError(null);
       setScanError(null);
@@ -609,7 +645,7 @@ export default function App() {
         const res = await fetch('/api/trade-analyze', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ mode: 'verify', apiKey: trimmed })
+          body: JSON.stringify({ mode: 'verify', apiKey: trimmed, apiKeys: uniqueTokens })
         });
         const data = (await res.json().catch(() => ({}))) as {
           ok?: boolean;
@@ -632,16 +668,15 @@ export default function App() {
           );
         }
 
-        try {
-          localStorage.setItem(GEMINI_API_STORAGE_KEY, trimmed);
-        } catch {
-          // Ignore storage errors in private mode
-        }
+        saveActiveApiKey(trimmed);
         setConfirmedApiKey(trimmed);
+        setApiKeyHistory((prev) => upsertApiKeyHistory(prev, trimmed));
         setApiKeyError(null);
         playSoundFx('signalUp', soundEnabled);
         speakBengali(
-          'API Key সফলভাবে যুক্ত হয়েছে।',
+          uniqueTokens.length > 1
+            ? `${uniqueTokens.length}টি API Key সফলভাবে যুক্ত হয়েছে।`
+            : 'API Key সফলভাবে যুক্ত হয়েছে।',
           adminSettings.voiceEnabled
         );
         return true;
@@ -650,12 +685,9 @@ export default function App() {
         const isNetworkError =
           err instanceof TypeError || /failed to fetch|network/i.test(msg);
         if (isNetworkError && looksLikeGeminiKey) {
-          try {
-            localStorage.setItem(GEMINI_API_STORAGE_KEY, trimmed);
-          } catch {
-            // Ignore storage errors
-          }
+          saveActiveApiKey(trimmed);
           setConfirmedApiKey(trimmed);
+          setApiKeyHistory((prev) => upsertApiKeyHistory(prev, trimmed));
           setApiKeyError(null);
           playSoundFx('signalUp', soundEnabled);
           return true;
@@ -739,11 +771,7 @@ export default function App() {
   stopLiveMicRef.current = geminiLive.stopMicCapture;
 
   const handleClearApiKey = useCallback(() => {
-    try {
-      localStorage.removeItem(GEMINI_API_STORAGE_KEY);
-    } catch {
-      // Ignore storage error
-    }
+    saveActiveApiKey('');
     setConfirmedApiKey('');
     setApiKeyError(null);
     talkMutedRef.current = true;
@@ -755,9 +783,43 @@ export default function App() {
     stopSpeaking();
   }, [geminiLive]);
 
+  const handleSwitchApiKey = useCallback(
+    (entryKey: string) => {
+      const normalized = entryKey.trim();
+      if (!normalized) return;
+      saveActiveApiKey(normalized);
+      setConfirmedApiKey(normalized);
+      setApiKeyHistory((prev) => upsertApiKeyHistory(prev, normalized));
+      setApiKeyError(null);
+      setScanError(null);
+      talkMutedRef.current = true;
+      setTalkActive(false);
+      setTalkMuted(true);
+      setTalkSecondsLeft(0);
+      setMicArmSeq(0);
+      geminiLive.stopLive();
+      stopSpeaking();
+      playSoundFx('signalUp', soundEnabled);
+    },
+    [geminiLive, soundEnabled]
+  );
+
+  const handleDeleteApiKeyFromHistory = useCallback(
+    (entryKey: string) => {
+      setApiKeyHistory((prev) => removeApiKeyFromHistory(prev, entryKey));
+      if (entryKey.trim() === confirmedApiKey) {
+        handleClearApiKey();
+      } else {
+        playSoundFx('select', soundEnabled);
+      }
+    },
+    [confirmedApiKey, handleClearApiKey, soundEnabled]
+  );
+
   const latestAppStateRef = useRef({
     session,
     confirmedApiKey,
+    hasActiveApiAccess,
     selectedAsset,
     selectedTimeframe,
     selectedTradeCount,
@@ -772,6 +834,7 @@ export default function App() {
   latestAppStateRef.current = {
     session,
     confirmedApiKey,
+    hasActiveApiAccess,
     selectedAsset,
     selectedTimeframe,
     selectedTradeCount,
@@ -806,7 +869,7 @@ export default function App() {
       error?: string;
     }> => {
       const snap = latestAppStateRef.current;
-      if (!snap.session || !snap.confirmedApiKey) {
+      if (!snap.session || !snap.hasActiveApiAccess) {
         return { ok: false, error: 'Session locked or API key missing.' };
       }
       if (snap.isScanning) {
@@ -1020,10 +1083,10 @@ export default function App() {
 
   const handleSelectTradeCount = useCallback(
     async (count: TradeCount) => {
-      if (!session || !confirmedApiKey || !selectedTimeframe || isScanning || cooldownSeconds > 0) return;
+      if (!session || !hasActiveApiAccess || !selectedTimeframe || isScanning || cooldownSeconds > 0) return;
       await executeScanForSignal(selectedTimeframe, count, autoTrade, false);
     },
-    [session, confirmedApiKey, selectedTimeframe, isScanning, cooldownSeconds, autoTrade, executeScanForSignal]
+    [session, hasActiveApiAccess, selectedTimeframe, isScanning, cooldownSeconds, autoTrade, executeScanForSignal]
   );
 
   const executeLiveToolCalls = useCallback(
@@ -1250,7 +1313,7 @@ export default function App() {
 
   const handleStartTalkSession = useCallback(
     (withMic = true) => {
-      if (!confirmedApiKey) return;
+      if (!hasActiveApiAccess) return;
       talkMutedRef.current = false;
       liveUserMsgIdRef.current = null;
       liveBotMsgIdRef.current = null;
@@ -1261,7 +1324,7 @@ export default function App() {
       setMicArmSeq((prev) => (withMic ? prev + 1 : 0));
       geminiLive.startLive(withMic);
     },
-    [confirmedApiKey, geminiLive.startLive]
+    [hasActiveApiAccess, geminiLive.startLive]
   );
 
   const handleMuteTalkSession = useCallback(() => {
@@ -1279,7 +1342,7 @@ export default function App() {
   const handleAskBotQuestion = useCallback(
     async (questionText: string) => {
       const clean = questionText.trim();
-      if (!clean || !confirmedApiKey) return;
+      if (!clean || !hasActiveApiAccess) return;
 
       talkMutedRef.current = false;
       setTalkMuted(false);
@@ -1446,6 +1509,7 @@ export default function App() {
     [
       lastTradeContext,
       confirmedApiKey,
+      hasActiveApiAccess,
       lang,
       soundEnabled,
       adminSettings.voiceEnabled,
@@ -1711,11 +1775,15 @@ export default function App() {
               onToggleLiveMic={geminiLive.toggleMic}
               micArmSeq={micArmSeq}
               confirmedApiKey={confirmedApiKey}
+              apiKeyHistory={apiKeyHistory}
+              serverKeyCount={serverKeyCount}
               isConfirmingApiKey={isConfirmingApiKey}
               apiKeyError={apiKeyError}
               scanError={scanError}
               onConfirmApiKey={handleConfirmApiKey}
               onClearApiKey={handleClearApiKey}
+              onSwitchApiKey={handleSwitchApiKey}
+              onDeleteApiKeyHistory={handleDeleteApiKeyFromHistory}
               onClearApiKeyError={() => setApiKeyError(null)}
             />
 
@@ -1816,11 +1884,15 @@ export default function App() {
         onToggleLiveMic={geminiLive.toggleMic}
         micArmSeq={micArmSeq}
         confirmedApiKey={confirmedApiKey}
+        apiKeyHistory={apiKeyHistory}
+        serverKeyCount={serverKeyCount}
         isConfirmingApiKey={isConfirmingApiKey}
         apiKeyError={apiKeyError}
         scanError={scanError}
         onConfirmApiKey={handleConfirmApiKey}
         onClearApiKey={handleClearApiKey}
+        onSwitchApiKey={handleSwitchApiKey}
+        onDeleteApiKeyHistory={handleDeleteApiKeyFromHistory}
         onClearApiKeyError={() => setApiKeyError(null)}
       />
     </div>

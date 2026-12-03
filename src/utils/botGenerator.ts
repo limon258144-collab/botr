@@ -52,6 +52,7 @@ export function generateStandaloneBotCode(
   var DEVICE_ID_KEY = 'tradelens_device_id_v1';
   var USED_KEYS_KEY = 'tradelens_used_keys_v1';
   var API_KEY_STORAGE = 'tradelens_gemini_api_key_v1';
+  var API_KEY_HISTORY_STORAGE = 'tradelens_gemini_api_key_history_v1';
   var TIMEFRAMES = ['5s', '10s', '15s', '20s', '30s', '1m'];
   var COUNTS = [1, 2, 3, 4, 5];
 
@@ -90,7 +91,10 @@ export function generateStandaloneBotCode(
     errorMsg: '',
     apiKey: '',
     apiKeyInput: '',
+    apiKeyHistory: [],
     apiKeyDone: false,
+    serverConfigured: false,
+    serverKeyCount: 0,
     apiKeyEditing: false,
     apiKeyVerifying: false,
     apiKeyError: '',
@@ -581,6 +585,95 @@ export function generateStandaloneBotCode(
     return '';
   }
 
+  function saveApiKeyHistoryList(list) {
+    try {
+      localStorage.setItem(API_KEY_HISTORY_STORAGE, JSON.stringify((list || []).slice(0, 12)));
+    } catch (e) {}
+  }
+
+  function upsertApiKeyHistoryEntry(rawKey) {
+    var norm = (rawKey || '').trim();
+    if (!norm || norm.length < 16) return;
+    var now = Date.now();
+    var existing = null;
+    var rest = [];
+    for (var i = 0; i < state.apiKeyHistory.length; i++) {
+      var item = state.apiKeyHistory[i];
+      if (item && item.key === norm) {
+        existing = {
+          id: item.id || ('gk-' + now),
+          key: norm,
+          addedAt: item.addedAt || now,
+          lastUsedAt: now
+        };
+      } else if (item && item.key) {
+        rest.push(item);
+      }
+    }
+    var entry = existing || {
+      id: 'gk-' + now + '-' + Math.random().toString(36).slice(2, 7),
+      key: norm,
+      addedAt: now,
+      lastUsedAt: now
+    };
+    state.apiKeyHistory = [entry].concat(rest).slice(0, 12);
+    saveApiKeyHistoryList(state.apiKeyHistory);
+  }
+
+  function loadApiKeyHistoryList(seedKey) {
+    var list = [];
+    try {
+      var raw = localStorage.getItem(API_KEY_HISTORY_STORAGE);
+      if (raw) {
+        var parsed = JSON.parse(raw);
+        if (parsed && parsed.length) {
+          var seen = {};
+          for (var i = 0; i < parsed.length; i++) {
+            var it = parsed[i];
+            if (!it || typeof it.key !== 'string') continue;
+            var k = it.key.trim();
+            if (k.length < 16 || seen[k]) continue;
+            seen[k] = true;
+            list.push({
+              id: it.id || ('gk-' + i),
+              key: k,
+              addedAt: typeof it.addedAt === 'number' ? it.addedAt : Date.now(),
+              lastUsedAt: typeof it.lastUsedAt === 'number' ? it.lastUsedAt : Date.now()
+            });
+          }
+          list.sort(function (a, b) { return b.lastUsedAt - a.lastUsedAt; });
+          list = list.slice(0, 12);
+        }
+      }
+    } catch (e) {
+      list = [];
+    }
+    state.apiKeyHistory = list;
+    if (seedKey && seedKey.length >= 16) {
+      var foundSeed = false;
+      for (var j = 0; j < state.apiKeyHistory.length; j++) {
+        if (state.apiKeyHistory[j].key === seedKey) {
+          foundSeed = true;
+          break;
+        }
+      }
+      if (!foundSeed) upsertApiKeyHistoryEntry(seedKey);
+    }
+  }
+
+  function maskHistoryKeyDisplay(rawKey) {
+    var parts = (rawKey || '').split(/[\\s,;]+/);
+    var valid = [];
+    for (var i = 0; i < parts.length; i++) {
+      var p = (parts[i] || '').trim();
+      if (p) valid.push(p);
+    }
+    var first = valid[0] || (rawKey || '').trim();
+    if (!first) return { masked: '•••', count: 0 };
+    var masked = first.length > 12 ? first.slice(0, 6) + '•••' + first.slice(-4) : '•••' + first.slice(-4);
+    return { masked: masked, count: valid.length };
+  }
+
   function restoreApiKey() {
     try {
       var saved = (localStorage.getItem(API_KEY_STORAGE) || '').trim();
@@ -590,6 +683,7 @@ export function generateStandaloneBotCode(
         state.apiKeyDone = true;
         state.apiKeyEditing = false;
       }
+      loadApiKeyHistoryList(saved);
     } catch (e) {}
   }
 
@@ -604,21 +698,55 @@ export function generateStandaloneBotCode(
   var ORB_IMG_HTML = '<img src="' + LOGO_URL + '" alt="TRADE LENS" draggable="false" style="position:relative;z-index:2;width:54px;height:54px;border-radius:9999px;object-fit:cover;pointer-events:none"/>';
   var HEADER_LOGO_HTML = '<img src="' + LOGO_URL + '" alt="TL" draggable="false" style="position:relative;z-index:2;width:34px;height:34px;border-radius:8px;object-fit:cover;pointer-events:none"/>';
 
+  (function checkServerKeyStatus() {
+    fetch(ANALYZE_API_URL, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ mode: 'status' })
+    })
+      .then(function (res) { return res.json().catch(function () { return {}; }); })
+      .then(function (data) {
+        if (data && data.serverConfigured && data.keyCount > 0) {
+          state.serverConfigured = true;
+          state.serverKeyCount = data.keyCount;
+          if (!state.apiKey) {
+            state.apiKeyDone = true;
+          }
+          renderPanel();
+        }
+      })
+      .catch(function () {});
+  })();
+
   function verifyAndSaveApiKey(rawKey) {
-    var trimmed = (rawKey || '').trim();
+    var rawParts = (rawKey || '').split(/[\\s,;]+/);
+    var uniqueTokens = [];
+    for (var kIdx = 0; kIdx < rawParts.length; kIdx++) {
+      var tok = (rawParts[kIdx] || '').trim();
+      if (tok && uniqueTokens.indexOf(tok) === -1) uniqueTokens.push(tok);
+    }
+    var trimmed = uniqueTokens.join(',');
     state.apiKeyInput = trimmed;
-    if (!trimmed) {
+    if (uniqueTokens.length === 0) {
       state.apiKeyError = 'Gemini API Key দিন।';
       renderPanel();
       return;
     }
-    if (trimmed.length < 16 || /\\s/.test(trimmed)) {
-      state.apiKeyError = 'সঠিক Gemini API Key দিন (কোনো স্পেস ছাড়া)।';
-      renderPanel();
-      return;
+    for (var vIdx = 0; vIdx < uniqueTokens.length; vIdx++) {
+      if (uniqueTokens[vIdx].length < 16) {
+        state.apiKeyError = 'সঠিক Gemini API Key দিন (একাধিক Key কমা দিয়ে দিন)।';
+        renderPanel();
+        return;
+      }
     }
     if (state.apiKeyVerifying) return;
-    var looksLikeGeminiKey = /^AIza[0-9A-Za-z_-]{20,}$/.test(trimmed);
+    var looksLikeGeminiKey = true;
+    for (var gIdx = 0; gIdx < uniqueTokens.length; gIdx++) {
+      if (!/^(?:AIza|AQ\\.)[0-9A-Za-z._-]{20,}$/.test(uniqueTokens[gIdx])) {
+        looksLikeGeminiKey = false;
+        break;
+      }
+    }
 
     function commitApiKey() {
       try {
@@ -626,13 +754,14 @@ export function generateStandaloneBotCode(
       } catch (e) {}
       state.apiKey = trimmed;
       state.apiKeyInput = trimmed;
+      upsertApiKeyHistoryEntry(trimmed);
       state.apiKeyDone = true;
       state.apiKeyEditing = false;
       state.settingsMode = false;
       state.apiKeyVerifying = false;
       state.apiKeyError = '';
       playFx(587, 1046, 0.14);
-      speakBn('API Key সফলভাবে যুক্ত হয়েছে।');
+      speakBn(uniqueTokens.length > 1 ? uniqueTokens.length + 'টি API Key সফলভাবে যুক্ত হয়েছে।' : 'API Key সফলভাবে যুক্ত হয়েছে।');
       renderPanel();
     }
 
@@ -644,7 +773,7 @@ export function generateStandaloneBotCode(
     fetch(ANALYZE_API_URL, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ mode: 'verify', apiKey: trimmed })
+      body: JSON.stringify({ mode: 'verify', apiKey: trimmed, apiKeys: uniqueTokens })
     })
       .then(function (res) {
         return res.json().catch(function () { return {}; }).then(function (data) {
@@ -846,7 +975,7 @@ export function generateStandaloneBotCode(
   function askGeminiTrading(txt) {
     var clean = (txt || '').trim();
     if (!clean || state.talkThinking) return;
-    if (!state.apiKey) {
+    if (!state.apiKey && !state.serverConfigured) {
       state.talkError = 'প্রথমে সেটিংস (⚙) থেকে Gemini API Key দিন।';
       renderPanel();
       return;
@@ -1323,32 +1452,63 @@ export function generateStandaloneBotCode(
       var settingsApiHtml = (state.apiKeyDone && !state.apiKeyEditing)
         ? '<div style="border-radius:7px;border:1px solid rgba(16,185,129,0.42);background:rgba(6,33,28,0.85);padding:5px;display:flex;flex-direction:column;gap:4px">' +
             '<div style="display:flex;align-items:center;justify-content:space-between;gap:4px">' +
-              '<span style="font-size:8.5px;font-weight:800;color:#34d399">✓ API Key সেভড</span>' +
-              '<span style="font-family:monospace;font-size:8px;color:#cbd5e1">•••' + state.apiKey.slice(-4) + '</span>' +
+              '<span style="font-size:8.5px;font-weight:800;color:#34d399">' + (state.apiKey ? '✓ API Key সেভড (' + state.apiKey.split(',').filter(Boolean).length + 'টি)' : '✓ সার্ভার Key সক্রিয় (' + state.serverKeyCount + 'টি)') + '</span>' +
+              (state.apiKey ? '<span style="font-family:monospace;font-size:8px;color:#cbd5e1">•••' + state.apiKey.slice(-4) + '</span>' : '') +
             '</div>' +
-            '<div style="font-size:7.5px;color:#94a3b8">একবার সেভ করলে আর দেওয়া লাগবে না।</div>' +
+            '<div style="font-size:7.5px;color:#94a3b8">একটির লিমিট শেষ হলে অটো পরেরটি চলবে।</div>' +
             '<div style="display:flex;align-items:center;gap:4px">' +
-              '<button id="tl-api-edit" class="tl-paste-btn" style="flex:1;padding:3px 5px">✎ পরিবর্তন</button>' +
-              '<button id="tl-api-clear" style="flex:1;border:1px solid rgba(239,68,68,0.45);background:rgba(239,68,68,0.16);color:#fca5a5;border-radius:5px;padding:3px 5px;font-size:8px;font-weight:800;cursor:pointer">🗑 ডিলিট</button>' +
+              '<button id="tl-api-edit" class="tl-paste-btn" style="flex:1;padding:3px 5px">✎ পরিবর্তন / যোগ</button>' +
+              (state.apiKey ? '<button id="tl-api-clear" style="flex:1;border:1px solid rgba(239,68,68,0.45);background:rgba(239,68,68,0.16);color:#fca5a5;border-radius:5px;padding:3px 5px;font-size:8px;font-weight:800;cursor:pointer">🗑 ডিলিট</button>' : '') +
             '</div>' +
           '</div>'
         : '<div style="border-radius:7px;border:1px solid rgba(34,211,238,0.32);background:#071124;padding:4.5px 5.5px">' +
             '<div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:3px">' +
-              '<span style="font-family:monospace;font-size:7px;font-weight:800;color:#67e8f9;letter-spacing:.04em">GEMINI API KEY দিন</span>' +
+              '<span style="font-family:monospace;font-size:7px;font-weight:800;color:#67e8f9;letter-spacing:.04em">GEMINI API KEY দিন (কমা দিয়ে একাধিক)</span>' +
               '<div style="display:flex;align-items:center;gap:5px">' +
                 '<button id="tl-api-paste" class="tl-paste-btn" style="padding:1px 4px;font-size:7px">Paste</button>' +
                 (state.apiKeyDone
-                  ? '<button id="tl-api-clear" style="background:none;border:none;color:#f87171;font-size:7.5px;font-weight:700;cursor:pointer;padding:0">ডিলিট</button>' +
+                  ? (state.apiKey ? '<button id="tl-api-clear" style="background:none;border:none;color:#f87171;font-size:7.5px;font-weight:700;cursor:pointer;padding:0">ডিলিট</button>' : '') +
                     '<button id="tl-api-cancel" style="background:none;border:none;color:#94a3b8;font-size:8.5px;font-weight:700;cursor:pointer;padding:0">✕</button>'
                   : '') +
               '</div>' +
             '</div>' +
             '<div style="display:flex;align-items:center;gap:3px">' +
-              '<input id="tl-api-in" class="tl-key-in" style="height:22px;text-align:left;font-size:8.5px;padding:0 5px" type="text" value="' + (state.apiKeyInput || '').replace(/"/g, '&quot;') + '" placeholder="AIzaSy..."/>' +
+              '<input id="tl-api-in" class="tl-key-in" style="height:22px;text-align:left;font-size:8.5px;padding:0 5px" type="text" value="' + (state.apiKeyInput || '').replace(/"/g, '&quot;') + '" placeholder="AIzaSy... / AQ...."/>' +
               '<button id="tl-api-confirm" class="tl-paste-btn" style="height:22px;padding:0 6px;background:linear-gradient(180deg,#4be8ff,#0ea5e9);color:#04101f;border-color:#67e8f9;font-weight:900" ' + (state.apiKeyVerifying ? 'disabled' : '') + '>' + (state.apiKeyVerifying ? '...' : 'Confirm') + '</button>' +
             '</div>' +
             (state.apiKeyError ? '<div style="font-size:7.5px;font-weight:700;color:#ef4444;margin-top:3px">' + state.apiKeyError + '</div>' : '') +
           '</div>';
+
+      var historyHtml = '';
+      if (state.apiKeyHistory && state.apiKeyHistory.length > 0) {
+        var histRows = '';
+        for (var hIdx = 0; hIdx < state.apiKeyHistory.length; hIdx++) {
+          var hEntry = state.apiKeyHistory[hIdx];
+          var isCurr = hEntry.key === state.apiKey;
+          var mInfo = maskHistoryKeyDisplay(hEntry.key);
+          histRows +=
+            '<div style="display:flex;align-items:center;justify-content:space-between;gap:4px;border-radius:5px;border:1px solid ' + (isCurr ? 'rgba(16,185,129,0.5)' : 'rgba(255,255,255,0.1)') + ';background:' + (isCurr ? 'rgba(6,33,28,0.8)' : '#091326') + ';padding:3px 4.5px">' +
+              '<div style="display:flex;align-items:center;gap:3px;min-width:0;overflow:hidden">' +
+                '<span style="font-family:monospace;font-size:7.5px;color:#e2e8f0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">' + mInfo.masked + '</span>' +
+                (mInfo.count > 1 ? '<span style="flex-shrink:0;border-radius:3px;background:rgba(255,255,255,0.1);padding:0 3px;font-family:monospace;font-size:6.5px;color:#67e8f9">' + mInfo.count + 'x</span>' : '') +
+              '</div>' +
+              '<div style="display:flex;align-items:center;gap:3px;flex-shrink:0">' +
+                (isCurr
+                  ? '<span style="border-radius:3px;background:rgba(16,185,129,0.2);padding:1px 4px;font-size:6.5px;font-weight:800;color:#34d399">চালু</span>'
+                  : '<button class="tl-api-hist-use" data-idx="' + hIdx + '" style="border:1px solid rgba(34,211,238,0.45);background:#0d2a3d;color:#67e8f9;border-radius:3px;padding:1px 4.5px;font-size:7px;font-weight:800;cursor:pointer">চালু</button>') +
+                '<button class="tl-api-hist-del" data-idx="' + hIdx + '" title="মুছুন" style="border:none;background:transparent;color:#94a3b8;font-size:8px;font-weight:700;cursor:pointer;padding:1px 3px">✕</button>' +
+              '</div>' +
+            '</div>';
+        }
+        historyHtml =
+          '<div style="border-radius:7px;border:1px solid rgba(255,255,255,0.12);background:#050b17;padding:4px 5px;display:flex;flex-direction:column;gap:3px">' +
+            '<div style="display:flex;align-items:center;justify-content:space-between">' +
+              '<span style="font-family:monospace;font-size:7px;font-weight:800;color:#8ea4c8">সংরক্ষিত KEY হিস্ট্রি</span>' +
+              '<span style="font-family:monospace;font-size:7px;font-weight:800;color:#67e8f9">' + state.apiKeyHistory.length + '</span>' +
+            '</div>' +
+            '<div style="max-height:82px;overflow-y:auto;display:flex;flex-direction:column;gap:3px">' + histRows + '</div>' +
+          '</div>';
+      }
 
       bodyHtml =
         '<div class="tl-body">' +
@@ -1360,6 +1520,7 @@ export function generateStandaloneBotCode(
           (!state.apiKeyDone ? '<div style="font-size:7.5px;color:#cbd5e1;line-height:1.3">কাজ শুরু করতে প্রথমে Gemini API Key দিন।</div>' : '') +
           apiLinkBoxHtml +
           settingsApiHtml +
+          historyHtml +
         '</div>';
     } else if (state.talkMode) {
       var isLiveTalk = state.talkActive && !state.talkMuted && state.talkSeconds > 0;
@@ -1583,8 +1744,8 @@ export function generateStandaloneBotCode(
           try { localStorage.removeItem(API_KEY_STORAGE); } catch (e) {}
           state.apiKey = '';
           state.apiKeyInput = '';
-          state.apiKeyDone = false;
-          state.apiKeyEditing = true;
+          state.apiKeyDone = !!state.serverConfigured;
+          state.apiKeyEditing = !state.serverConfigured;
           state.settingsMode = false;
           state.talkMode = false;
           state.apiKeyError = '';
@@ -1647,6 +1808,48 @@ export function generateStandaloneBotCode(
       if (apiConfirmBtn && apiIn) {
         apiConfirmBtn.onclick = function () {
           verifyAndSaveApiKey(apiIn.value);
+        };
+      }
+      var histUseBtns = panel.querySelectorAll('.tl-api-hist-use');
+      for (var hu = 0; hu < histUseBtns.length; hu++) {
+        histUseBtns[hu].onclick = function () {
+          var idx = parseInt(this.getAttribute('data-idx'), 10);
+          var entry = state.apiKeyHistory[idx];
+          if (!entry || !entry.key) return;
+          playFx(587, 1046, 0.12);
+          try { localStorage.setItem(API_KEY_STORAGE, entry.key); } catch (e) {}
+          state.apiKey = entry.key;
+          state.apiKeyInput = entry.key;
+          upsertApiKeyHistoryEntry(entry.key);
+          state.apiKeyDone = true;
+          state.apiKeyEditing = false;
+          state.apiKeyError = '';
+          state.scanError = '';
+          renderPanel();
+        };
+      }
+      var histDelBtns = panel.querySelectorAll('.tl-api-hist-del');
+      for (var hd = 0; hd < histDelBtns.length; hd++) {
+        histDelBtns[hd].onclick = function () {
+          var idx = parseInt(this.getAttribute('data-idx'), 10);
+          var entry = state.apiKeyHistory[idx];
+          if (!entry) return;
+          playFx(480, 360, 0.06);
+          var nextHist = [];
+          for (var nh = 0; nh < state.apiKeyHistory.length; nh++) {
+            if (nh !== idx) nextHist.push(state.apiKeyHistory[nh]);
+          }
+          state.apiKeyHistory = nextHist;
+          saveApiKeyHistoryList(nextHist);
+          if (entry.key === state.apiKey) {
+            try { localStorage.removeItem(API_KEY_STORAGE); } catch (e) {}
+            state.apiKey = '';
+            state.apiKeyInput = '';
+            state.apiKeyDone = !!state.serverConfigured;
+            state.apiKeyEditing = !state.serverConfigured;
+            state.talkMode = false;
+          }
+          renderPanel();
         };
       }
       return;

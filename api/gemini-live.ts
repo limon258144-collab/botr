@@ -3,6 +3,13 @@ import type { Server as HttpServer } from 'http';
 import { GoogleGenAI, LiveServerMessage, Modality } from '@google/genai';
 import { WebSocket, WebSocketServer } from 'ws';
 import {
+  classifyKeyError,
+  getOrderedKeyPool,
+  markKeyFailure,
+  markKeySuccess,
+  resolveKeyPool
+} from './gemini-keys.ts';
+import {
   buildTradingSystemInstruction,
   TRADING_TOOL_DECLARATIONS,
   type TradingCurrentStateContext,
@@ -93,8 +100,8 @@ export function setupGeminiLiveWs(httpServer: HttpServer): void {
           liveSession = null;
         }
 
-        const userKey = typeof msg.apiKey === 'string' ? msg.apiKey.trim() : '';
-        if (!userKey || userKey === 'MY_GEMINI_API_KEY') {
+        const keyPool = resolveKeyPool(msg.apiKey);
+        if (keyPool.length === 0) {
           sendJson({
             type: 'error',
             error: 'আপনার নিজের Gemini API Key দিয়ে Confirm করুন।'
@@ -103,21 +110,25 @@ export function setupGeminiLiveWs(httpServer: HttpServer): void {
         }
 
         const lang: 'bn' | 'en' = msg.lang === 'en' ? 'en' : 'bn';
+        const orderedKeys = getOrderedKeyPool(keyPool);
+        let connectedSession: LiveSessionHandle | null = null;
+        let lastConnectErr: unknown = null;
 
-        try {
-          const ai = new GoogleGenAI({
-            apiKey: userKey,
-            httpOptions: {
-              headers: {
-                'User-Agent': 'aistudio-build'
+        for (const candidateKey of orderedKeys) {
+          try {
+            const ai = new GoogleGenAI({
+              apiKey: candidateKey,
+              httpOptions: {
+                headers: {
+                  'User-Agent': 'aistudio-build'
+                }
               }
-            }
-          });
+            });
 
-          const session = await ai.live.connect({
-            model: 'gemini-3.8-live',
-            config: {
-              responseModalities: [Modality.AUDIO],
+            const session = await ai.live.connect({
+              model: 'gemini-3.8-live',
+              config: {
+                responseModalities: [Modality.AUDIO],
               speechConfig: {
                 voiceConfig: { prebuiltVoiceConfig: { voiceName: 'Zephyr' } }
               },
@@ -195,19 +206,31 @@ export function setupGeminiLiveWs(httpServer: HttpServer): void {
             }
           });
 
-          if (isClosed) {
-            try {
-              session.close();
-            } catch {
-              // Ignore
+            if (isClosed) {
+              try {
+                session.close();
+              } catch {
+                // Ignore
+              }
+              return;
             }
-            return;
-          }
 
-          liveSession = session;
+            markKeySuccess(candidateKey);
+            connectedSession = session;
+            break;
+          } catch (err) {
+            lastConnectErr = err;
+            const kind = classifyKeyError(err);
+            markKeyFailure(candidateKey, kind);
+            if (kind === 'other') break;
+          }
+        }
+
+        if (connectedSession) {
+          liveSession = connectedSession;
           sendJson({ type: 'ready' });
-        } catch (err) {
-          const errMsg = err instanceof Error ? err.message : String(err);
+        } else {
+          const errMsg = lastConnectErr instanceof Error ? lastConnectErr.message : String(lastConnectErr || '');
           sendJson({
             type: 'error',
             error: errMsg || 'Gemini Live চালু করা যায়নি।'

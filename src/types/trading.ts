@@ -75,3 +75,10 @@ export interface BotChatMessage {
   text: string;
   timestamp: number;
 }
+
+export interface ApiKeyHistoryEntry {
+  id: string;
+  key: string;
+  addedAt: number;
+  lastUsedAt: number;
+}

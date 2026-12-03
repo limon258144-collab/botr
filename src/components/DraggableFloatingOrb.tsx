@@ -19,12 +19,14 @@ import {
 import type { GeminiLiveStatus } from '../hooks/useGeminiLive';
 import {
   ActiveSession,
+  ApiKeyHistoryEntry,
   BotChatMessage,
   Language,
   Timeframe,
   TradeAnalysisContext,
   TradeCount
 } from '../types/trading';
+import { maskApiKeyDisplay } from '../utils/apiKeyHistory';
 import { TRANSLATIONS } from '../utils/i18n';
 import { formatRemainingTime } from '../utils/passkeyStorage';
 import { playSoundFx } from '../utils/soundFx';
@@ -68,11 +70,15 @@ interface DraggableFloatingOrbProps {
   onToggleLiveMic?: () => void;
   micArmSeq?: number;
   confirmedApiKey: string;
+  apiKeyHistory?: ApiKeyHistoryEntry[];
+  serverKeyCount?: number;
   isConfirmingApiKey: boolean;
   apiKeyError: string | null;
   scanError: string | null;
   onConfirmApiKey: (rawKey: string) => Promise<boolean>;
   onClearApiKey: () => void;
+  onSwitchApiKey?: (key: string) => void;
+  onDeleteApiKeyHistory?: (key: string) => void;
   onClearApiKeyError?: () => void;
 }
 
@@ -112,11 +118,15 @@ export const DraggableFloatingOrb: React.FC<DraggableFloatingOrbProps> = ({
   onToggleLiveMic,
   micArmSeq = 0,
   confirmedApiKey,
+  apiKeyHistory = [],
+  serverKeyCount = 0,
   isConfirmingApiKey,
   apiKeyError,
   scanError,
   onConfirmApiKey,
   onClearApiKey,
+  onSwitchApiKey,
+  onDeleteApiKeyHistory,
   onClearApiKeyError
 }) => {
   const t = TRANSLATIONS[lang];
@@ -126,16 +136,17 @@ export const DraggableFloatingOrb: React.FC<DraggableFloatingOrbProps> = ({
   const [orbKeyInput, setOrbKeyInput] = useState('');
   const [preTimeframe, setPreTimeframe] = useState<Timeframe>('5s');
   const [pasteFeedback, setPasteFeedback] = useState<'pasted' | 'copied' | null>(null);
+  const hasApiAccess = Boolean(confirmedApiKey) || serverKeyCount > 0;
   const [apiKeyDraft, setApiKeyDraft] = useState(confirmedApiKey);
-  const [editingApiKey, setEditingApiKey] = useState(!confirmedApiKey);
+  const [editingApiKey, setEditingApiKey] = useState(!hasApiAccess);
   const [showApiText, setShowApiText] = useState(false);
 
   useEffect(() => {
     setApiKeyDraft(confirmedApiKey);
-    if (confirmedApiKey) {
+    if (confirmedApiKey || serverKeyCount > 0) {
       setEditingApiKey(false);
     }
-  }, [confirmedApiKey]);
+  }, [confirmedApiKey, serverKeyCount]);
 
   const [pos, setPos] = useState<{ x: number; y: number }>(() => {
     if (typeof window === 'undefined') return { x: 24, y: 520 };
@@ -347,7 +358,7 @@ export const DraggableFloatingOrb: React.FC<DraggableFloatingOrbProps> = ({
                     <span className="truncate text-[8px] font-extrabold tracking-tight text-white drop-shadow-[0_1px_2px_rgba(0,0,0,0.8)]">
                       TRADE <span className="text-[#22d3ee]">LENS</span>
                     </span>
-                    {!(session && confirmedApiKey) && (
+                    {!(session && hasApiAccess) && (
                       <span className="shrink-0 rounded-[3px] border-b border-[#991b1b] bg-gradient-to-b from-[#ff5757] to-[#dc2626] px-1 py-[0.5px] text-[6px] font-black tracking-wider text-white shadow-[0_2px_5px_rgba(239,68,68,0.4),inset_0_1px_0_rgba(255,255,255,0.3)]">
                         BOT
                       </span>
@@ -357,7 +368,7 @@ export const DraggableFloatingOrb: React.FC<DraggableFloatingOrbProps> = ({
               </div>
 
               <div className="flex shrink-0 items-center gap-0.5">
-                {session && confirmedApiKey && (
+                {session && hasApiAccess && (
                   <button
                     type="button"
                     onClick={() => {
@@ -385,7 +396,7 @@ export const DraggableFloatingOrb: React.FC<DraggableFloatingOrbProps> = ({
                   </button>
                 )}
 
-                {session && confirmedApiKey && (
+                {session && hasApiAccess && (
                   <button
                     type="button"
                     onClick={() => {
@@ -590,12 +601,12 @@ export const DraggableFloatingOrb: React.FC<DraggableFloatingOrbProps> = ({
                     <span>{isVerifying ? 'VERIFYING...' : 'VERIFY & START BOT'}</span>
                   </button>
                 </form>
-              ) : !confirmedApiKey || settingsMode ? (
+              ) : !hasApiAccess || settingsMode ? (
                 /* Mandatory API Key Gate / API Settings Drawer */
                 <div className="space-y-1.5">
                   <div className="flex items-center justify-between">
                     <span className="font-mono-tabular text-[9px] font-extrabold text-[#22d3ee]">
-                      {confirmedApiKey
+                      {hasApiAccess
                         ? lang === 'bn'
                           ? '⚙ API সেটিংস'
                           : '⚙ API SETTINGS'
@@ -603,7 +614,7 @@ export const DraggableFloatingOrb: React.FC<DraggableFloatingOrbProps> = ({
                         ? '🔒 API KEY আবশ্যক'
                         : '🔒 API KEY REQUIRED'}
                     </span>
-                    {confirmedApiKey && (
+                    {hasApiAccess && (
                       <button
                         type="button"
                         onClick={() => {
@@ -618,7 +629,7 @@ export const DraggableFloatingOrb: React.FC<DraggableFloatingOrbProps> = ({
                     )}
                   </div>
 
-                  {!confirmedApiKey && (
+                  {!hasApiAccess && (
                     <p className="text-[8.5px] leading-snug text-slate-300">
                       {lang === 'bn'
                         ? 'কাজ শুরু করতে প্রথমে Gemini API Key দিন।'
@@ -637,18 +648,26 @@ export const DraggableFloatingOrb: React.FC<DraggableFloatingOrbProps> = ({
                     <ExternalLink className="h-2.5 w-2.5 shrink-0 text-[#22d3ee]" />
                   </a>
 
-                  {confirmedApiKey && !editingApiKey ? (
+                  {hasApiAccess && !editingApiKey ? (
                     <div className="space-y-1.5 rounded-[8px] border border-[#10b981]/40 bg-[#06211c]/80 p-2">
                       <div className="flex items-center justify-between gap-1.5">
                         <div className="flex min-w-0 items-center gap-1">
                           <CheckCircle2 className="h-3 w-3 shrink-0 text-[#34d399]" />
                           <span className="truncate text-[9.5px] font-extrabold text-[#34d399]">
-                            {lang === 'bn' ? 'API Key সেভড' : 'API Key Saved'}
+                            {confirmedApiKey
+                              ? lang === 'bn'
+                                ? `API Key সেভড (${confirmedApiKey.split(',').filter(Boolean).length}টি)`
+                                : `API Key Saved (${confirmedApiKey.split(',').filter(Boolean).length})`
+                              : lang === 'bn'
+                              ? `সার্ভার Key সক্রিয় (${serverKeyCount}টি)`
+                              : `Server Keys Active (${serverKeyCount})`}
                           </span>
                         </div>
-                        <span className="font-mono-tabular text-[8.5px] text-slate-300">
-                          •••{confirmedApiKey.slice(-4)}
-                        </span>
+                        {confirmedApiKey && (
+                          <span className="font-mono-tabular text-[8.5px] text-slate-300">
+                            •••{confirmedApiKey.slice(-4)}
+                          </span>
+                        )}
                       </div>
                       <p className="text-[8.5px] text-slate-400">
                         {lang === 'bn'
@@ -762,7 +781,7 @@ export const DraggableFloatingOrb: React.FC<DraggableFloatingOrbProps> = ({
                               setApiKeyDraft(e.target.value);
                               onClearApiKeyError?.();
                             }}
-                            placeholder="AIzaSy..."
+                            placeholder="AIzaSy... / AQ...."
                             className="h-6.5 w-full min-w-0 rounded-md border border-white/15 bg-[#040812] pl-1.5 pr-6 font-mono-tabular text-[9.5px] text-white placeholder:text-slate-500 focus-visible:outline-2 focus-visible:outline-[#22d3ee]"
                           />
                           <button
@@ -790,6 +809,76 @@ export const DraggableFloatingOrb: React.FC<DraggableFloatingOrbProps> = ({
                         <p className="text-[8.5px] font-semibold text-[#ef4444]">{apiKeyError}</p>
                       )}
                     </form>
+                  )}
+
+                  {apiKeyHistory.length > 0 && (
+                    <div className="space-y-1 rounded-[8px] border border-white/10 bg-[#050b17] p-1.5">
+                      <div className="flex items-center justify-between">
+                        <span className="font-mono-tabular text-[7.5px] font-bold tracking-[0.06em] text-[#8ea4c8]">
+                          {lang === 'bn' ? 'সংরক্ষিত KEY হিস্ট্রি' : 'KEY HISTORY'}
+                        </span>
+                        <span className="font-mono-tabular text-[7.5px] font-bold text-[#67e8f9]">
+                          {apiKeyHistory.length}
+                        </span>
+                      </div>
+                      <div className="max-h-24 space-y-1 overflow-y-auto pr-0.5">
+                        {apiKeyHistory.map((entry) => {
+                          const isCurrent = entry.key === confirmedApiKey;
+                          const { masked, count } = maskApiKeyDisplay(entry.key);
+                          return (
+                            <div
+                              key={entry.id}
+                              className={`flex items-center justify-between gap-1 rounded-md border px-1.5 py-1 ${
+                                isCurrent
+                                  ? 'border-[#10b981]/50 bg-[#06211c]/80'
+                                  : 'border-white/10 bg-[#091326]'
+                              }`}
+                            >
+                              <div className="flex min-w-0 items-center gap-1">
+                                <span className="truncate font-mono-tabular text-[8px] text-slate-200">
+                                  {masked}
+                                </span>
+                                {count > 1 && (
+                                  <span className="shrink-0 rounded bg-white/10 px-1 font-mono-tabular text-[7px] text-[#67e8f9]">
+                                    {count}x
+                                  </span>
+                                )}
+                              </div>
+                              <div className="flex shrink-0 items-center gap-1">
+                                {isCurrent ? (
+                                  <span className="rounded bg-[#10b981]/20 px-1 py-0.5 text-[7px] font-extrabold text-[#34d399]">
+                                    {lang === 'bn' ? 'চালু' : 'ON'}
+                                  </span>
+                                ) : (
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      playSoundFx('select', soundEnabled);
+                                      onSwitchApiKey?.(entry.key);
+                                      setEditingApiKey(false);
+                                    }}
+                                    className="rounded border border-[#22d3ee]/40 bg-[#0d2a3d] px-1.5 py-0.5 text-[7.5px] font-bold text-[#67e8f9] hover:bg-[#123852]"
+                                  >
+                                    {lang === 'bn' ? 'চালু' : 'Use'}
+                                  </button>
+                                )}
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    playSoundFx('select', soundEnabled);
+                                    onDeleteApiKeyHistory?.(entry.key);
+                                  }}
+                                  title={lang === 'bn' ? 'মুছুন' : 'Remove'}
+                                  className="rounded p-0.5 text-slate-400 hover:bg-[#ef4444]/20 hover:text-red-300"
+                                >
+                                  <Trash2 className="h-2.5 w-2.5" />
+                                </button>
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </div>
                   )}
                 </div>
               ) : talkMode ? (
@@ -841,7 +930,7 @@ export const DraggableFloatingOrb: React.FC<DraggableFloatingOrbProps> = ({
                   {scanError && (
                     <div className="rounded-[5px] border border-[#ef4444]/40 bg-[#ef4444]/15 px-1.5 py-0.5 text-[7.5px] font-semibold text-red-200">
                       <span>{scanError}</span>
-                      {!confirmedApiKey && (
+                      {!hasApiAccess && (
                         <button
                           type="button"
                           onClick={() => setSettingsMode(true)}

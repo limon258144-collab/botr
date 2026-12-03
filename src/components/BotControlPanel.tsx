@@ -7,6 +7,7 @@ import {
   ExternalLink,
   Eye,
   EyeOff,
+  History,
   KeyRound,
   Lock,
   Mic,
@@ -15,18 +16,21 @@ import {
   Settings,
   ShieldAlert,
   Sparkles,
+  Trash2,
   Volume2,
   VolumeX
 } from 'lucide-react';
 import type { GeminiLiveStatus } from '../hooks/useGeminiLive';
 import {
   ActiveSession,
+  ApiKeyHistoryEntry,
   BotChatMessage,
   Language,
   Timeframe,
   TradeAnalysisContext,
   TradeCount
 } from '../types/trading';
+import { maskApiKeyDisplay } from '../utils/apiKeyHistory';
 import { TRANSLATIONS } from '../utils/i18n';
 import { formatRemainingTime } from '../utils/passkeyStorage';
 import { LiveBotTalkPanel } from './LiveBotTalkPanel';
@@ -74,11 +78,15 @@ interface BotControlPanelProps {
   onToggleLiveMic?: () => void;
   micArmSeq?: number;
   confirmedApiKey: string;
+  apiKeyHistory?: ApiKeyHistoryEntry[];
+  serverKeyCount?: number;
   isConfirmingApiKey: boolean;
   apiKeyError: string | null;
   scanError: string | null;
   onConfirmApiKey: (rawKey: string) => Promise<boolean>;
   onClearApiKey: () => void;
+  onSwitchApiKey?: (key: string) => void;
+  onDeleteApiKeyHistory?: (key: string) => void;
   onClearApiKeyError?: () => void;
 }
 
@@ -122,27 +130,32 @@ export const BotControlPanel: React.FC<BotControlPanelProps> = ({
   onToggleLiveMic,
   micArmSeq = 0,
   confirmedApiKey,
+  apiKeyHistory = [],
+  serverKeyCount = 0,
   isConfirmingApiKey,
   apiKeyError,
   scanError,
   onConfirmApiKey,
   onClearApiKey,
+  onSwitchApiKey,
+  onDeleteApiKeyHistory,
   onClearApiKeyError
 }) => {
   const t = TRANSLATIONS[lang];
   const [keyInput, setKeyInput] = useState('');
   const [showTalkPanel, setShowTalkPanel] = useState(false);
   const [showApiSettings, setShowApiSettings] = useState(false);
+  const hasApiAccess = Boolean(confirmedApiKey) || serverKeyCount > 0;
   const [geminiKeyDraft, setGeminiKeyDraft] = useState(confirmedApiKey);
-  const [editingApiKey, setEditingApiKey] = useState(!confirmedApiKey);
+  const [editingApiKey, setEditingApiKey] = useState(!hasApiAccess);
   const [showApiText, setShowApiText] = useState(false);
 
   useEffect(() => {
     setGeminiKeyDraft(confirmedApiKey);
-    if (confirmedApiKey) {
+    if (confirmedApiKey || serverKeyCount > 0) {
       setEditingApiKey(false);
     }
-  }, [confirmedApiKey]);
+  }, [confirmedApiKey, serverKeyCount]);
 
   const handleConfirmApiSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -269,7 +282,7 @@ export const BotControlPanel: React.FC<BotControlPanelProps> = ({
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          {confirmedApiKey && (
+          {hasApiAccess && (
             <button
               type="button"
               onClick={() => {
@@ -313,7 +326,7 @@ export const BotControlPanel: React.FC<BotControlPanelProps> = ({
             <span>{voiceEnabled ? t.voiceOn : t.voiceOff}</span>
           </button>
 
-          {confirmedApiKey && (
+          {hasApiAccess && (
             <button
               type="button"
               onClick={() => setShowApiSettings((prev) => !prev)}
@@ -341,7 +354,7 @@ export const BotControlPanel: React.FC<BotControlPanelProps> = ({
         </div>
       </div>
 
-      {(!confirmedApiKey || showApiSettings) && (
+      {(!hasApiAccess || showApiSettings) && (
         <>
           {/* Compact Clickable Gemini API Key Link Box */}
           <a
@@ -356,16 +369,24 @@ export const BotControlPanel: React.FC<BotControlPanelProps> = ({
 
           {/* Gemini API Key Box (Auto transitions to Done on Confirm) */}
           <div className="mt-2 rounded-xl border border-[#22d3ee]/25 bg-[#081225] p-3">
-        {confirmedApiKey && !editingApiKey ? (
+        {hasApiAccess && !editingApiKey ? (
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2 text-xs">
               <CheckCircle2 className="h-4 w-4 shrink-0 text-[#10b981]" />
               <span className="font-bold text-[#34d399]">
-                {lang === 'bn' ? 'Gemini API Key: ডান ✓' : 'Gemini API Key: Done ✓'}
+                {confirmedApiKey
+                  ? lang === 'bn'
+                    ? `Gemini API Key: ডান ✓ (${confirmedApiKey.split(',').filter(Boolean).length}টি)`
+                    : `Gemini API Key: Done ✓ (${confirmedApiKey.split(',').filter(Boolean).length})`
+                  : lang === 'bn'
+                  ? `সার্ভার API Key সক্রিয় ✓ (${serverKeyCount}টি)`
+                  : `Server API Keys Active ✓ (${serverKeyCount})`}
               </span>
-              <span className="rounded bg-white/5 px-2 py-0.5 font-mono-tabular text-[11px] text-slate-400">
-                •••{confirmedApiKey.slice(-4)}
-              </span>
+              {confirmedApiKey && (
+                <span className="rounded bg-white/5 px-2 py-0.5 font-mono-tabular text-[11px] text-slate-400">
+                  •••{confirmedApiKey.slice(-4)}
+                </span>
+              )}
             </div>
             <div className="flex items-center gap-2">
               <button
@@ -427,7 +448,7 @@ export const BotControlPanel: React.FC<BotControlPanelProps> = ({
                     setGeminiKeyDraft(e.target.value);
                     onClearApiKeyError?.();
                   }}
-                  placeholder="AIzaSy..."
+                  placeholder="AIzaSy... / AQ.... (কমা দিয়ে একাধিক)"
                   className="min-w-0 w-full rounded-lg border border-white/15 bg-[#050914] py-2 pl-3 pr-9 font-mono-tabular text-xs text-white placeholder:text-slate-500 focus-visible:outline-2 focus-visible:outline-[#22d3ee]"
                 />
                 <button
@@ -458,6 +479,74 @@ export const BotControlPanel: React.FC<BotControlPanelProps> = ({
             )}
           </form>
         )}
+
+          {apiKeyHistory.length > 0 && (
+            <div className="mt-3 border-t border-white/10 pt-2.5">
+              <div className="mb-1.5 flex items-center justify-between text-[11px] font-semibold text-slate-300">
+                <span className="inline-flex items-center gap-1.5">
+                  <History className="h-3.5 w-3.5 text-[#22d3ee]" />
+                  <span>{lang === 'bn' ? 'সংরক্ষিত Key হিস্ট্রি' : 'Saved Key History'}</span>
+                </span>
+                <span className="font-mono-tabular text-slate-400">
+                  {apiKeyHistory.length}
+                </span>
+              </div>
+              <div className="max-h-36 space-y-1.5 overflow-y-auto pr-0.5">
+                {apiKeyHistory.map((entry) => {
+                  const isCurrent = entry.key === confirmedApiKey;
+                  const { masked, count } = maskApiKeyDisplay(entry.key);
+                  return (
+                    <div
+                      key={entry.id}
+                      className={`flex items-center justify-between gap-2 rounded-lg border px-2.5 py-1.5 text-xs ${
+                        isCurrent
+                          ? 'border-[#10b981]/45 bg-[#10b981]/10'
+                          : 'border-white/10 bg-[#050b17]'
+                      }`}
+                    >
+                      <div className="flex min-w-0 items-center gap-2">
+                        <span className="truncate font-mono-tabular text-[11px] text-slate-200">
+                          {masked}
+                        </span>
+                        {count > 1 && (
+                          <span className="shrink-0 rounded bg-white/10 px-1.5 py-0.5 font-mono-tabular text-[10px] text-[#67e8f9]">
+                            {lang === 'bn' ? `${count}টি Key` : `${count} keys`}
+                          </span>
+                        )}
+                      </div>
+                      <div className="flex shrink-0 items-center gap-1.5">
+                        {isCurrent ? (
+                          <span className="rounded-md bg-[#10b981]/20 px-2 py-0.5 text-[11px] font-bold text-[#34d399]">
+                            {lang === 'bn' ? 'চালু' : 'Active'}
+                          </span>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              onSwitchApiKey?.(entry.key);
+                              setEditingApiKey(false);
+                            }}
+                            className="rounded-md border border-[#22d3ee]/40 bg-[#22d3ee]/15 px-2 py-0.5 text-[11px] font-bold text-[#67e8f9] hover:bg-[#22d3ee]/25"
+                          >
+                            {lang === 'bn' ? 'চালু করুন' : 'Use'}
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => onDeleteApiKeyHistory?.(entry.key)}
+                          title={lang === 'bn' ? 'হিস্ট্রি থেকে মুছুন' : 'Remove from history'}
+                          aria-label={lang === 'bn' ? 'হিস্ট্রি থেকে মুছুন' : 'Remove from history'}
+                          className="rounded-md border border-white/10 bg-white/5 p-1 text-slate-400 hover:border-[#ef4444]/40 hover:bg-[#ef4444]/15 hover:text-red-300"
+                        >
+                          <Trash2 className="h-3 w-3" />
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
           </div>
         </>
       )}
@@ -469,7 +558,7 @@ export const BotControlPanel: React.FC<BotControlPanelProps> = ({
         </div>
       )}
 
-      {!confirmedApiKey ? (
+      {!hasApiAccess ? (
         <div className="mt-4 flex items-center gap-2.5 rounded-xl border border-[#f59e0b]/35 bg-[#f59e0b]/10 px-4 py-3 text-xs text-amber-100">
           <Lock className="h-4 w-4 shrink-0 text-[#fbbf24]" />
           <span>

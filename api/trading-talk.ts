@@ -1,5 +1,12 @@
 import 'dotenv/config';
 import { FunctionDeclaration, GoogleGenAI, ThinkingLevel, Type } from '@google/genai';
+import {
+  classifyStatusFailure,
+  getOrderedKeyPool,
+  markKeyFailure,
+  markKeySuccess,
+  resolveKeyPool
+} from './gemini-keys.ts';
 
 export interface TradingTalkHistoryItem {
   sender: 'user' | 'bot';
@@ -31,6 +38,7 @@ export interface TradingCurrentStateContext {
 export interface TradingTalkRequestBody {
   message?: string;
   apiKey?: string;
+  apiKeys?: string[];
   lang?: 'bn' | 'en';
   lastTrade?: TradingTalkTradeContext | null;
   currentState?: TradingCurrentStateContext | null;
@@ -210,14 +218,12 @@ export async function processTradingTalk(
     return { status: 400, body: { error: 'Message is required.' } };
   }
 
-  const userKey = typeof payload?.apiKey === 'string' ? payload.apiKey.trim() : '';
-  const envKey = typeof process.env.GEMINI_API_KEY === 'string' ? process.env.GEMINI_API_KEY.trim() : '';
-  const apiKey = userKey || (envKey && envKey !== 'MY_GEMINI_API_KEY' ? envKey : '');
-  if (!apiKey || apiKey === 'MY_GEMINI_API_KEY') {
+  const keyPool = resolveKeyPool(payload?.apiKey, payload?.apiKeys);
+  if (keyPool.length === 0) {
     return {
       status: 400,
       body: {
-        error: 'আপনার নিজের Gemini API Key দিয়ে Confirm করুন।'
+        error: 'আপনার নিজের Gemini API Key দিয়ে Confirm করুন অথবা সার্ভারে GEMINI_API_KEYS সেট করুন।'
       }
     };
   }
@@ -237,14 +243,16 @@ export async function processTradingTalk(
     }
   ];
 
-  const ai = new GoogleGenAI({
-    apiKey,
-    httpOptions: {
-      headers: {
-        'User-Agent': 'aistudio-build'
+  const orderedKeys = getOrderedKeyPool(keyPool);
+  const runTalkWithKey = (activeKey: string, budgetMs: number): Promise<TradingTalkResult> => {
+    const ai = new GoogleGenAI({
+      apiKey: activeKey,
+      httpOptions: {
+        headers: {
+          'User-Agent': 'aistudio-build'
+        }
       }
-    }
-  });
+    });
 
   const callTalkModel = async (
     model: string,
@@ -421,7 +429,7 @@ export async function processTradingTalk(
       if (settled || hedgeStarted) return;
       hedgeStarted = true;
       pendingCount += 1;
-      callTalkModel('gemini-4-hydrogen', true, 6500)
+      callTalkModel('gemini-4-hydrogen', true, Math.max(2500, budgetMs - 1400))
         .then(finish)
         .catch((err) => {
           lastErr = err;
@@ -434,11 +442,11 @@ export async function processTradingTalk(
 
     deadlineTimer = setTimeout(() => {
       finish(mapTalkError(lastErr || new Error('Request timeout after 8.2s')).res);
-    }, 8200);
+    }, budgetMs);
 
-    hedgeTimer = setTimeout(startHedge, 1400);
+    hedgeTimer = setTimeout(startHedge, Math.min(1400, Math.floor(budgetMs * 0.35)));
 
-    callTalkModel('gemini-3.1-flash-lite', false, 5200)
+    callTalkModel('gemini-3.1-flash-lite', false, Math.min(5200, budgetMs))
       .then(finish)
       .catch((err) => {
         lastErr = err;
@@ -457,6 +465,35 @@ export async function processTradingTalk(
         }
       });
   });
+  };
+
+  const overallStart = Date.now();
+  let lastResult: TradingTalkResult = {
+    status: 500,
+    body: { error: 'Gemini সংযোগে সমস্যা হয়েছে — আবার বলুন।' }
+  };
+
+  for (let i = 0; i < orderedKeys.length; i++) {
+    const elapsed = Date.now() - overallStart;
+    const remaining = 8600 - elapsed;
+    if (remaining < 1500 && i > 0) break;
+    const perKeyBudget = Math.max(2500, Math.min(8200, remaining));
+    const currentKey = orderedKeys[i];
+    const result = await runTalkWithKey(currentKey, perKeyBudget);
+    if (result.status === 200) {
+      markKeySuccess(currentKey);
+      return result;
+    }
+    lastResult = result;
+    const failureKind = classifyStatusFailure(result.status, result.body.error);
+    if (failureKind === 'rate_limit' || failureKind === 'invalid_key') {
+      markKeyFailure(currentKey, failureKind);
+      continue;
+    }
+    break;
+  }
+
+  return lastResult;
 }
 
 interface VercelReqLike {
