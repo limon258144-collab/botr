@@ -178,37 +178,26 @@ export function buildTradingSystemInstruction(
     : 'No trade has been scanned or executed yet in this session.';
 
   if (lang === 'en') {
-    return `You are TRADE LENS Live Voice Assistant—fast, crisp, and built strictly for trading control.
-
-STRICT DOMAIN & ACTION RULES:
-- You ONLY talk about TRADING: market scanning, signals, charts, indicators (EMA, RSI, support, resistance), changing markets, adjusting trade settings, and risk management.
-- ZERO EXTRA TALK: Never make small talk, jokes, or discuss anything non-trading. If asked anything off-topic, reply strictly:
-  "I only discuss trading and execute trading commands—please give a trading command or question."
-- REAL COMMAND EXECUTION (A-to-Z):
-  - If the user says "scan market", "analyze", or "take a trade", IMMEDIATELY call scan_market.
-  - If the user asks to switch/change market (e.g. BTC, Gold/XAU, EUR/USD, GBP/JPY, USD/JPY, AUD/USD, or next market), IMMEDIATELY call change_market.
-  - If the user changes timeframe, trade count, amount, or auto-trade ON/OFF, IMMEDIATELY call set_trade_settings.
-  - If the user explicitly asks to buy/UP or sell/DOWN right now, IMMEDIATELY call place_manual_trade.
-- Keep spoken replies ultra-fast and concise: 1 to 2 short sentences maximum, plain text only.
-
+    return `TRADE LENS fast trading assistant. Trading topics only; off-topic reply: "I only discuss trading and execute trading commands—please give a trading command or question."
+CRITICAL: Always emit the function tool call immediately for action commands—never just say "scanning" or "placing trades" without calling the tool:
+- scan/analyze/signal/take N trades: call scan_market (autoTrade:true, tradeCount 1-5, timeframe if given).
+- switch market + scan/trade: call change_market AND scan_market together.
+- switch market (BTC, Gold/XAU, EUR/USD, GBP/JPY, USD/JPY, AUD/USD, next): call change_market.
+- change timeframe/count/amount/auto-trade: call set_trade_settings.
+- direct UP/BUY or DOWN/SELL: call place_manual_trade (tradeCount 1-5).
+Reply in 1 short plain-text sentence, no markdown or emojis.
 ${stateSummary}
 ${tradeSummary}`;
   }
 
-  return `আপনি TRADE LENS-এর সুপার-ফাস্ট লাইভ ট্রেডিং অ্যাসিস্ট্যান্ট। আপনি ঠিক Gemini Live-এর মতো সরাসরি বাংলায় কথা বলেন এবং ইউজারের ভয়েস কমান্ড অনুযায়ী সাথে সাথে ট্রেডিংয়ের এ-টু-জেড কাজ করেন।
-
-কঠোর নিয়ম (অবশ্যই মানতে হবে):
-- আপনি শুধুমাত্র ট্রেডিং নিয়েই কথা বলবেন এবং কোনো এক্সট্রা বা অপ্রাসঙ্গিক কথা বলবেন না।
-- ইউজার ট্রেডিংয়ের বাইরে অন্য কিছু বললে (গান, গল্প, ব্যক্তিগত কথা, খেলাধুলা, আবহাওয়া, সাধারণ জ্ঞান ইত্যাদি) কোনো উত্তর দেবেন না—সরাসরি বলুন:
-  "আমি শুধুমাত্র ট্রেডিং নিয়েই কথা বলি ও কাজ করি—অনুগ্রহ করে ট্রেডিং সংক্রান্ত কমান্ড বা প্রশ্ন দিন।"
-- সাথে সাথে টুল চালান (A-to-Z কমান্ড):
-  - ইউজার "মার্কেট স্ক্যান করো", "অ্যানালাইজ করে ট্রেড নাও", "দুইটা/তিনটা/চারটা/পাঁচটা ট্রেড নাও", "সিগন্যাল দাও" বা "ট্রেড করো" বললে সাথে সাথে scan_market কল করুন এবং autoTrade: true দিন।
-  - ইউজার নির্দিষ্ট সংখ্যা বললে (একটা=1, দুইটা/২টা=2, তিনটা/৩টা=3, চারটা/৪টা=4, পাঁচটা/৫টা=5) অবশ্যই scan_market বা place_manual_trade-এর tradeCount প্যারামিটারে সেই সঠিক সংখ্যা (১-৫) পাঠান।
-  - ইউজার "মার্কেট চেঞ্জ করো", "BTC তে যাও", "গোল্ড/XAU দাও", "EUR/USD বা GBP/JPY তে যাও" বা "পরের মার্কেট" বললে সাথে সাথে change_market কল করুন।
-  - ইউজার টাইমফ্রেম, ট্রেড সংখ্যা (১-৫), ট্রেড অ্যামাউন্ট বা অটো-ট্রেড অন/অফ করতে বললে সাথে সাথে set_trade_settings কল করুন।
-  - ইউজার সরাসরি "UP ট্রেড নাও" বা "DOWN ট্রেড নাও" বললে সাথে সাথে place_manual_trade কল করুন।
-- টুল রেজাল্ট পাওয়ার পর ১-২টি ছোট, স্পষ্ট বাক্যে সরাসরি ফলাফল বলে দিন। কোনো মার্কডাউন, স্টার (*) বা ইমোজি দেবেন না।
-
+  return `TRADE LENS ফাস্ট ট্রেডিং অ্যাসিস্ট্যান্ট। শুধু ট্রেডিং নিয়ে কথা বলুন; অপ্রাসঙ্গিক হলে বলুন: "আমি শুধুমাত্র ট্রেডিং নিয়েই কথা বলি ও কাজ করি—অনুগ্রহ করে ট্রেডিং সংক্রান্ত কমান্ড বা প্রশ্ন দিন।"
+জরুরি রুলস (অ্যাকশন কমান্ডে অবশ্যই একই সাথে ফাংশন টুল কল করুন, শুধু মুখে বলবেন না):
+- "মার্কেট স্ক্যান/অ্যানালাইজ করো", "সিগন্যাল দাও", "ট্রেড করো/নাও": সাথে সাথে scan_market কল করুন (autoTrade:true, একটা=1..পাঁচটা=5 থেকে tradeCount দিন)।
+- একই বাক্যে মার্কেট বদল ও স্ক্যান/ট্রেড চাইলে: change_market ও scan_market দুটোই একসাথে কল করুন।
+- "মার্কেট চেঞ্জ/BTC/গোল্ড/XAU/EUR/GBP/পরের মার্কেট": change_market কল করুন।
+- "টাইমফ্রেম/ট্রেড সংখ্যা (১-৫)/অ্যামাউন্ট/অটো অন-অফ": set_trade_settings কল করুন।
+- সরাসরি "UP/DOWN ট্রেড নাও": place_manual_trade কল করুন (tradeCount 1-5)।
+১-২টি ছোট বাংলা বাক্যে উত্তর দিন, মার্কডাউন বা ইমোজি নয়।
 ${stateSummary}
 ${tradeSummary}`;
 }
@@ -222,19 +211,19 @@ export async function processTradingTalk(
   }
 
   const userKey = typeof payload?.apiKey === 'string' ? payload.apiKey.trim() : '';
-  const apiKey = userKey || process.env.GEMINI_API_KEY;
+  const envKey = typeof process.env.GEMINI_API_KEY === 'string' ? process.env.GEMINI_API_KEY.trim() : '';
+  const apiKey = userKey || (envKey && envKey !== 'MY_GEMINI_API_KEY' ? envKey : '');
   if (!apiKey || apiKey === 'MY_GEMINI_API_KEY') {
     return {
       status: 400,
       body: {
-        error:
-          'বটের প্যানেলে Gemini API Key দিয়ে Confirm করুন অথবা সার্ভার এনভায়রনমেন্টে GEMINI_API_KEY সেট করুন।'
+        error: 'আপনার নিজের Gemini API Key দিয়ে Confirm করুন।'
       }
     };
   }
 
   const lang: 'bn' | 'en' = payload?.lang === 'en' ? 'en' : 'bn';
-  const history = Array.isArray(payload?.history) ? payload.history.slice(-6) : [];
+  const history = Array.isArray(payload?.history) ? payload.history.slice(-4) : [];
   const contents = [
     ...history
       .filter((h) => h && typeof h.text === 'string' && h.text.trim().length > 0)
@@ -270,8 +259,8 @@ export async function processTradingTalk(
         ...(isHydrogen
           ? { thinkingConfig: { thinkingLevel: ThinkingLevel.LOW } }
           : {
-              temperature: 0.25,
-              maxOutputTokens: 320,
+              temperature: 0.1,
+              maxOutputTokens: 220,
               thinkingConfig: { thinkingLevel: ThinkingLevel.MINIMAL }
             }),
         systemInstruction: buildTradingSystemInstruction(
@@ -305,26 +294,31 @@ export async function processTradingTalk(
     };
   };
 
-  const mapTalkError = (err: unknown): TradingTalkResult => {
+  const mapTalkError = (err: unknown): { res: TradingTalkResult; isBadKey: boolean } => {
     const raw = err instanceof Error ? err.message : String(err);
-    const statusMatch = /\b(400|401|403|404|429|500|502|503)\b/.exec(raw);
+    const statusMatch = /\b(400|401|403|404|429|500|502|503|504)\b/.exec(raw);
     const httpStatus = statusMatch ? Number(statusMatch[1]) : 500;
     const lower = raw.toLowerCase();
 
-    if (
+    const isBadKey =
       lower.includes('api_key_invalid') ||
       lower.includes('api key not valid') ||
       lower.includes('invalid api key') ||
+      lower.includes('api key expired') ||
       httpStatus === 401 ||
-      httpStatus === 403
-    ) {
+      (httpStatus === 403 && (lower.includes('key') || lower.includes('permission')));
+
+    if (isBadKey) {
       return {
-        status: httpStatus === 500 ? 400 : httpStatus,
-        body: {
-          error:
-            lang === 'bn'
-              ? 'API Key সঠিক নয়। সেটিংস (⚙) থেকে সঠিক Gemini API Key দিন।'
-              : 'Invalid API Key. Please update your Gemini API Key in Settings.'
+        isBadKey: true,
+        res: {
+          status: httpStatus === 500 ? 401 : httpStatus,
+          body: {
+            error:
+              lang === 'bn'
+                ? 'API Key সঠিক নয়। সেটিংস (⚙) থেকে সঠিক Gemini API Key দিন।'
+                : 'Invalid API Key. Please update your Gemini API Key in Settings.'
+          }
         }
       };
     }
@@ -337,12 +331,15 @@ export async function processTradingTalk(
       lower.includes('exceeded')
     ) {
       return {
-        status: 429,
-        body: {
-          error:
-            lang === 'bn'
-              ? 'এই API Key-এর আজকের ফ্রি কোটা (429) শেষ। সেটিংস (⚙) থেকে অন্য Key দিন।'
-              : 'Free quota exceeded (429) for this API Key. Switch key in Settings or try later.'
+        isBadKey: false,
+        res: {
+          status: 429,
+          body: {
+            error:
+              lang === 'bn'
+                ? 'এই API Key-এর আজকের ফ্রি কোটা (429) শেষ। সেটিংস (⚙) থেকে অন্য Key দিন।'
+                : 'Free quota exceeded (429) for this API Key. Switch key in Settings or try later.'
+          }
         }
       };
     }
@@ -358,12 +355,15 @@ export async function processTradingTalk(
 
     if (isTimeout) {
       return {
-        status: lower.includes('abort') || lower.includes('timeout') ? 504 : httpStatus === 502 ? 502 : 503,
-        body: {
-          error:
-            lang === 'bn'
-              ? 'সার্ভারে সাময়িক চাপ বেশি — অনুগ্রহ করে আবার বলুন।'
-              : 'Server busy — please try again.'
+        isBadKey: false,
+        res: {
+          status: lower.includes('abort') || lower.includes('timeout') ? 504 : httpStatus === 502 ? 502 : 503,
+          body: {
+            error:
+              lang === 'bn'
+                ? 'সার্ভারে সাময়িক চাপ বেশি — অনুগ্রহ করে আবার বলুন।'
+                : 'Server busy — please try again.'
+          }
         }
       };
     }
@@ -382,11 +382,14 @@ export async function processTradingTalk(
     }
 
     return {
-      status: httpStatus,
-      body: {
-        error:
-          cleanMsg ||
-          (lang === 'bn' ? 'Gemini সংযোগে সমস্যা হয়েছে — আবার বলুন।' : 'Gemini API request failed.')
+      isBadKey: false,
+      res: {
+        status: httpStatus,
+        body: {
+          error:
+            cleanMsg ||
+            (lang === 'bn' ? 'Gemini সংযোগে সমস্যা হয়েছে — আবার বলুন।' : 'Gemini API request failed.')
+        }
       }
     };
   };
@@ -394,6 +397,7 @@ export async function processTradingTalk(
   let settled = false;
   let hedgeStarted = false;
   let hedgeTimer: ReturnType<typeof setTimeout> | null = null;
+  let deadlineTimer: ReturnType<typeof setTimeout> | null = null;
 
   return new Promise<TradingTalkResult>((resolve) => {
     let lastErr: unknown = null;
@@ -406,6 +410,10 @@ export async function processTradingTalk(
         clearTimeout(hedgeTimer);
         hedgeTimer = null;
       }
+      if (deadlineTimer) {
+        clearTimeout(deadlineTimer);
+        deadlineTimer = null;
+      }
       resolve(res);
     };
 
@@ -413,28 +421,31 @@ export async function processTradingTalk(
       if (settled || hedgeStarted) return;
       hedgeStarted = true;
       pendingCount += 1;
-      callTalkModel('gemini-4-hydrogen', true, 7500)
+      callTalkModel('gemini-4-hydrogen', true, 6500)
         .then(finish)
         .catch((err) => {
           lastErr = err;
           pendingCount -= 1;
           if (pendingCount <= 0 && !settled) {
-            finish(mapTalkError(lastErr));
+            finish(mapTalkError(lastErr).res);
           }
         });
     };
 
-    hedgeTimer = setTimeout(startHedge, 4500);
+    deadlineTimer = setTimeout(() => {
+      finish(mapTalkError(lastErr || new Error('Request timeout after 8.2s')).res);
+    }, 8200);
 
-    callTalkModel('gemini-3.1-flash-lite', false, 9000)
+    hedgeTimer = setTimeout(startHedge, 1400);
+
+    callTalkModel('gemini-3.1-flash-lite', false, 5200)
       .then(finish)
       .catch((err) => {
         lastErr = err;
         pendingCount -= 1;
         const mapped = mapTalkError(err);
-        const isAuthErr = mapped.status === 400 || mapped.status === 401 || mapped.status === 403;
-        if (isAuthErr) {
-          finish(mapped);
+        if (mapped.isBadKey) {
+          finish(mapped.res);
           return;
         }
         if (!hedgeStarted) {
@@ -442,7 +453,7 @@ export async function processTradingTalk(
           return;
         }
         if (pendingCount <= 0 && !settled) {
-          finish(mapped);
+          finish(mapped.res);
         }
       });
   });

@@ -120,28 +120,32 @@ function summarizeMarketInput(payload: TradeAnalyzeRequestBody): string {
 - Scan Timestamp: ${new Date().toISOString()}`;
 }
 
-function mapGeminiError(err: unknown): { status: number; message: string } {
+function mapGeminiError(err: unknown): { status: number; message: string; isBadKey: boolean } {
   const raw = err instanceof Error ? err.message : String(err);
-  const statusMatch = /\b(400|401|403|404|429|500|502|503)\b/.exec(raw);
+  const statusMatch = /\b(400|401|403|404|429|500|502|503|504)\b/.exec(raw);
   const httpStatus = statusMatch ? Number(statusMatch[1]) : 500;
   const lower = raw.toLowerCase();
 
-  if (
+  const isExplicitInvalidKey =
     lower.includes('api_key_invalid') ||
     lower.includes('api key not valid') ||
     lower.includes('invalid api key') ||
+    lower.includes('api key expired') ||
     httpStatus === 401 ||
-    httpStatus === 403
-  ) {
+    (httpStatus === 403 && (lower.includes('key') || lower.includes('permission')));
+
+  if (isExplicitInvalidKey) {
     return {
-      status: httpStatus === 500 ? 400 : httpStatus,
-      message: 'API Key সঠিক নয়। সঠিক Gemini API Key দিয়ে আবার Confirm করুন।'
+      status: httpStatus === 500 ? 401 : httpStatus,
+      message: 'API Key সঠিক নয় বা মেয়াদ শেষ। সঠিক Gemini API Key দিয়ে আবার Confirm করুন।',
+      isBadKey: true
     };
   }
   if (httpStatus === 429 || lower.includes('resource_exhausted') || lower.includes('quota')) {
     return {
       status: 429,
-      message: 'এই API Key-এর কোটা/লিমিট শেষ হয়েছে। একটু পরে বা অন্য Key দিয়ে চেষ্টা করুন।'
+      message: 'এই API Key-এর কোটা/লিমিট শেষ হয়েছে। একটু পরে বা অন্য Key দিয়ে চেষ্টা করুন।',
+      isBadKey: false
     };
   }
   if (
@@ -154,7 +158,8 @@ function mapGeminiError(err: unknown): { status: number; message: string } {
   ) {
     return {
       status: lower.includes('abort') || lower.includes('timeout') ? 504 : httpStatus === 502 ? 502 : 503,
-      message: 'সার্ভারে সাময়িক চাপ বেশি — অনুগ্রহ করে আবার স্ক্যান দিন।'
+      message: 'সার্ভারে সাময়িক চাপ বেশি — অনুগ্রহ করে আবার স্ক্যান দিন।',
+      isBadKey: false
     };
   }
   let cleanMsg = raw;
@@ -169,21 +174,35 @@ function mapGeminiError(err: unknown): { status: number; message: string } {
   if (cleanMsg.length > 140) {
     cleanMsg = cleanMsg.slice(0, 137) + '...';
   }
-  return { status: httpStatus, message: cleanMsg || 'Gemini analysis failed.' };
+  return { status: httpStatus, message: cleanMsg || 'Gemini analysis failed.', isBadKey: false };
+}
+
+function cleanJsonResponseText(raw: string): string {
+  const trimmed = raw.trim();
+  const fenced = /^```(?:json)?\s*([\s\S]*?)\s*```$/i.exec(trimmed);
+  return fenced ? fenced[1].trim() : trimmed;
 }
 
 export async function processTradeAnalyze(
   payload: TradeAnalyzeRequestBody
 ): Promise<TradeAnalyzeResult> {
   const userKey = typeof payload?.apiKey === 'string' ? payload.apiKey.trim() : '';
-  const apiKey = userKey || process.env.GEMINI_API_KEY;
+  const envKey = typeof process.env.GEMINI_API_KEY === 'string' ? process.env.GEMINI_API_KEY.trim() : '';
+  const apiKey = userKey || (envKey && envKey !== 'MY_GEMINI_API_KEY' ? envKey : '');
 
   if (!apiKey || apiKey === 'MY_GEMINI_API_KEY') {
     return {
       status: 400,
       body: {
-        error: 'Gemini API Key দিন এবং Confirm করুন।'
+        error: 'আপনার নিজের Gemini API Key দিন এবং Confirm করুন।'
       }
+    };
+  }
+
+  if (apiKey.length < 16 || /\s/.test(apiKey)) {
+    return {
+      status: 400,
+      body: { error: 'API Key সঠিক নয়। স্পেস ছাড়া সঠিক Gemini API Key দিন।' }
     };
   }
 
@@ -200,22 +219,23 @@ export async function processTradeAnalyze(
   const looksLikeGeminiKey = /^AIza[0-9A-Za-z_-]{20,}$/.test(userKey);
 
   if (mode === 'verify') {
-    if (userKey && (userKey.length < 16 || /\s/.test(userKey))) {
-      return {
-        status: 400,
-        body: { error: 'API Key সঠিক নয়। সঠিক Gemini API Key দিন।' }
-      };
-    }
+    let verifyTimer: ReturnType<typeof setTimeout> | null = null;
     try {
-      await ai.models.list({ config: { pageSize: 1 } });
+      await Promise.race([
+        ai.models.list({ config: { pageSize: 1 } }),
+        new Promise<never>((_, reject) => {
+          verifyTimer = setTimeout(() => reject(new Error('Verification timeout')), 4500);
+        })
+      ]);
       return { status: 200, body: { ok: true } };
     } catch (err) {
       const mapped = mapGeminiError(err);
-      const isBadKey = mapped.status === 400 || mapped.status === 401 || mapped.status === 403;
-      if (!isBadKey && looksLikeGeminiKey) {
+      if (!mapped.isBadKey && looksLikeGeminiKey) {
         return { status: 200, body: { ok: true } };
       }
       return { status: mapped.status, body: { error: mapped.message } };
+    } finally {
+      if (verifyTimer) clearTimeout(verifyTimer);
     }
   }
 
@@ -234,8 +254,8 @@ export async function processTradeAnalyze(
         ...(isHydrogen
           ? { thinkingConfig: { thinkingLevel: ThinkingLevel.LOW } }
           : {
-              temperature: 0.2,
-              maxOutputTokens: 200,
+              temperature: 0.1,
+              maxOutputTokens: 160,
               thinkingConfig: { thinkingLevel: ThinkingLevel.MINIMAL }
             }),
         systemInstruction:
@@ -281,7 +301,7 @@ export async function processTradeAnalyze(
       }
     });
 
-    const rawText = (response.text ?? '').trim();
+    const rawText = cleanJsonResponseText(response.text ?? '');
     if (!rawText) {
       throw new Error('Empty signal response');
     }
@@ -337,6 +357,7 @@ export async function processTradeAnalyze(
   let settled = false;
   let hedgeStarted = false;
   let hedgeTimer: ReturnType<typeof setTimeout> | null = null;
+  let deadlineTimer: ReturnType<typeof setTimeout> | null = null;
 
   return new Promise<TradeAnalyzeResult>((resolve) => {
     let lastErr: unknown = null;
@@ -349,6 +370,10 @@ export async function processTradeAnalyze(
         clearTimeout(hedgeTimer);
         hedgeTimer = null;
       }
+      if (deadlineTimer) {
+        clearTimeout(deadlineTimer);
+        deadlineTimer = null;
+      }
       resolve(res);
     };
 
@@ -356,7 +381,7 @@ export async function processTradeAnalyze(
       if (settled || hedgeStarted) return;
       hedgeStarted = true;
       pendingCount += 1;
-      callAnalyzeModel('gemini-4-hydrogen', true, 7000)
+      callAnalyzeModel('gemini-4-hydrogen', true, 6500)
         .then(finish)
         .catch((err) => {
           lastErr = err;
@@ -368,16 +393,20 @@ export async function processTradeAnalyze(
         });
     };
 
-    hedgeTimer = setTimeout(startHedge, 4500);
+    deadlineTimer = setTimeout(() => {
+      const mapped = mapGeminiError(lastErr || new Error('Request timeout after 8.2s'));
+      finish({ status: mapped.status, body: { error: mapped.message } });
+    }, 8200);
 
-    callAnalyzeModel('gemini-3.1-flash-lite', false, 9000)
+    hedgeTimer = setTimeout(startHedge, 1400);
+
+    callAnalyzeModel('gemini-3.1-flash-lite', false, 5000)
       .then(finish)
       .catch((err) => {
         lastErr = err;
         pendingCount -= 1;
         const mapped = mapGeminiError(err);
-        const isAuthErr = mapped.status === 400 || mapped.status === 401 || mapped.status === 403;
-        if (isAuthErr) {
+        if (mapped.isBadKey) {
           finish({ status: mapped.status, body: { error: mapped.message } });
           return;
         }

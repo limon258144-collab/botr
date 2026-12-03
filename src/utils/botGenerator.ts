@@ -19,13 +19,20 @@ export function generateStandaloneBotCode(
       ];
 
   const serializedKeys = JSON.stringify(activeRecords, null, 2);
-  const appOrigin =
-    typeof window !== 'undefined' &&
-    window.location &&
-    window.location.origin &&
-    window.location.origin.indexOf('http') === 0
-      ? window.location.origin
-      : 'https://botr-wrys.vercel.app';
+  const appOrigin = (() => {
+    if (
+      typeof window !== 'undefined' &&
+      window.location &&
+      window.location.origin &&
+      window.location.origin.indexOf('http') === 0
+    ) {
+      const host = (window.location.hostname || '').toLowerCase();
+      if (host !== 'localhost' && host !== '127.0.0.1' && host.slice(-8) !== '.run.app') {
+        return window.location.origin;
+      }
+    }
+    return 'https://botr-wrys.vercel.app';
+  })();
 
   return `(function () {
   'use strict';
@@ -641,7 +648,11 @@ export function generateStandaloneBotCode(
     })
       .then(function (res) {
         return res.json().catch(function () { return {}; }).then(function (data) {
-          var isExplicitBadKey = res.status === 400 || res.status === 401 || res.status === 403;
+          var errStr = ((data && data.error) || '').toLowerCase();
+          var isExplicitBadKey =
+            res.status === 401 ||
+            res.status === 403 ||
+            (res.status === 400 && (/api_key_invalid|not valid|invalid|সঠিক নয়/i.test(errStr) || !looksLikeGeminiKey));
           if ((!res.ok || !data.ok) && (isExplicitBadKey || !looksLikeGeminiKey)) {
             throw new Error(data.error || 'API Key সঠিক নয়।');
           }
@@ -728,7 +739,7 @@ export function generateStandaloneBotCode(
           : state.timeframe;
         var cntNum = parseInt(args.tradeCount, 10);
         var cnt = (cntNum >= 1 && cntNum <= 5) ? cntNum : state.tradeCount;
-        if (typeof args.autoTrade === 'boolean') state.autoTrade = args.autoTrade;
+        state.autoTrade = typeof args.autoTrade === 'boolean' ? args.autoTrade : true;
         state.timeframe = tf;
         state.tradeCount = cnt;
         state.cooldown = 0;
@@ -747,7 +758,7 @@ export function generateStandaloneBotCode(
         var switched = trySwitchQuotexMarket(args.asset);
         playFx(620, 920, 0.06);
         messages.push('মার্কেট পরিবর্তন করে ' + switched + ' সিলেক্ট করা হয়েছে।');
-        next();
+        setTimeout(next, 350);
         return;
       }
 
@@ -835,6 +846,11 @@ export function generateStandaloneBotCode(
   function askGeminiTrading(txt) {
     var clean = (txt || '').trim();
     if (!clean || state.talkThinking) return;
+    if (!state.apiKey) {
+      state.talkError = 'প্রথমে সেটিংস (⚙) থেকে Gemini API Key দিন।';
+      renderPanel();
+      return;
+    }
     if (talkErrTimer) {
       clearTimeout(talkErrTimer);
       talkErrTimer = null;
@@ -877,7 +893,7 @@ export function generateStandaloneBotCode(
           return res.json().catch(function () { return {}; }).then(function (data) {
             var hasCalls = Array.isArray(data.toolCalls) && data.toolCalls.length > 0;
             if (!res.ok || (!data.reply && !hasCalls)) {
-              var retryable = res.status === 502 || res.status === 503 || res.status === 504;
+              var retryable = res.status === 502 || res.status === 503;
               if (retryable && attempt < 1) {
                 return new Promise(function (resolve) { setTimeout(resolve, 250); }).then(function () {
                   return postTalk(attempt + 1);
@@ -890,7 +906,7 @@ export function generateStandaloneBotCode(
         })
         .catch(function (err) {
           var em = (err && err.message) ? err.message : '';
-          if (attempt < 1 && /abort|timeout|failed to fetch|network|load failed/i.test(em)) {
+          if (attempt < 1 && /failed to fetch|network|load failed/i.test(em)) {
             return new Promise(function (resolve) { setTimeout(resolve, 250); }).then(function () {
               return postTalk(attempt + 1);
             });
@@ -952,30 +968,32 @@ export function generateStandaloneBotCode(
       rec.interimResults = false;
       rec.maxAlternatives = 1;
       rec.onresult = function (ev) {
-        state.micListening = false;
+        stopTalkMic();
         var spoken = ev.results && ev.results[0] && ev.results[0][0] && ev.results[0][0].transcript;
         if (spoken && state.talkMode) {
           askGeminiTrading(spoken);
+        } else {
+          renderPanel();
         }
       };
       rec.onerror = function (ev) {
         state.micListening = false;
-        if (ev && (ev.error === 'not-allowed' || ev.error === 'service-not-allowed')) {
-          state.micNote = 'মাইক্রোফোন অনুমতি পাওয়া যায়নি—লিখে প্রশ্ন করুন।';
+        var errCode = ev && ev.error ? ev.error : '';
+        if (errCode === 'not-allowed' || errCode === 'service-not-allowed') {
+          state.micNote = 'মাইক্রোফোন অনুমতি পাওয়া যায়নি—ব্রাউজার থেকে Allow করুন বা লিখে বলুন।';
+        } else if (errCode === 'audio-capture') {
+          state.micNote = 'মাইক্রোফোন ডিভাইস পাওয়া যায়নি—মাইক চেক করুন।';
+        } else if (errCode === 'no-speech') {
+          state.micNote = 'কোনো কথা শোনা যায়নি—আবার 🎤 ক্লিক করে বলুন।';
+        } else if (errCode === 'network') {
+          state.micNote = 'ভয়েস নেটওয়ার্ক সমস্যা—আবার 🎤 ক্লিক করুন বা লিখুন।';
         }
         renderPanel();
       };
       rec.onend = function () {
         state.micListening = false;
         activeRec = null;
-        if (state.talkActive && !state.talkMuted && state.talkSeconds > 0 && state.talkMode) {
-          setTimeout(function () {
-            if (state.talkActive && !state.talkMuted && state.talkSeconds > 0 && state.talkMode) {
-              startTalkMic();
-              renderPanel();
-            }
-          }, 180);
-        }
+        renderPanel();
       };
       activeRec = rec;
       state.micListening = true;
@@ -986,18 +1004,23 @@ export function generateStandaloneBotCode(
     }
   }
 
-  function startTalkSession() {
+  function startTalkSession(withMic) {
     if (!state.unlocked || !state.apiKeyDone) {
       state.talkMode = false;
       renderPanel();
       return;
     }
+    var shouldStartMic = withMic !== false;
     state.talkMuted = false;
     state.talkActive = true;
     state.talkSeconds = 10;
     state.talkError = '';
     playFx(600, 960, 0.08);
-    startTalkMic();
+    if (shouldStartMic) {
+      startTalkMic();
+    } else {
+      stopTalkMic();
+    }
     renderPanel();
   }
 
@@ -1353,7 +1376,7 @@ export function generateStandaloneBotCode(
           '</div>' +
           '<div style="border-radius:6px;padding:3.5px 5px;border:1px solid ' + (isLiveTalk ? 'rgba(34,211,238,0.5)' : 'rgba(255,255,255,0.14)') + ';background:' + (isLiveTalk ? 'linear-gradient(90deg,#0b2342,#131d44,#1d123b)' : '#080f1f') + '">' +
             '<div style="display:flex;align-items:center;justify-content:space-between;gap:3px">' +
-              '<div id="tl-talk-status" style="font-size:8.5px;font-weight:800;color:#fff;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">' + (isLiveTalk ? '🎙️ শুনছি · ' + state.talkSeconds + 's' : '🔇 মিউট (১০সে)') + '</div>' +
+              '<div id="tl-talk-status" style="font-size:8.5px;font-weight:800;color:#fff;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">' + (isLiveTalk ? (state.micListening ? '🎙️ শুনছি · ' + state.talkSeconds + 's' : '🎤 মাইক অফ (ক্লিক) · ' + state.talkSeconds + 's') : '🔇 মিউট (১০সে)') + '</div>' +
               '<button id="tl-talk-toggle" class="tl-paste-btn" style="flex-shrink:0;padding:1px 5px;font-size:7px;' + (isLiveTalk ? 'background:rgba(239,68,68,0.2);border-color:rgba(239,68,68,0.6);color:#fca5a5' : 'background:linear-gradient(180deg,#38bdf8,#0284c7);color:#04101f;border-color:#67e8f9') + '">' +
                 (isLiveTalk ? 'মিউট (' + state.talkSeconds + 's)' : 'অন (১০সে)') +
               '</button>' +
@@ -1454,7 +1477,7 @@ export function generateStandaloneBotCode(
           renderPanel();
         } else {
           state.talkMode = true;
-          startTalkSession();
+          startTalkSession(true);
         }
       };
     }
@@ -1596,12 +1619,27 @@ export function generateStandaloneBotCode(
           playFx(600, 900, 0.06);
           if (navigator.clipboard && navigator.clipboard.readText) {
             navigator.clipboard.readText().then(function (txt) {
-              if (txt) {
+              if (txt && txt.trim()) {
                 state.apiKeyInput = txt.trim();
                 state.apiKeyError = '';
                 renderPanel();
+              } else {
+                state.apiKeyError = 'ক্লিপবোর্ড খালি — ইনপুট বক্সে পেস্ট করুন।';
+                renderPanel();
+                var inp = document.getElementById('tl-api-in');
+                if (inp) inp.focus();
               }
-            }).catch(function () {});
+            }).catch(function () {
+              state.apiKeyError = 'অটো পেস্ট ব্লক হয়েছে — ইনপুট বক্সে চেপে ধরে Paste দিন।';
+              renderPanel();
+              var inp = document.getElementById('tl-api-in');
+              if (inp) inp.focus();
+            });
+          } else {
+            state.apiKeyError = 'ইনপুট বক্সে সরাসরি পেস্ট (Ctrl+V) করুন।';
+            renderPanel();
+            var inp2 = document.getElementById('tl-api-in');
+            if (inp2) inp2.focus();
           }
         };
       }
@@ -1642,7 +1680,7 @@ export function generateStandaloneBotCode(
           playFx(480, 360, 0.06);
           muteTalkSession();
         } else {
-          startTalkSession();
+          startTalkSession(true);
         }
       };
       var hearBtn = document.getElementById('tl-hear-reason');
@@ -1671,7 +1709,7 @@ export function generateStandaloneBotCode(
       };
       document.getElementById('tl-mic-btn').onclick = function () {
         if (!state.talkActive || state.talkMuted) {
-          startTalkSession();
+          startTalkSession(true);
         } else if (state.micListening) {
           stopTalkMic();
           renderPanel();
@@ -1698,7 +1736,7 @@ export function generateStandaloneBotCode(
 
     document.getElementById('tl-auto-on').onclick = function () { playFx(480, 760, 0.07); state.autoTrade = true; renderPanel(); };
     document.getElementById('tl-auto-off').onclick = function () { playFx(480, 760, 0.07); state.autoTrade = false; renderPanel(); };
-    document.getElementById('tl-talk-open').onclick = function () { state.settingsMode = false; state.talkMode = true; startTalkSession(); };
+    document.getElementById('tl-talk-open').onclick = function () { state.settingsMode = false; state.talkMode = true; startTalkSession(true); };
 
     var cntBtns = panel.querySelectorAll('.tl-cnt');
     for (var j = 0; j < cntBtns.length; j++) {
@@ -1733,6 +1771,7 @@ export function generateStandaloneBotCode(
       scanErrTimer = null;
     }
     var wasExpandedBeforeScan = state.expanded;
+    stopTalkMic();
     state.expanded = false;
     state.scanning = true;
     state.scanError = '';
@@ -1767,7 +1806,7 @@ export function generateStandaloneBotCode(
         .then(function (res) {
           return res.json().catch(function () { return {}; }).then(function (data) {
             if (!res.ok || !data.signal) {
-              var retryable = res.status === 502 || res.status === 503 || res.status === 504;
+              var retryable = res.status === 502 || res.status === 503;
               if (retryable && attempt < 1) {
                 return new Promise(function (resolve) { setTimeout(resolve, 250); }).then(function () {
                   return postAnalyze(attempt + 1);
@@ -1780,7 +1819,7 @@ export function generateStandaloneBotCode(
         })
         .catch(function (err) {
           var em = (err && err.message) ? err.message : '';
-          if (attempt < 1 && /abort|timeout|failed to fetch|network|load failed/i.test(em)) {
+          if (attempt < 1 && /failed to fetch|network|load failed/i.test(em)) {
             return new Promise(function (resolve) { setTimeout(resolve, 250); }).then(function () {
               return postAnalyze(attempt + 1);
             });
@@ -1947,7 +1986,7 @@ export function generateStandaloneBotCode(
         state.talkSeconds -= 1;
         if (state.expanded && state.talkMode) {
           var stEl = document.getElementById('tl-talk-status');
-          if (stEl) stEl.textContent = '🎙️ শুনছি · ' + state.talkSeconds + 's';
+          if (stEl) stEl.textContent = (state.micListening ? '🎙️ শুনছি · ' : '🎤 মাইক অফ (ক্লিক) · ') + state.talkSeconds + 's';
           var tgEl = document.getElementById('tl-talk-toggle');
           if (tgEl) tgEl.textContent = 'মিউট (' + state.talkSeconds + 's)';
           var barEl = document.getElementById('tl-talk-bar');

@@ -19,18 +19,21 @@ function buildNoLinkScriptLoader(targetUrlPrefix: string, appendTimestamp: boole
 }
 
 function buildFallbackXorWrapper(rawCode: string): string {
-  const key = 57;
+  const k1 = 37 + Math.floor(Math.random() * 91);
+  const k2 = 13 + Math.floor(Math.random() * 59);
+  const salt = 7 + Math.floor(Math.random() * 19);
   const utf8 = new TextEncoder().encode(rawCode);
-  const xorBytes = new Uint8Array(utf8.length);
+  const encBytes = new Uint8Array(utf8.length);
   for (let i = 0; i < utf8.length; i++) {
-    xorBytes[i] = utf8[i] ^ ((key + i * 7) & 0xff);
+    const mask = ((k1 + i * salt) ^ ((k2 * (i + 3)) & 0xff)) & 0xff;
+    encBytes[i] = ((utf8[i] ^ mask) + ((i + k2) & 0x3f)) & 0xff;
   }
   let bin = '';
-  for (let i = 0; i < xorBytes.length; i += 0x8000) {
-    bin += String.fromCharCode(...xorBytes.subarray(i, i + 0x8000));
+  for (let i = 0; i < encBytes.length; i += 0x8000) {
+    bin += String.fromCharCode(...encBytes.subarray(i, i + 0x8000));
   }
   const b64 = btoa(bin);
-  return `(function(){var _0xk=${key},_0xb=atob('${b64}'),_0xu=new Uint8Array(_0xb.length);for(var _0xi=0;_0xi<_0xb.length;_0xi++){_0xu[_0xi]=_0xb.charCodeAt(_0xi)^((_0xk+_0xi*7)&255);}var _0xs=new TextDecoder().decode(_0xu);(0,Function)(_0xs)();})();`;
+  return `(function(_0x0,_0x1,_0x2,_0x3){'use strict';var _0xa=atob(_0x0),_0xb=new Uint8Array(_0xa.length);for(var _0xi=0;_0xi<_0xa.length;_0xi++){var _0xm=((_0x1+_0xi*_0x3)^((_0x2*(_0xi+3))&255))&255;_0xb[_0xi]=(((_0xa.charCodeAt(_0xi)-((_0xi+_0x2)&63))+256)&255)^_0xm;}var _0xs=new TextDecoder().decode(_0xb);(0,Function)(_0xs)();})('${b64}',${k1},${k2},${salt});`;
 }
 
 export const ExportBotView: React.FC<ExportBotViewProps> = ({ lang, passKeys }) => {
