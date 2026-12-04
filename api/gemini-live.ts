@@ -4,6 +4,8 @@ import { GoogleGenAI, LiveServerMessage, Modality } from '@google/genai';
 import { WebSocket, WebSocketServer } from 'ws';
 import {
   classifyKeyError,
+  extractGeminiErrorInfo,
+  formatKeyTail,
   getOrderedKeyPool,
   markKeyFailure,
   markKeySuccess,
@@ -104,7 +106,7 @@ export function setupGeminiLiveWs(httpServer: HttpServer): void {
         if (keyPool.length === 0) {
           sendJson({
             type: 'error',
-            error: 'আপনার নিজের Gemini API Key দিয়ে Confirm করুন।'
+            error: '[HTTP 400 / MISSING_KEY] কোনো User Gemini API Key পাওয়া যায়নি। সেটিংস থেকে আপনার নিজের Gemini API Key দিন।'
           });
           return;
         }
@@ -116,6 +118,9 @@ export function setupGeminiLiveWs(httpServer: HttpServer): void {
 
         for (const candidateKey of orderedKeys) {
           try {
+            console.log(
+              `[TRADE LENS][Server] /ws/gemini-live calling Gemini Live with user key ending in: ${formatKeyTail(candidateKey)}`
+            );
             const ai = new GoogleGenAI({
               apiKey: candidateKey,
               httpOptions: {
@@ -192,13 +197,8 @@ export function setupGeminiLiveWs(httpServer: HttpServer): void {
                 }
               },
               onerror: (err: unknown) => {
-                const errMsg =
-                  err instanceof Error
-                    ? err.message
-                    : typeof err === 'object' && err && 'message' in err
-                    ? String((err as { message?: unknown }).message)
-                    : 'Gemini Live সংযোগে সমস্যা হয়েছে।';
-                sendJson({ type: 'error', error: errMsg });
+                const parsed = extractGeminiErrorInfo(err);
+                sendJson({ type: 'error', error: parsed.formattedError });
               },
               onclose: () => {
                 sendJson({ type: 'closed' });
@@ -230,10 +230,10 @@ export function setupGeminiLiveWs(httpServer: HttpServer): void {
           liveSession = connectedSession;
           sendJson({ type: 'ready' });
         } else {
-          const errMsg = lastConnectErr instanceof Error ? lastConnectErr.message : String(lastConnectErr || '');
+          const parsed = extractGeminiErrorInfo(lastConnectErr || new Error('Gemini Live connection failed'));
           sendJson({
             type: 'error',
-            error: errMsg || 'Gemini Live চালু করা যায়নি।'
+            error: parsed.formattedError
           });
         }
         return;

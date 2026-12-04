@@ -119,3 +119,50 @@ export function maskApiKeyDisplay(rawKey: string): { masked: string; count: numb
       : `•••${first.slice(-4)}`;
   return { masked, count };
 }
+
+export function formatKeyTails(rawKey?: string | null): string {
+  const parts = (rawKey || '')
+    .split(/[\s,;]+/)
+    .map((k) => k.trim())
+    .filter(Boolean);
+  if (parts.length === 0) return 'NONE';
+  return parts.map((k) => `...${k.slice(-4)}`).join(', ');
+}
+
+export function formatClientErrorMessage(err: unknown): string {
+  const raw = err instanceof Error ? err.message : String(err || 'Unknown error');
+  const trimmed = raw.trim();
+  if (!trimmed) return '[HTTP 500] Unknown error';
+  if (/^\[(?:HTTP|NETWORK_ERROR|CLIENT_ERROR|TIMEOUT)/i.test(trimmed)) {
+    return trimmed;
+  }
+
+  const firstBrace = trimmed.indexOf('{');
+  const lastBrace = trimmed.lastIndexOf('}');
+  if (firstBrace !== -1 && lastBrace > firstBrace) {
+    try {
+      const parsed = JSON.parse(trimmed.slice(firstBrace, lastBrace + 1)) as {
+        error?: { code?: unknown; status?: unknown; message?: unknown };
+        code?: unknown;
+        status?: unknown;
+        message?: unknown;
+      };
+      const code = parsed?.error?.code ?? parsed?.code;
+      const status = parsed?.error?.status ?? parsed?.status;
+      const msg = parsed?.error?.message ?? parsed?.message;
+      if (typeof msg === 'string' && msg.trim()) {
+        const label = [code ? `HTTP ${code}` : '', typeof status === 'string' ? status : '']
+          .filter(Boolean)
+          .join(' / ');
+        return label ? `[${label}] ${msg.trim()}` : msg.trim();
+      }
+    } catch {
+      // Keep raw string
+    }
+  }
+
+  if (err instanceof TypeError || /failed to fetch|networkerror|load failed/i.test(trimmed)) {
+    return `[NETWORK_ERROR] ${trimmed}`;
+  }
+  return trimmed.length > 260 ? `${trimmed.slice(0, 257)}...` : trimmed;
+}

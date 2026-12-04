@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Language, TradeAnalysisContext } from '../types/trading';
+import { formatKeyTails } from '../utils/apiKeyHistory';
 
 export type GeminiLiveStatus = 'idle' | 'connecting' | 'live' | 'fallback' | 'error';
 
@@ -322,6 +323,16 @@ export function useGeminiLive({
 
   const startLive = useCallback((withMic = true) => {
     stopLive();
+    const activeTokens = (apiKeyRef.current || '')
+      .split(/[\s,;]+/)
+      .map((k) => k.trim())
+      .filter(Boolean);
+    if (activeTokens.length === 0) {
+      setLiveError('[HTTP 400 / MISSING_KEY] কোনো User Gemini API Key পাওয়া যায়নি। সেটিংস থেকে আপনার নিজের Key দিন।');
+      setLiveStatus('error');
+      return;
+    }
+
     activeRef.current = true;
     readyRef.current = false;
     pendingMicStartRef.current = Boolean(withMic);
@@ -363,6 +374,10 @@ export function useGeminiLive({
         ws.close();
         return;
       }
+      console.log(
+        '[TRADE LENS][Client] /ws/gemini-live calling Gemini with user key ending in:',
+        formatKeyTails(apiKeyRef.current)
+      );
       ws.send(
         JSON.stringify({
           type: 'start',
@@ -449,12 +464,17 @@ export function useGeminiLive({
 
       if (msg.type === 'error') {
         clearConnectTimer();
-        const errText = msg.error || 'Gemini Live error';
+        const errText = msg.error || '[HTTP 500] Gemini Live error';
+        console.warn('[TRADE LENS][Client] /ws/gemini-live error:', errText);
         const lowerErr = errText.toLowerCase();
         const isKeyOrQuotaError =
           lowerErr.includes('api_key_invalid') ||
           lowerErr.includes('api key not valid') ||
           lowerErr.includes('invalid api key') ||
+          lowerErr.includes('unauthenticated') ||
+          lowerErr.includes('permission_denied') ||
+          lowerErr.includes('missing_key') ||
+          lowerErr.includes('400') ||
           lowerErr.includes('401') ||
           lowerErr.includes('403') ||
           lowerErr.includes('429') ||

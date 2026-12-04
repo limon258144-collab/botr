@@ -33,23 +33,142 @@ export function looksLikeGeminiKey(key: string): boolean {
   return /^(?:AIza|AQ\.)[0-9A-Za-z._-]{20,}$/.test(key.trim());
 }
 
-export function getServerEnvGeminiKeys(): string[] {
-  return parseGeminiKeyList(
-    process.env.GEMINI_API_KEYS,
-    process.env.GEMINI_API_KEY
-  );
+export function formatKeyTail(key?: string | null): string {
+  const clean = (key || '').trim();
+  if (!clean) return 'NONE';
+  return `...${clean.slice(-4)}`;
 }
 
+// Strict user-only mode: never read server process.env Gemini keys or fall back to a default key.
 export function resolveKeyPool(
   clientApiKey?: string | null,
   clientApiKeys?: string[] | null
 ): string[] {
-  return parseGeminiKeyList(
-    clientApiKey,
-    clientApiKeys,
-    process.env.GEMINI_API_KEYS,
-    process.env.GEMINI_API_KEY
-  );
+  return parseGeminiKeyList(clientApiKey, clientApiKeys);
+}
+
+export interface ParsedGeminiError {
+  httpStatus: number;
+  errorCode: string;
+  rawMessage: string;
+  formattedError: string;
+  isBadKey: boolean;
+  isRateLimit: boolean;
+  isTimeout: boolean;
+}
+
+export function extractGeminiErrorInfo(err: unknown): ParsedGeminiError {
+  const raw = err instanceof Error ? err.message : String(err || 'Unknown error');
+  const errObj = err && typeof err === 'object' ? (err as Record<string, unknown>) : null;
+
+  let jsonCode: number | null = null;
+  let jsonStatus = '';
+  let jsonMsg = '';
+
+  const firstBrace = raw.indexOf('{');
+  const lastBrace = raw.lastIndexOf('}');
+  if (firstBrace !== -1 && lastBrace > firstBrace) {
+    try {
+      const parsed = JSON.parse(raw.slice(firstBrace, lastBrace + 1)) as {
+        error?: { code?: unknown; status?: unknown; message?: unknown };
+        code?: unknown;
+        status?: unknown;
+        message?: unknown;
+      };
+      const codeVal = Number(parsed?.error?.code ?? parsed?.code);
+      if (Number.isFinite(codeVal) && codeVal >= 400 && codeVal <= 599) {
+        jsonCode = codeVal;
+      }
+      const statusVal = parsed?.error?.status ?? parsed?.status;
+      if (typeof statusVal === 'string' && statusVal.trim()) {
+        jsonStatus = statusVal.trim();
+      }
+      const msgVal = parsed?.error?.message ?? parsed?.message;
+      if (typeof msgVal === 'string' && msgVal.trim()) {
+        jsonMsg = msgVal.trim();
+      }
+    } catch {
+      // Non-JSON error body; keep raw string
+    }
+  }
+
+  const propStatus = Number(errObj?.status ?? errObj?.code);
+  const regexMatch = /\b(400|401|403|404|408|429|500|502|503|504)\b/.exec(raw);
+  const lower = `${jsonStatus} ${jsonMsg} ${raw}`.toLowerCase();
+
+  const isTimeout =
+    (err instanceof Error && /abort|timeout/i.test(`${err.name} ${err.message}`)) ||
+    jsonStatus === 'DEADLINE_EXCEEDED' ||
+    lower.includes('timeout') ||
+    lower.includes('timed out') ||
+    lower.includes('deadline exceeded') ||
+    lower.includes('aborted');
+
+  let httpStatus = 500;
+  if (jsonCode !== null) {
+    httpStatus = jsonCode;
+  } else if (Number.isFinite(propStatus) && propStatus >= 400 && propStatus <= 599) {
+    httpStatus = propStatus;
+  } else if (regexMatch) {
+    httpStatus = Number(regexMatch[1]);
+  } else if (isTimeout) {
+    httpStatus = 504;
+  }
+
+  const isBadKey =
+    jsonStatus === 'UNAUTHENTICATED' ||
+    lower.includes('api_key_invalid') ||
+    lower.includes('api key not valid') ||
+    lower.includes('invalid api key') ||
+    lower.includes('api key expired') ||
+    httpStatus === 401 ||
+    (httpStatus === 403 &&
+      (lower.includes('key') ||
+        lower.includes('permission') ||
+        jsonStatus === 'PERMISSION_DENIED'));
+
+  const isRateLimit =
+    httpStatus === 429 ||
+    jsonStatus === 'RESOURCE_EXHAUSTED' ||
+    lower.includes('resource_exhausted') ||
+    lower.includes('quota') ||
+    lower.includes('rate limit') ||
+    lower.includes('rate-limit') ||
+    lower.includes('too many requests');
+
+  let errorCode = jsonStatus;
+  if (!errorCode) {
+    if (lower.includes('api_key_invalid')) errorCode = 'API_KEY_INVALID';
+    else if (isTimeout) errorCode = 'TIMEOUT';
+    else if (isRateLimit) errorCode = 'RESOURCE_EXHAUSTED';
+    else errorCode = `HTTP_${httpStatus}`;
+  }
+
+  let cleanMessage = (jsonMsg || raw)
+    .replace(/^ApiError:\s*/i, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (cleanMessage.length > 260) {
+    cleanMessage = `${cleanMessage.slice(0, 257)}...`;
+  }
+  if (!cleanMessage) {
+    cleanMessage = 'Unknown Gemini API error';
+  }
+
+  const codeLabel =
+    errorCode && errorCode !== `HTTP_${httpStatus}`
+      ? `HTTP ${httpStatus} / ${errorCode}`
+      : `HTTP ${httpStatus}`;
+
+  return {
+    httpStatus,
+    errorCode,
+    rawMessage: cleanMessage,
+    formattedError: `[${codeLabel}] ${cleanMessage}`,
+    isBadKey,
+    isRateLimit,
+    isTimeout
+  };
 }
 
 interface KeyCooldownState {
@@ -110,32 +229,9 @@ export function markKeyFailure(
 export function classifyKeyError(
   err: unknown
 ): 'rate_limit' | 'invalid_key' | 'other' {
-  const raw = err instanceof Error ? err.message : String(err);
-  const lower = raw.toLowerCase();
-  const statusMatch = /\b(400|401|403|404|429|500|502|503|504)\b/.exec(raw);
-  const status = statusMatch ? Number(statusMatch[1]) : 500;
-
-  if (
-    lower.includes('api_key_invalid') ||
-    lower.includes('api key not valid') ||
-    lower.includes('invalid api key') ||
-    lower.includes('api key expired') ||
-    status === 401 ||
-    (status === 403 && (lower.includes('key') || lower.includes('permission')))
-  ) {
-    return 'invalid_key';
-  }
-
-  if (
-    status === 429 ||
-    lower.includes('resource_exhausted') ||
-    lower.includes('quota') ||
-    lower.includes('rate-limit') ||
-    lower.includes('exceeded')
-  ) {
-    return 'rate_limit';
-  }
-
+  const info = extractGeminiErrorInfo(err);
+  if (info.isBadKey) return 'invalid_key';
+  if (info.isRateLimit) return 'rate_limit';
   return 'other';
 }
 
@@ -147,18 +243,20 @@ export function classifyStatusFailure(
   if (
     status === 401 ||
     status === 403 ||
-    lower.includes('api key') ||
-    lower.includes('সঠিক নয়') ||
-    lower.includes('invalid')
+    lower.includes('api_key_invalid') ||
+    lower.includes('unauthenticated') ||
+    lower.includes('permission_denied') ||
+    lower.includes('api key not valid') ||
+    lower.includes('invalid api key')
   ) {
     return 'invalid_key';
   }
   if (
     status === 429 ||
-    lower.includes('429') ||
-    lower.includes('কোটা') ||
+    lower.includes('resource_exhausted') ||
     lower.includes('quota') ||
-    lower.includes('rate')
+    lower.includes('rate limit') ||
+    lower.includes('rate-limit')
   ) {
     return 'rate_limit';
   }

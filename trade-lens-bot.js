@@ -14,7 +14,7 @@
   var PASSKEYS = [
   {
     "key": "12345678910111213141516171820",
-    "expiresAt": 1796390642605,
+    "expiresAt": 1796471951333,
     "label": "Default 24h Key"
   }
 ];
@@ -644,6 +644,24 @@
     return { masked: masked, count: valid.length };
   }
 
+  function formatKeyTails(rawKey) {
+    var parts = (rawKey || '').split(/[\s,;]+/);
+    var out = [];
+    for (var i = 0; i < parts.length; i++) {
+      var p = (parts[i] || '').trim();
+      if (p) out.push('...' + p.slice(-4));
+    }
+    return out.length ? out.join(', ') : 'NONE';
+  }
+
+  function escHtml(val) {
+    return (val || '').toString()
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;');
+  }
+
   function restoreApiKey() {
     try {
       var saved = (localStorage.getItem(API_KEY_STORAGE) || '').trim();
@@ -668,26 +686,6 @@
   var ORB_IMG_HTML = '<img src="' + LOGO_URL + '" alt="TRADE LENS" draggable="false" style="position:relative;z-index:2;width:54px;height:54px;border-radius:9999px;object-fit:cover;pointer-events:none"/>';
   var HEADER_LOGO_HTML = '<img src="' + LOGO_URL + '" alt="TL" draggable="false" style="position:relative;z-index:2;width:34px;height:34px;border-radius:8px;object-fit:cover;pointer-events:none"/>';
 
-  (function checkServerKeyStatus() {
-    fetch(ANALYZE_API_URL, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ mode: 'status' })
-    })
-      .then(function (res) { return res.json().catch(function () { return {}; }); })
-      .then(function (data) {
-        if (data && data.serverConfigured && data.keyCount > 0) {
-          state.serverConfigured = true;
-          state.serverKeyCount = data.keyCount;
-          if (!state.apiKey) {
-            state.apiKeyDone = true;
-          }
-          renderPanel();
-        }
-      })
-      .catch(function () {});
-  })();
-
   function verifyAndSaveApiKey(rawKey) {
     var rawParts = (rawKey || '').split(/[\s,;]+/);
     var uniqueTokens = [];
@@ -710,13 +708,6 @@
       }
     }
     if (state.apiKeyVerifying) return;
-    var looksLikeGeminiKey = true;
-    for (var gIdx = 0; gIdx < uniqueTokens.length; gIdx++) {
-      if (!/^(?:AIza|AQ\.)[0-9A-Za-z._-]{20,}$/.test(uniqueTokens[gIdx])) {
-        looksLikeGeminiKey = false;
-        break;
-      }
-    }
 
     function commitApiKey() {
       try {
@@ -740,6 +731,7 @@
     state.scanError = '';
     renderPanel();
 
+    console.log('[TRADE LENS][Widget] /api/trade-analyze (verify) calling Gemini with user key ending in:', formatKeyTails(trimmed));
     fetch(ANALYZE_API_URL, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -747,24 +739,14 @@
     })
       .then(function (res) {
         return res.json().catch(function () { return {}; }).then(function (data) {
-          var errStr = ((data && data.error) || '').toLowerCase();
-          var isExplicitBadKey =
-            res.status === 401 ||
-            res.status === 403 ||
-            (res.status === 400 && (/api_key_invalid|not valid|invalid|সঠিক নয়/i.test(errStr) || !looksLikeGeminiKey));
-          if ((!res.ok || !data.ok) && (isExplicitBadKey || !looksLikeGeminiKey)) {
-            throw new Error(data.error || 'API Key সঠিক নয়।');
+          if (!res.ok || !data.ok) {
+            throw new Error(normalizeWidgetError(data.error, '[HTTP ' + res.status + '] API Key verification failed.'));
           }
           commitApiKey();
         });
       })
       .catch(function (err) {
-        var msg = (err && err.message) ? err.message : 'API Key যাচাই করা যায়নি।';
-        var isNetworkErr = /failed to fetch|network|load failed/i.test(msg);
-        if (isNetworkErr && looksLikeGeminiKey) {
-          commitApiKey();
-          return;
-        }
+        var msg = normalizeWidgetError(err && err.message, '[NETWORK_ERROR] API Key verification failed.');
         state.apiKeyVerifying = false;
         state.apiKeyError = msg;
         playFx(240, 160, 0.12);
@@ -919,34 +901,35 @@
   function normalizeWidgetError(raw, fallbackMsg) {
     var msg = (raw || '').toString().trim();
     if (!msg) return fallbackMsg;
-    if (/api_key_invalid|api key not valid|invalid api key|(401|403)/i.test(msg)) {
-      return 'API Key সঠিক নয়। সেটিংস (⚙) থেকে সঠিক Key দিন।';
+    if (/^\[(?:HTTP|NETWORK_ERROR|CLIENT_ERROR|TIMEOUT)/i.test(msg)) {
+      return msg.length > 240 ? msg.slice(0, 237) + '...' : msg;
     }
-    if (/429|resource_exhausted|quota|rate-limit|exceeded/i.test(msg)) {
-      return 'এই API Key-এর আজকের ফ্রি কোটা (429) শেষ। অন্য Key দিন।';
-    }
-    if (/abort|timeout|timed out|504|gateway/i.test(msg)) {
-      return 'সার্ভারে সাময়িক চাপ বেশি — অনুগ্রহ করে আবার চেষ্টা করুন।';
-    }
-    if (/failed to fetch|network|load failed/i.test(msg)) {
-      return 'নেটওয়ার্ক সংযোগে সমস্যা — আবার চেষ্টা করুন।';
-    }
-    if (msg.charAt(0) === '{') {
+    var fb = msg.indexOf('{');
+    var lb = msg.lastIndexOf('}');
+    if (fb !== -1 && lb > fb) {
       try {
-        var parsed = JSON.parse(msg);
-        var inner = (parsed && parsed.error && parsed.error.message) || (parsed && parsed.message) || '';
-        if (inner) return normalizeWidgetError(inner, fallbackMsg);
+        var parsed = JSON.parse(msg.slice(fb, lb + 1));
+        var innerCode = (parsed && parsed.error && parsed.error.code) || (parsed && parsed.code);
+        var innerStatus = (parsed && parsed.error && parsed.error.status) || (parsed && parsed.status);
+        var innerMsg = (parsed && parsed.error && parsed.error.message) || (parsed && parsed.message) || '';
+        if (innerMsg) {
+          var lbl = (innerCode ? 'HTTP ' + innerCode : '') + (innerCode && innerStatus ? ' / ' : '') + (innerStatus || '');
+          var out = lbl ? '[' + lbl + '] ' + innerMsg : innerMsg;
+          return out.length > 240 ? out.slice(0, 237) + '...' : out;
+        }
       } catch (e) {}
-      return fallbackMsg;
     }
-    return msg.length > 120 ? msg.slice(0, 117) + '...' : msg;
+    if (/failed to fetch|networkerror|load failed/i.test(msg)) {
+      return '[NETWORK_ERROR] ' + msg;
+    }
+    return msg.length > 240 ? msg.slice(0, 237) + '...' : msg;
   }
 
   function askGeminiTrading(txt) {
     var clean = (txt || '').trim();
     if (!clean || state.talkThinking) return;
-    if (!state.apiKey && !state.serverConfigured) {
-      state.talkError = 'প্রথমে সেটিংস (⚙) থেকে Gemini API Key দিন।';
+    if (!state.apiKey) {
+      state.talkError = '[HTTP 400 / MISSING_KEY] প্রথমে সেটিংস (⚙) থেকে আপনার নিজের Gemini API Key দিন।';
       renderPanel();
       return;
     }
@@ -970,7 +953,7 @@
     });
     var payloadStr = JSON.stringify({
       message: clean,
-      apiKey: state.apiKey || undefined,
+      apiKey: state.apiKey,
       lang: 'bn',
       lastTrade: state.lastTrade,
       currentState: {
@@ -983,6 +966,7 @@
     });
 
     function postTalk(attempt) {
+      console.log('[TRADE LENS][Widget] /api/trading-talk calling Gemini with user key ending in:', formatKeyTails(state.apiKey));
       return fetch(TALK_API_URL, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -1446,7 +1430,7 @@
               '<input id="tl-api-in" class="tl-key-in" style="height:22px;text-align:left;font-size:8.5px;padding:0 5px" type="text" value="' + (state.apiKeyInput || '').replace(/"/g, '&quot;') + '" placeholder="AIzaSy... / AQ...."/>' +
               '<button id="tl-api-confirm" class="tl-paste-btn" style="height:22px;padding:0 6px;background:linear-gradient(180deg,#4be8ff,#0ea5e9);color:#04101f;border-color:#67e8f9;font-weight:900" ' + (state.apiKeyVerifying ? 'disabled' : '') + '>' + (state.apiKeyVerifying ? '...' : 'Confirm') + '</button>' +
             '</div>' +
-            (state.apiKeyError ? '<div style="font-size:7.5px;font-weight:700;color:#ef4444;margin-top:3px">' + state.apiKeyError + '</div>' : '') +
+            (state.apiKeyError ? '<div style="font-size:7.5px;font-weight:700;color:#ef4444;margin-top:3px;word-break:break-word">' + escHtml(state.apiKeyError) + '</div>' : '') +
           '</div>';
 
       var historyHtml = '';
@@ -1459,7 +1443,7 @@
           histRows +=
             '<div style="display:flex;align-items:center;justify-content:space-between;gap:4px;border-radius:5px;border:1px solid ' + (isCurr ? 'rgba(16,185,129,0.5)' : 'rgba(255,255,255,0.1)') + ';background:' + (isCurr ? 'rgba(6,33,28,0.8)' : '#091326') + ';padding:3px 4.5px">' +
               '<div style="display:flex;align-items:center;gap:3px;min-width:0;overflow:hidden">' +
-                '<span style="font-family:monospace;font-size:7.5px;color:#e2e8f0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">' + mInfo.masked + '</span>' +
+                '<span style="font-family:monospace;font-size:7.5px;color:#e2e8f0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">' + escHtml(mInfo.masked) + '</span>' +
                 (mInfo.count > 1 ? '<span style="flex-shrink:0;border-radius:3px;background:rgba(255,255,255,0.1);padding:0 3px;font-family:monospace;font-size:6.5px;color:#67e8f9">' + mInfo.count + 'x</span>' : '') +
               '</div>' +
               '<div style="display:flex;align-items:center;gap:3px;flex-shrink:0">' +
@@ -1517,11 +1501,11 @@
             '</div>' +
           '</div>' +
           (latestCaption
-            ? '<div id="tl-chat-box" style="max-height:32px;overflow-y:auto;padding:3px 5px;border-radius:6px;background:#060c19;border:1px solid rgba(34,211,238,0.26);font-size:8.5px;line-height:1.25;color:' + (state.talkThinking ? '#67e8f9' : '#f1f5f9') + '">' + latestCaption + '</div>'
+            ? '<div id="tl-chat-box" style="max-height:32px;overflow-y:auto;padding:3px 5px;border-radius:6px;background:#060c19;border:1px solid rgba(34,211,238,0.26);font-size:8.5px;line-height:1.25;color:' + (state.talkThinking ? '#67e8f9' : '#f1f5f9') + '">' + escHtml(latestCaption) + '</div>'
             : '') +
           (state.talkError
             ? '<div style="border-radius:6px;border:1px solid rgba(239,68,68,0.45);background:rgba(239,68,68,0.14);padding:3px 5px;font-size:7.5px;font-weight:700;color:#fecaca;text-align:center;word-break:break-word;line-height:1.3">' +
-                state.talkError +
+                escHtml(state.talkError) +
                 ' <button id="tl-talk-open-settings" style="margin-left:3px;border:none;background:rgba(34,211,238,0.22);color:#67e8f9;border-radius:4px;padding:1px 4px;font-size:7px;font-weight:800;cursor:pointer">⚙ Key বদলান</button>' +
               '</div>'
             : '') +
@@ -1542,8 +1526,8 @@
           gateCardHtml +
           (state.scanError
             ? '<div style="border-radius:6px;border:1px solid rgba(239,68,68,0.45);background:rgba(239,68,68,0.14);padding:3px 5px;font-size:7.5px;font-weight:700;color:#fecaca;text-align:center;word-break:break-word;line-height:1.3">' +
-                state.scanError +
-                ((!state.apiKeyDone || /Key|কোটা|429/i.test(state.scanError)) ? ' <button id="tl-open-settings-err" style="margin-left:3px;border:none;background:rgba(34,211,238,0.2);color:#67e8f9;border-radius:4px;padding:1px 4px;font-size:7px;font-weight:800;cursor:pointer">⚙ API দিন</button>' : '') +
+                escHtml(state.scanError) +
+                ((!state.apiKeyDone || /Key|401|403|429|RESOURCE_EXHAUSTED|INVALID_ARGUMENT|PERMISSION_DENIED|MISSING_KEY/i.test(state.scanError)) ? ' <button id="tl-open-settings-err" style="margin-left:3px;border:none;background:rgba(34,211,238,0.2);color:#67e8f9;border-radius:4px;padding:1px 4px;font-size:7px;font-weight:800;cursor:pointer">⚙ API দিন</button>' : '') +
               '</div>'
             : '') +
           '<div style="display:grid;grid-template-columns:1fr 1fr;gap:2.5px;background:#081124;border:1px solid rgba(56,189,248,0.22);border-radius:6px;padding:2px;box-shadow:inset 0 2px 5px rgba(0,0,0,0.75)">' +
@@ -1714,8 +1698,8 @@
           try { localStorage.removeItem(API_KEY_STORAGE); } catch (e) {}
           state.apiKey = '';
           state.apiKeyInput = '';
-          state.apiKeyDone = !!state.serverConfigured;
-          state.apiKeyEditing = !state.serverConfigured;
+          state.apiKeyDone = false;
+          state.apiKeyEditing = true;
           state.settingsMode = false;
           state.talkMode = false;
           state.apiKeyError = '';
@@ -1815,8 +1799,8 @@
             try { localStorage.removeItem(API_KEY_STORAGE); } catch (e) {}
             state.apiKey = '';
             state.apiKeyInput = '';
-            state.apiKeyDone = !!state.serverConfigured;
-            state.apiKeyEditing = !state.serverConfigured;
+            state.apiKeyDone = false;
+            state.apiKeyEditing = true;
             state.talkMode = false;
           }
           renderPanel();
@@ -1932,11 +1916,12 @@
   var scanErrTimer = null;
 
   function runScan(tf, count, onDone, silentVoice) {
-    if (!state.unlocked || !state.apiKeyDone) {
+    if (!state.unlocked || !state.apiKey) {
+      state.apiKeyDone = false;
       state.expanded = true;
       state.settingsMode = false;
       renderPanel();
-      if (typeof onDone === 'function') onDone(new Error('API key missing'));
+      if (typeof onDone === 'function') onDone(new Error('[HTTP 400 / MISSING_KEY] API key missing'));
       return;
     }
     if (scanErrTimer) {
@@ -1961,7 +1946,7 @@
     var priceText = detectQuotexPriceText();
     var payloadStr = JSON.stringify({
       mode: 'analyze',
-      apiKey: state.apiKey || undefined,
+      apiKey: state.apiKey,
       lang: 'bn',
       asset: assetName,
       timeframe: tf,
@@ -1971,6 +1956,7 @@
     });
 
     function postAnalyze(attempt) {
+      console.log('[TRADE LENS][Widget] /api/trade-analyze (analyze) calling Gemini with user key ending in:', formatKeyTails(state.apiKey));
       return fetch(ANALYZE_API_URL, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },

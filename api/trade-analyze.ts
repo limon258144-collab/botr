@@ -2,9 +2,9 @@ import 'dotenv/config';
 import { GoogleGenAI, ThinkingLevel, Type } from '@google/genai';
 import {
   classifyStatusFailure,
+  extractGeminiErrorInfo,
+  formatKeyTail,
   getOrderedKeyPool,
-  getServerEnvGeminiKeys,
-  looksLikeGeminiKey,
   markKeyFailure,
   markKeySuccess,
   parseGeminiKeyList,
@@ -134,60 +134,12 @@ function summarizeMarketInput(payload: TradeAnalyzeRequestBody): string {
 }
 
 function mapGeminiError(err: unknown): { status: number; message: string; isBadKey: boolean } {
-  const raw = err instanceof Error ? err.message : String(err);
-  const statusMatch = /\b(400|401|403|404|429|500|502|503|504)\b/.exec(raw);
-  const httpStatus = statusMatch ? Number(statusMatch[1]) : 500;
-  const lower = raw.toLowerCase();
-
-  const isExplicitInvalidKey =
-    lower.includes('api_key_invalid') ||
-    lower.includes('api key not valid') ||
-    lower.includes('invalid api key') ||
-    lower.includes('api key expired') ||
-    httpStatus === 401 ||
-    (httpStatus === 403 && (lower.includes('key') || lower.includes('permission')));
-
-  if (isExplicitInvalidKey) {
-    return {
-      status: httpStatus === 500 ? 401 : httpStatus,
-      message: 'API Key সঠিক নয় বা মেয়াদ শেষ। সঠিক Gemini API Key দিয়ে আবার Confirm করুন।',
-      isBadKey: true
-    };
-  }
-  if (httpStatus === 429 || lower.includes('resource_exhausted') || lower.includes('quota')) {
-    return {
-      status: 429,
-      message: 'এই API Key-এর কোটা/লিমিট শেষ হয়েছে। একটু পরে বা অন্য Key দিয়ে চেষ্টা করুন।',
-      isBadKey: false
-    };
-  }
-  if (
-    lower.includes('abort') ||
-    lower.includes('timeout') ||
-    httpStatus === 502 ||
-    httpStatus === 503 ||
-    httpStatus === 504 ||
-    lower.includes('unavailable')
-  ) {
-    return {
-      status: lower.includes('abort') || lower.includes('timeout') ? 504 : httpStatus === 502 ? 502 : 503,
-      message: 'সার্ভারে সাময়িক চাপ বেশি — অনুগ্রহ করে আবার স্ক্যান দিন।',
-      isBadKey: false
-    };
-  }
-  let cleanMsg = raw;
-  if (raw.trim().startsWith('{')) {
-    try {
-      const parsedErr = JSON.parse(raw) as { error?: { message?: string }; message?: string };
-      cleanMsg = parsedErr?.error?.message || parsedErr?.message || raw;
-    } catch {
-      cleanMsg = raw;
-    }
-  }
-  if (cleanMsg.length > 140) {
-    cleanMsg = cleanMsg.slice(0, 137) + '...';
-  }
-  return { status: httpStatus, message: cleanMsg || 'Gemini analysis failed.', isBadKey: false };
+  const parsed = extractGeminiErrorInfo(err);
+  return {
+    status: parsed.httpStatus,
+    message: parsed.formattedError,
+    isBadKey: parsed.isBadKey
+  };
 }
 
 function cleanJsonResponseText(raw: string): string {
@@ -206,14 +158,13 @@ export async function processTradeAnalyze(
       ? 'status'
       : 'analyze';
 
-  const serverKeys = getServerEnvGeminiKeys();
   if (mode === 'status') {
     return {
       status: 200,
       body: {
         ok: true,
-        serverConfigured: serverKeys.length > 0,
-        keyCount: serverKeys.length
+        serverConfigured: false,
+        keyCount: 0
       }
     };
   }
@@ -222,20 +173,22 @@ export async function processTradeAnalyze(
   const keyPool = resolveKeyPool(payload?.apiKey, payload?.apiKeys);
 
   if (mode === 'verify') {
-    const keysToCheck = clientKeys.length > 0 ? clientKeys : serverKeys;
-    if (keysToCheck.length === 0) {
+    if (clientKeys.length === 0) {
       return {
         status: 400,
-        body: { error: 'আপনার নিজের Gemini API Key দিন এবং Confirm করুন।' }
+        body: { error: '[HTTP 400 / MISSING_KEY] আপনার নিজের Gemini API Key দিন এবং Confirm করুন।' }
       };
     }
 
     let lastVerifyErr: { status: number; message: string; isBadKey: boolean } | null = null;
     let validCount = 0;
 
-    for (const candidateKey of keysToCheck) {
+    for (const candidateKey of clientKeys) {
       let verifyTimer: ReturnType<typeof setTimeout> | null = null;
       try {
+        console.log(
+          `[TRADE LENS][Server] /api/trade-analyze (verify) calling Gemini with user key ending in: ${formatKeyTail(candidateKey)}`
+        );
         const verifyAi = new GoogleGenAI({
           apiKey: candidateKey,
           httpOptions: { headers: { 'User-Agent': 'aistudio-build' } }
@@ -243,7 +196,7 @@ export async function processTradeAnalyze(
         await Promise.race([
           verifyAi.models.list({ config: { pageSize: 1 } }),
           new Promise<never>((_, reject) => {
-            verifyTimer = setTimeout(() => reject(new Error('Verification timeout')), 4000);
+            verifyTimer = setTimeout(() => reject(new Error('Verification timeout after 4000ms')), 4000);
           })
         ]);
         markKeySuccess(candidateKey);
@@ -252,21 +205,17 @@ export async function processTradeAnalyze(
       } catch (err) {
         const mapped = mapGeminiError(err);
         lastVerifyErr = mapped;
-        if (!mapped.isBadKey && looksLikeGeminiKey(candidateKey)) {
-          validCount += 1;
-          break;
-        }
       } finally {
         if (verifyTimer) clearTimeout(verifyTimer);
       }
     }
 
     if (validCount > 0) {
-      return { status: 200, body: { ok: true, keyCount: keysToCheck.length } };
+      return { status: 200, body: { ok: true, keyCount: clientKeys.length } };
     }
     return {
       status: lastVerifyErr?.status || 400,
-      body: { error: lastVerifyErr?.message || 'API Key সঠিক নয়। সঠিক Gemini API Key দিন।' }
+      body: { error: lastVerifyErr?.message || '[HTTP 400] Gemini API Key verification failed.' }
     };
   }
 
@@ -274,7 +223,7 @@ export async function processTradeAnalyze(
     return {
       status: 400,
       body: {
-        error: 'আপনার নিজের Gemini API Key দিন অথবা সার্ভারে GEMINI_API_KEYS সেট করুন।'
+        error: '[HTTP 400 / MISSING_KEY] কোনো User Gemini API Key পাওয়া যায়নি। সেটিংস থেকে আপনার নিজের Gemini API Key দিন।'
       }
     };
   }
@@ -297,6 +246,9 @@ export async function processTradeAnalyze(
       isHydrogen: boolean,
       timeoutMs: number
     ): Promise<TradeAnalyzeResult> => {
+    console.log(
+      `[TRADE LENS][Server] /api/trade-analyze (analyze:${model}) calling Gemini with user key ending in: ${formatKeyTail(activeKey)}`
+    );
     const response = await ai.models.generateContent({
       model,
       contents: marketPrompt,

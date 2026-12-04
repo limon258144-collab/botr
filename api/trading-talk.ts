@@ -2,6 +2,8 @@ import 'dotenv/config';
 import { FunctionDeclaration, GoogleGenAI, ThinkingLevel, Type } from '@google/genai';
 import {
   classifyStatusFailure,
+  extractGeminiErrorInfo,
+  formatKeyTail,
   getOrderedKeyPool,
   markKeyFailure,
   markKeySuccess,
@@ -223,7 +225,7 @@ export async function processTradingTalk(
     return {
       status: 400,
       body: {
-        error: 'আপনার নিজের Gemini API Key দিয়ে Confirm করুন অথবা সার্ভারে GEMINI_API_KEYS সেট করুন।'
+        error: '[HTTP 400 / MISSING_KEY] কোনো User Gemini API Key পাওয়া যায়নি। সেটিংস থেকে আপনার নিজের Gemini API Key দিন।'
       }
     };
   }
@@ -259,6 +261,9 @@ export async function processTradingTalk(
     isHydrogen: boolean,
     timeoutMs: number
   ): Promise<TradingTalkResult> => {
+    console.log(
+      `[TRADE LENS][Server] /api/trading-talk (${model}) calling Gemini with user key ending in: ${formatKeyTail(activeKey)}`
+    );
     const response = await ai.models.generateContent({
       model,
       contents,
@@ -303,100 +308,13 @@ export async function processTradingTalk(
   };
 
   const mapTalkError = (err: unknown): { res: TradingTalkResult; isBadKey: boolean } => {
-    const raw = err instanceof Error ? err.message : String(err);
-    const statusMatch = /\b(400|401|403|404|429|500|502|503|504)\b/.exec(raw);
-    const httpStatus = statusMatch ? Number(statusMatch[1]) : 500;
-    const lower = raw.toLowerCase();
-
-    const isBadKey =
-      lower.includes('api_key_invalid') ||
-      lower.includes('api key not valid') ||
-      lower.includes('invalid api key') ||
-      lower.includes('api key expired') ||
-      httpStatus === 401 ||
-      (httpStatus === 403 && (lower.includes('key') || lower.includes('permission')));
-
-    if (isBadKey) {
-      return {
-        isBadKey: true,
-        res: {
-          status: httpStatus === 500 ? 401 : httpStatus,
-          body: {
-            error:
-              lang === 'bn'
-                ? 'API Key সঠিক নয়। সেটিংস (⚙) থেকে সঠিক Gemini API Key দিন।'
-                : 'Invalid API Key. Please update your Gemini API Key in Settings.'
-          }
-        }
-      };
-    }
-
-    if (
-      httpStatus === 429 ||
-      lower.includes('resource_exhausted') ||
-      lower.includes('quota') ||
-      lower.includes('rate-limit') ||
-      lower.includes('exceeded')
-    ) {
-      return {
-        isBadKey: false,
-        res: {
-          status: 429,
-          body: {
-            error:
-              lang === 'bn'
-                ? 'এই API Key-এর আজকের ফ্রি কোটা (429) শেষ। সেটিংস (⚙) থেকে অন্য Key দিন।'
-                : 'Free quota exceeded (429) for this API Key. Switch key in Settings or try later.'
-          }
-        }
-      };
-    }
-
-    const isTimeout =
-      (err instanceof Error && /abort|timeout/i.test(err.name + ' ' + err.message)) ||
-      lower.includes('abort') ||
-      lower.includes('timeout') ||
-      httpStatus === 502 ||
-      httpStatus === 503 ||
-      httpStatus === 504 ||
-      lower.includes('unavailable');
-
-    if (isTimeout) {
-      return {
-        isBadKey: false,
-        res: {
-          status: lower.includes('abort') || lower.includes('timeout') ? 504 : httpStatus === 502 ? 502 : 503,
-          body: {
-            error:
-              lang === 'bn'
-                ? 'সার্ভারে সাময়িক চাপ বেশি — অনুগ্রহ করে আবার বলুন।'
-                : 'Server busy — please try again.'
-          }
-        }
-      };
-    }
-
-    let cleanMsg = raw;
-    if (raw.trim().startsWith('{')) {
-      try {
-        const parsedErr = JSON.parse(raw) as { error?: { message?: string }; message?: string };
-        cleanMsg = parsedErr?.error?.message || parsedErr?.message || raw;
-      } catch {
-        cleanMsg = raw;
-      }
-    }
-    if (cleanMsg.length > 140) {
-      cleanMsg = cleanMsg.slice(0, 137) + '...';
-    }
-
+    const parsed = extractGeminiErrorInfo(err);
     return {
-      isBadKey: false,
+      isBadKey: parsed.isBadKey,
       res: {
-        status: httpStatus,
+        status: parsed.httpStatus,
         body: {
-          error:
-            cleanMsg ||
-            (lang === 'bn' ? 'Gemini সংযোগে সমস্যা হয়েছে — আবার বলুন।' : 'Gemini API request failed.')
+          error: parsed.formattedError
         }
       }
     };

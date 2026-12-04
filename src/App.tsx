@@ -22,6 +22,8 @@ import {
   TradeExecutionRecord
 } from './types/trading';
 import {
+  formatClientErrorMessage,
+  formatKeyTails,
   loadActiveApiKey,
   loadApiKeyHistory,
   removeApiKeyFromHistory,
@@ -220,33 +222,11 @@ export default function App() {
   const [apiKeyHistory, setApiKeyHistory] = useState<ApiKeyHistoryEntry[]>(() =>
     loadApiKeyHistory(loadActiveApiKey())
   );
-  const [serverKeyCount, setServerKeyCount] = useState<number>(0);
+  const serverKeyCount = 0;
   const [isConfirmingApiKey, setIsConfirmingApiKey] = useState(false);
   const [apiKeyError, setApiKeyError] = useState<string | null>(null);
   const [scanError, setScanError] = useState<string | null>(null);
-  const hasActiveApiAccess = Boolean(confirmedApiKey) || serverKeyCount > 0;
-
-  useEffect(() => {
-    let active = true;
-    fetch('/api/trade-analyze', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ mode: 'status' })
-    })
-      .then((res) => res.json().catch(() => ({})))
-      .then((data: { serverConfigured?: boolean; keyCount?: number }) => {
-        if (!active) return;
-        if (data.serverConfigured && typeof data.keyCount === 'number' && data.keyCount > 0) {
-          setServerKeyCount(data.keyCount);
-        }
-      })
-      .catch(() => {
-        // Ignore status check errors
-      });
-    return () => {
-      active = false;
-    };
-  }, []);
+  const hasActiveApiAccess = Boolean(confirmedApiKey);
 
   const t = TRANSLATIONS[lang];
 
@@ -634,14 +614,15 @@ export default function App() {
         return false;
       }
 
-      const looksLikeGeminiKey = uniqueTokens.every((k) =>
-        /^(?:AIza|AQ\.)[0-9A-Za-z._-]{20,}$/.test(k)
-      );
       setIsConfirmingApiKey(true);
       setApiKeyError(null);
       setScanError(null);
 
       try {
+        console.log(
+          '[TRADE LENS][Client] /api/trade-analyze (verify) calling Gemini with user key ending in:',
+          formatKeyTails(trimmed)
+        );
         const res = await fetch('/api/trade-analyze', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
@@ -652,20 +633,8 @@ export default function App() {
           error?: string;
         };
 
-        const errStr = (data.error || '').toLowerCase();
-        const isExplicitBadKey =
-          res.status === 401 ||
-          res.status === 403 ||
-          (res.status === 400 &&
-            (/api_key_invalid|not valid|invalid|সঠিক নয়/i.test(errStr) || !looksLikeGeminiKey));
-
-        if ((!res.ok || !data.ok) && (isExplicitBadKey || !looksLikeGeminiKey)) {
-          throw new Error(
-            data.error ||
-              (lang === 'bn'
-                ? 'API Key সঠিক নয়। সঠিক Gemini API Key দিয়ে আবার Confirm করুন।'
-                : 'Could not verify Gemini API Key.')
-          );
+        if (!res.ok || !data.ok) {
+          throw new Error(data.error || `[HTTP ${res.status}] Gemini API Key verification failed.`);
         }
 
         saveActiveApiKey(trimmed);
@@ -681,17 +650,7 @@ export default function App() {
         );
         return true;
       } catch (err) {
-        const msg = err instanceof Error ? err.message : String(err);
-        const isNetworkError =
-          err instanceof TypeError || /failed to fetch|network/i.test(msg);
-        if (isNetworkError && looksLikeGeminiKey) {
-          saveActiveApiKey(trimmed);
-          setConfirmedApiKey(trimmed);
-          setApiKeyHistory((prev) => upsertApiKeyHistory(prev, trimmed));
-          setApiKeyError(null);
-          playSoundFx('signalUp', soundEnabled);
-          return true;
-        }
+        const msg = formatClientErrorMessage(err);
         setApiKeyError(msg);
         playSoundFx('signalDown', soundEnabled);
         return false;
@@ -902,9 +861,12 @@ export default function App() {
       }
 
       try {
+        if (!snap.confirmedApiKey.trim()) {
+          throw new Error('[HTTP 400 / MISSING_KEY] কোনো User Gemini API Key পাওয়া যায়নি। সেটিংস থেকে আপনার নিজের Key দিন।');
+        }
         const bodyPayload = JSON.stringify({
           mode: 'analyze',
-          apiKey: snap.confirmedApiKey || undefined,
+          apiKey: snap.confirmedApiKey,
           lang: langSnapshot,
           asset: assetSnapshot,
           timeframe: tfSnapshot,
@@ -922,6 +884,10 @@ export default function App() {
           emaTrend: 'BULLISH' | 'BEARISH';
         }> => {
           try {
+            console.log(
+              '[TRADE LENS][Client] /api/trade-analyze (analyze) calling Gemini with user key ending in:',
+              formatKeyTails(snap.confirmedApiKey)
+            );
             const res = await fetch('/api/trade-analyze', {
               method: 'POST',
               headers: { 'Content-Type': 'application/json' },
@@ -944,12 +910,7 @@ export default function App() {
                 await new Promise((r) => window.setTimeout(r, 250));
                 return fetchSignal(attempt + 1);
               }
-              throw new Error(
-                data.error ||
-                  (langSnapshot === 'bn'
-                    ? 'অ্যানালাইসিস ব্যর্থ হয়েছে। আপনার Gemini API Key পরীক্ষা করুন।'
-                    : 'AI analysis failed. Please check your Gemini API Key.')
-              );
+              throw new Error(data.error || `[HTTP ${res.status}] Gemini analysis failed.`);
             }
             return data.signal;
           } catch (err) {
@@ -1062,15 +1023,10 @@ export default function App() {
           executed: autoSnapshot
         };
       } catch (err) {
-        const rawMsg = err instanceof Error ? err.message : String(err);
-        const msg = /abort|timeout|timed out|504|gateway/i.test(rawMsg)
-          ? langSnapshot === 'bn'
-            ? 'সার্ভারে সাময়িক চাপ বেশি — অনুগ্রহ করে আবার স্ক্যান দিন।'
-            : 'Server busy — please scan again.'
-          : rawMsg;
+        const msg = formatClientErrorMessage(err);
         setIsScanning(false);
         setScanError(msg);
-        window.setTimeout(() => setScanError(null), 5000);
+        window.setTimeout(() => setScanError(null), 7000);
         playSoundFx('signalDown', soundSnapshot);
         if (voiceSnapshot) {
           speakBengali(msg, true);
@@ -1372,9 +1328,12 @@ export default function App() {
       setIsBotThinking(true);
 
       try {
+        if (!confirmedApiKey.trim()) {
+          throw new Error('[HTTP 400 / MISSING_KEY] কোনো User Gemini API Key পাওয়া যায়নি। সেটিংস থেকে আপনার নিজের Key দিন।');
+        }
         const talkBody = JSON.stringify({
           message: clean,
-          apiKey: confirmedApiKey || undefined,
+          apiKey: confirmedApiKey,
           lang,
           lastTrade: lastTradeContext,
           currentState: {
@@ -1394,6 +1353,10 @@ export default function App() {
           error?: string;
         }> => {
           try {
+            console.log(
+              '[TRADE LENS][Client] /api/trading-talk calling Gemini with user key ending in:',
+              formatKeyTails(confirmedApiKey)
+            );
             const res = await fetch('/api/trading-talk', {
               method: 'POST',
               headers: { 'Content-Type': 'application/json' },
@@ -1477,31 +1440,9 @@ export default function App() {
           }
         }
       } catch (err) {
-        const rawMsg = err instanceof Error ? err.message : String(err);
-        let friendly = rawMsg;
-        if (/429|resource_exhausted|quota|rate-limit|exceeded/i.test(rawMsg)) {
-          friendly =
-            lang === 'bn'
-              ? 'এই API Key-এর ফ্রি কোটা (429) শেষ। সেটিংস (⚙) থেকে অন্য Key দিন।'
-              : 'Free quota exceeded (429). Please switch API Key in Settings.';
-        } else if (/api_key_invalid|api key not valid|invalid api key/i.test(rawMsg)) {
-          friendly =
-            lang === 'bn'
-              ? 'API Key সঠিক নয়। সেটিংস (⚙) থেকে সঠিক Key দিন।'
-              : 'Invalid API Key. Please check Settings.';
-        } else if (/abort|timeout|timed out|504|gateway/i.test(rawMsg)) {
-          friendly =
-            lang === 'bn'
-              ? 'সার্ভারে সাময়িক চাপ বেশি — অনুগ্রহ করে আবার বলুন।'
-              : 'Server busy — please try again.';
-        } else if (rawMsg.trim().startsWith('{')) {
-          friendly =
-            lang === 'bn'
-              ? 'Gemini সংযোগে সমস্যা হয়েছে — আবার চেষ্টা করুন।'
-              : 'Gemini connection error — please try again.';
-        }
+        const friendly = formatClientErrorMessage(err);
         setTalkError(friendly);
-        window.setTimeout(() => setTalkError(null), 7000);
+        window.setTimeout(() => setTalkError(null), 8000);
       } finally {
         setIsBotThinking(false);
       }
