@@ -1,5 +1,5 @@
 import 'dotenv/config';
-import { type FunctionDeclaration, GoogleGenAI, ThinkingLevel, Type } from '@google/genai';
+import { FunctionDeclaration, GoogleGenAI, ThinkingLevel, Type } from '@google/genai';
 import {
   classifyStatusFailure,
   extractGeminiErrorInfo,
