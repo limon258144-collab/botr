@@ -384,7 +384,7 @@ export async function processTradeAnalyze(
       if (settled || hedgeStarted) return;
       hedgeStarted = true;
       pendingCount += 1;
-      callAnalyzeModel('gemini-4-hydrogen', true, Math.max(2500, budgetMs - 1400))
+      callAnalyzeModel('gemini-3.5-flash-lite', false, Math.max(2500, budgetMs - 1400))
         .then(finish)
         .catch((err) => {
           lastErr = err;
@@ -401,9 +401,9 @@ export async function processTradeAnalyze(
       finish({ status: mapped.status, body: { error: mapped.message } });
     }, budgetMs);
 
-    hedgeTimer = setTimeout(startHedge, Math.min(1400, Math.floor(budgetMs * 0.35)));
+    hedgeTimer = setTimeout(startHedge, Math.min(2000, Math.floor(budgetMs * 0.4)));
 
-    callAnalyzeModel('gemini-3.1-flash-lite', false, Math.min(5000, budgetMs))
+    callAnalyzeModel('gemini-4-hydrogen', true, Math.min(5500, budgetMs))
       .then(finish)
       .catch((err) => {
         lastErr = err;

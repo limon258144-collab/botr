@@ -1,12 +1,13 @@
-export function speakBengali(text: string, enabled = true): void {
+export function speakBengali(text: string, enabled = true, onEnd?: () => void): void {
   if (!enabled || typeof window === 'undefined' || !('speechSynthesis' in window)) {
+    onEnd?.();
     return;
   }
   try {
     window.speechSynthesis.cancel();
     const utterance = new SpeechSynthesisUtterance(text);
     utterance.lang = 'bn-BD';
-    utterance.rate = 1.02;
+    utterance.rate = 1.06;
     utterance.pitch = 1.0;
 
     const voices = window.speechSynthesis.getVoices();
@@ -15,9 +16,14 @@ export function speakBengali(text: string, enabled = true): void {
       utterance.voice = bnVoice;
     }
 
+    if (onEnd) {
+      utterance.onend = () => onEnd();
+      utterance.onerror = () => onEnd();
+    }
+
     window.speechSynthesis.speak(utterance);
   } catch {
-    // Gracefully ignore speech synthesis errors in restricted environments
+    onEnd?.();
   }
 }
 

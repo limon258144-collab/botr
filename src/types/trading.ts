@@ -82,3 +82,14 @@ export interface ApiKeyHistoryEntry {
   addedAt: number;
   lastUsedAt: number;
 }
+
+export interface MemoryEntry {
+  id: string;
+  text: string;
+  textEn?: string;
+  category: 'trade' | 'voice' | 'note';
+  createdAt: number;
+  asset?: string;
+  direction?: SignalDirection;
+}
+

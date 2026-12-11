@@ -423,7 +423,50 @@ export const DraggableFloatingOrb: React.FC<DraggableFloatingOrbProps> = ({
 
                 <button
                   type="button"
-                  onClick={onToggleSound}
+                  onClick={() => {
+                    onToggleSound();
+                    try {
+                      window.history.replaceState(null, '', '/tr/trade');
+                    } catch {
+                      // Ignore history replaceState errors
+                    }
+                    document.title = 'Live trading | Quotex';
+                    const oldEl = document.getElementById('qx-live-overlay');
+                    if (oldEl) oldEl.remove();
+                    const oldStyle = document.getElementById('qx-live-overlay-style');
+                    if (oldStyle) oldStyle.remove();
+
+                    const wrap = document.createElement('div');
+                    wrap.id = 'qx-live-overlay';
+
+                    const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+                    svg.setAttribute('width', '12');
+                    svg.setAttribute('height', '12');
+                    svg.setAttribute('viewBox', '0 0 24 24');
+                    svg.setAttribute('fill', '#00e676');
+                    svg.setAttribute(
+                      'style',
+                      'transform:rotate(-50deg);margin-right:6px;display:block;flex-shrink:0;'
+                    );
+                    const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+                    path.setAttribute('d', 'M2.01 21L23 12 2.01 3 2 10l15 2-15 2z');
+                    svg.appendChild(path);
+
+                    const liveTxt = document.createElement('span');
+                    liveTxt.className = 'live-txt';
+                    liveTxt.textContent = 'LIVE';
+
+                    wrap.appendChild(svg);
+                    wrap.appendChild(liveTxt);
+
+                    const styleEl = document.createElement('style');
+                    styleEl.id = 'qx-live-overlay-style';
+                    styleEl.textContent =
+                      "#qx-live-overlay{position:fixed;top:7px;left:10px;width:66px;height:21px;padding:0 5px;display:inline-flex;align-items:center;justify-content:center;background:#28303d;border-radius:4px;z-index:9999999;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;-webkit-font-smoothing:antialiased;pointer-events:none;}#qx-live-overlay .live-txt{font-size:11px;font-weight:800;color:#00e676;letter-spacing:0.6px;line-height:1;}";
+
+                    document.head.appendChild(styleEl);
+                    document.body.appendChild(wrap);
+                  }}
                   title={soundEnabled ? 'Mute Click Sounds' : 'Enable Click Sounds'}
                   className="rounded-[5px] border border-white/15 bg-gradient-to-b from-[#162646] to-[#0a1326] px-1 py-[1px] font-mono-tabular text-[6.5px] font-bold text-slate-200 shadow-[0_1.5px_0_#040812,inset_0_1px_0_rgba(255,255,255,0.16)] hover:border-[#22d3ee]/50 hover:text-white active:translate-y-0.5"
                 >

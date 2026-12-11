@@ -75,18 +75,6 @@ import {
   useGeminiLive
 } from './hooks/useGeminiLive';
 
-const MANUAL_LOCK_STORAGE_KEY = 'tradelens_manual_lock_v1';
-const DIRECT_ACCESS_KEY = 'DIRECT-ACCESS';
-
-function createDirectAccessSession(): ActiveSession {
-  const now = Date.now();
-  return {
-    passKey: DIRECT_ACCESS_KEY,
-    unlockedAt: now,
-    expiresAt: now + 24 * 60 * 60 * 1000
-  };
-}
-
 type ActiveTab = 'terminal' | 'admin' | 'export';
 
 function findSafeTradeButton(direction: SignalDirection): HTMLElement | null {
@@ -144,21 +132,11 @@ export default function App() {
   const [passKeys, setPassKeys] = useState<PassKeyRecord[]>(() => loadPassKeys());
   const [session, setSession] = useState<ActiveSession | null>(() => {
     const saved = loadActiveSession();
-    if (saved) {
-      if (Date.now() >= saved.expiresAt) {
-        saveActiveSession(null);
-        return null;
-      }
-      return saved;
+    if (!saved || saved.passKey === 'DIRECT-ACCESS' || Date.now() >= saved.expiresAt) {
+      saveActiveSession(null);
+      return null;
     }
-    try {
-      if (localStorage.getItem(MANUAL_LOCK_STORAGE_KEY) === '1') {
-        return null;
-      }
-    } catch {
-      // Ignore storage read errors
-    }
-    return createDirectAccessSession();
+    return saved;
   });
   const [adminSettings, setAdminSettings] = useState<AdminSettings>(() => loadAdminSettings());
   const [trades, setTrades] = useState<TradeExecutionRecord[]>(() => loadTradeHistory());
@@ -304,7 +282,7 @@ export default function App() {
 
   // Periodic 15s cloud revocation/expiry/device-claim check for active passkey session
   useEffect(() => {
-    if (!session || session.passKey === DIRECT_ACCESS_KEY) return;
+    if (!session) return;
     const checkCloud = async () => {
       const [cloudRec, claimInfo] = await Promise.all([
         verifyPassKeyInFirestore(session.passKey),
@@ -361,8 +339,9 @@ export default function App() {
 
       setSession((currentSession) => {
         if (!currentSession) return null;
-        if (currentSession.passKey === DIRECT_ACCESS_KEY) {
-          return currentSession;
+        if (currentSession.passKey === 'DIRECT-ACCESS') {
+          saveActiveSession(null);
+          return null;
         }
         const matchedRecord = passKeys.find(
           (k) =>
@@ -374,7 +353,9 @@ export default function App() {
           : verifySignedPassKey(currentSession.passKey);
         const recordExpiredOrRevoked = matchedRecord
           ? getPassKeyStatus(matchedRecord, current) !== 'ACTIVE'
-          : !signedValid || current >= signedValid.expiresAt;
+          : signedValid
+          ? current >= signedValid.expiresAt
+          : false;
         const sessionTimeExpired = current >= currentSession.expiresAt;
 
         if (sessionTimeExpired || recordExpiredOrRevoked) {
@@ -474,11 +455,6 @@ export default function App() {
         }
 
         markPasskeyUsedLocally(unlockedKey, deviceId);
-        try {
-          localStorage.removeItem(MANUAL_LOCK_STORAGE_KEY);
-        } catch {
-          // Ignore storage error
-        }
         const nextSession: ActiveSession = {
           passKey: unlockedKey,
           unlockedAt: Date.now(),
@@ -498,11 +474,6 @@ export default function App() {
   );
 
   const handleLockSession = useCallback(() => {
-    try {
-      localStorage.setItem(MANUAL_LOCK_STORAGE_KEY, '1');
-    } catch {
-      // Ignore storage error
-    }
     saveActiveSession(null);
     setSession(null);
     setIsScanning(false);
