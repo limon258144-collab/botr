@@ -126,6 +126,36 @@
         }
       },
       "required": ["passkeyId", "deviceId", "claimedAt", "claimedAtMs"]
+    },
+    "PassKeyApiKey": {
+      "title": "PassKeyApiKey",
+      "description": "Per-passkey saved Gemini API key belonging strictly to the user who holds that passkey.",
+      "type": "object",
+      "properties": {
+        "passkeyId": {
+          "type": "string",
+          "description": "Normalized uppercase pass key matching the document ID.",
+          "minLength": 4,
+          "maxLength": 64,
+          "pattern": "^[A-Z0-9_-]+$"
+        },
+        "apiKey": {
+          "type": "string",
+          "description": "User-supplied Gemini API key(s) stored for this passkey.",
+          "minLength": 16,
+          "maxLength": 512
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of the last save or update."
+        },
+        "updatedAtMs": {
+          "type": "integer",
+          "description": "Client epoch millisecond timestamp when saved."
+        }
+      },
+      "required": ["passkeyId", "apiKey", "updatedAt", "updatedAtMs"]
     }
   },
   "firestore": {
@@ -136,6 +166,10 @@
     "/passkey_claims/{passkeyId}": {
       "schema": { "$ref": "#/entities/PassKeyClaim" },
       "description": "Enforces one-time, single-device passkey activation by locking a key after first use."
+    },
+    "/passkey_api_keys/{passkeyId}": {
+      "schema": { "$ref": "#/entities/PassKeyApiKey" },
+      "description": "Persists each user's own Gemini API key(s) against their active PassKey so it stays saved across Dashboard and Quotex."
     },
     "/admins/{uid}": {
       "schema": { "$ref": "#/entities/AdminRole" },

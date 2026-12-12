@@ -302,10 +302,10 @@ export const BotControlPanel: React.FC<BotControlPanelProps> = ({
             >
               <Mic className="h-3.5 w-3.5" />
               <span>
-                {talkActive && !talkMuted && talkSecondsLeft > 0
+                {talkActive && !talkMuted
                   ? lang === 'bn'
-                    ? `লাইভ কথা (${talkSecondsLeft}s)`
-                    : `Live Talk (${talkSecondsLeft}s)`
+                    ? 'লাইভ চালু'
+                    : 'Live On'
                   : lang === 'bn'
                   ? 'কথা বলুন'
                   : 'Talk Live'}

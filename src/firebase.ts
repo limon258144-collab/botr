@@ -304,6 +304,7 @@ export async function deletePassKeyFromFirestore(keyStr: string): Promise<boolea
   try {
     await deleteDoc(doc(db, 'passkeys', keyId));
     await deleteDoc(doc(db, 'passkey_claims', keyId)).catch(() => {});
+    await deleteDoc(doc(db, 'passkey_api_keys', keyId)).catch(() => {});
     return true;
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, path);
@@ -457,4 +458,121 @@ export function subscribePasskeyClaimsByIds(
   return () => {
     unsubs.forEach((unsub) => unsub());
   };
+}
+
+export interface PasskeySavedApiKeyInfo {
+  apiKey: string;
+  updatedAtMs: number;
+}
+
+export async function fetchPasskeyApiKeyFromFirestore(
+  rawPasskey: string
+): Promise<PasskeySavedApiKeyInfo | null> {
+  const keyId = normalizePasskeyId(rawPasskey);
+  if (!isValidPasskeyId(keyId)) return null;
+  const path = `passkey_api_keys/${keyId}`;
+
+  try {
+    const snap = await getDocFromServer(doc(db, 'passkey_api_keys', keyId));
+    if (!snap.exists()) return null;
+    const data = snap.data() as Record<string, unknown>;
+    const apiKey = typeof data.apiKey === 'string' ? data.apiKey.trim() : '';
+    if (apiKey.length < 16) return null;
+    const updatedAtMs = typeof data.updatedAtMs === 'number' ? data.updatedAtMs : 0;
+    return { apiKey, updatedAtMs };
+  } catch (error) {
+    if (
+      error instanceof Error &&
+      (error.message.includes('the client is offline') ||
+        error.message.includes('Failed to get document because the client is offline'))
+    ) {
+      return null;
+    }
+    if (error instanceof Error && error.message.toLowerCase().includes('permission')) {
+      handleFirestoreError(error, OperationType.GET, path);
+    }
+    return null;
+  }
+}
+
+export async function savePasskeyApiKeyToFirestore(
+  rawPasskey: string,
+  apiKeyStr: string
+): Promise<boolean> {
+  const keyId = normalizePasskeyId(rawPasskey);
+  const cleanApiKey = apiKeyStr.trim().slice(0, 512);
+  if (!isValidPasskeyId(keyId) || cleanApiKey.length < 16) return false;
+  const path = `passkey_api_keys/${keyId}`;
+
+  try {
+    const passkeySnap = await getDocFromServer(doc(db, 'passkeys', keyId));
+    if (!passkeySnap.exists()) return false;
+    const pkData = passkeySnap.data() as Record<string, unknown>;
+    const expiresAtMs = typeof pkData.expiresAtMs === 'number' ? pkData.expiresAtMs : 0;
+    if (Boolean(pkData.revoked) || Date.now() >= expiresAtMs) return false;
+
+    const apiDocRef = doc(db, 'passkey_api_keys', keyId);
+    const existingSnap = await getDocFromServer(apiDocRef);
+    const nowMs = Math.max(1_700_000_000_001, Math.min(4_102_444_800_000, Date.now()));
+
+    if (existingSnap.exists()) {
+      await updateDoc(apiDocRef, {
+        apiKey: cleanApiKey,
+        updatedAt: serverTimestamp(),
+        updatedAtMs: nowMs
+      });
+    } else {
+      await setDoc(apiDocRef, {
+        passkeyId: keyId,
+        apiKey: cleanApiKey,
+        updatedAt: serverTimestamp(),
+        updatedAtMs: nowMs
+      });
+    }
+    return true;
+  } catch (error) {
+    if (
+      error instanceof Error &&
+      (error.message.includes('the client is offline') ||
+        error.message.includes('Failed to get document because the client is offline'))
+    ) {
+      return false;
+    }
+    if (error instanceof Error && error.message.toLowerCase().includes('permission')) {
+      handleFirestoreError(error, OperationType.WRITE, path);
+    }
+    return false;
+  }
+}
+
+export async function deletePasskeyApiKeyFromFirestore(
+  rawPasskey: string
+): Promise<boolean> {
+  const keyId = normalizePasskeyId(rawPasskey);
+  if (!isValidPasskeyId(keyId)) return false;
+  const path = `passkey_api_keys/${keyId}`;
+
+  try {
+    if (!isAuthorizedAdminUser(auth.currentUser)) {
+      const passkeySnap = await getDocFromServer(doc(db, 'passkeys', keyId));
+      if (!passkeySnap.exists()) return false;
+      const pkData = passkeySnap.data() as Record<string, unknown>;
+      const expiresAtMs = typeof pkData.expiresAtMs === 'number' ? pkData.expiresAtMs : 0;
+      if (Boolean(pkData.revoked) || Date.now() >= expiresAtMs) return false;
+    }
+    await deleteDoc(doc(db, 'passkey_api_keys', keyId));
+    return true;
+  } catch (error) {
+    if (
+      error instanceof Error &&
+      (error.message.includes('the client is offline') ||
+        error.message.includes('Failed to get document because the client is offline'))
+    ) {
+      return false;
+    }
+    if (error instanceof Error && error.message.toLowerCase().includes('permission')) {
+      handleFirestoreError(error, OperationType.DELETE, path);
+    }
+    return false;
+  }
 }

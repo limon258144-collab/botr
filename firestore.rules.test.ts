@@ -122,5 +122,22 @@ export const DIRTY_DOZEN_CASES = [
     path: 'passkey_claims/EXPIRED-KEY-01',
     payloadOverride: { passkeyId: 'EXPIRED-KEY-01', deviceId: 'DEV-TEST01', claimedAtMs: 1750000000000 },
     expected: 'PERMISSION_DENIED'
+  },
+  {
+    id: 15,
+    name: 'Unauthorized collection list scraping on /passkey_api_keys',
+    auth: null,
+    op: 'list',
+    path: 'passkey_api_keys',
+    expected: 'PERMISSION_DENIED'
+  },
+  {
+    id: 16,
+    name: 'Saving API key against non-existent or revoked passkey on /passkey_api_keys/{id}',
+    auth: null,
+    op: 'create',
+    path: 'passkey_api_keys/EXPIRED-KEY-01',
+    payloadOverride: { passkeyId: 'EXPIRED-KEY-01', apiKey: 'AIzaSyFakeKeyForSecurityRuleTest12345', updatedAtMs: 1750000000000 },
+    expected: 'PERMISSION_DENIED'
   }
 ];

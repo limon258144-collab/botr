@@ -107,6 +107,32 @@ service cloud.firestore {
         && data.claimedAtMs <= 4102444800000;
     }
 
+    function isValidPasskeyApiKey(data) {
+      return data.keys().hasAll([
+          'passkeyId',
+          'apiKey',
+          'updatedAt',
+          'updatedAtMs'
+        ])
+        && data.keys().hasOnly([
+          'passkeyId',
+          'apiKey',
+          'updatedAt',
+          'updatedAtMs'
+        ])
+        && data.passkeyId is string
+        && data.passkeyId.size() >= 4
+        && data.passkeyId.size() <= 64
+        && data.passkeyId.matches('^[A-Z0-9_-]+$')
+        && data.apiKey is string
+        && data.apiKey.size() >= 16
+        && data.apiKey.size() <= 512
+        && data.updatedAt is timestamp
+        && data.updatedAtMs is int
+        && data.updatedAtMs > 1700000000000
+        && data.updatedAtMs <= 4102444800000;
+    }
+
     match /passkeys/{passkeyId} {
       allow get: if isValidId(passkeyId) && passkeyId.size() >= 4 && passkeyId.size() <= 64;
       allow list: if isAdmin() && existing().createdByUid == request.auth.uid;
@@ -150,6 +176,44 @@ service cloud.firestore {
         && get(/databases/$(database)/documents/passkeys/$(passkeyId)).data.expiresAtMs > request.time.toMillis();
       allow update: if false;
       allow delete: if isAdmin() && isValidId(passkeyId) && passkeyId.size() >= 4 && passkeyId.size() <= 64;
+    }
+
+    match /passkey_api_keys/{passkeyId} {
+      allow get: if isValidId(passkeyId) && passkeyId.size() >= 4 && passkeyId.size() <= 64;
+      allow list: if false;
+      allow create: if isValidId(passkeyId)
+        && passkeyId.size() >= 4
+        && passkeyId.size() <= 64
+        && isValidPasskeyApiKey(incoming())
+        && incoming().passkeyId == passkeyId
+        && incoming().updatedAt == request.time
+        && exists(/databases/$(database)/documents/passkeys/$(passkeyId))
+        && get(/databases/$(database)/documents/passkeys/$(passkeyId)).data.revoked == false
+        && get(/databases/$(database)/documents/passkeys/$(passkeyId)).data.expiresAtMs > request.time.toMillis();
+      allow update: if isValidId(passkeyId)
+        && passkeyId.size() >= 4
+        && passkeyId.size() <= 64
+        && isValidPasskeyApiKey(incoming())
+        && incoming().passkeyId == existing().passkeyId
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['apiKey', 'updatedAt', 'updatedAtMs'])
+        && (
+          isAdmin() || (
+            exists(/databases/$(database)/documents/passkeys/$(passkeyId))
+            && get(/databases/$(database)/documents/passkeys/$(passkeyId)).data.revoked == false
+            && get(/databases/$(database)/documents/passkeys/$(passkeyId)).data.expiresAtMs > request.time.toMillis()
+          )
+        );
+      allow delete: if isValidId(passkeyId)
+        && passkeyId.size() >= 4
+        && passkeyId.size() <= 64
+        && (
+          isAdmin() || (
+            exists(/databases/$(database)/documents/passkeys/$(passkeyId))
+            && get(/databases/$(database)/documents/passkeys/$(passkeyId)).data.revoked == false
+            && get(/databases/$(database)/documents/passkeys/$(passkeyId)).data.expiresAtMs > request.time.toMillis()
+          )
+        );
     }
 
     match /admins/{uid} {

@@ -25,6 +25,7 @@ import {
   formatClientErrorMessage,
   formatKeyTails,
   loadActiveApiKey,
+  loadActiveApiKeyUpdatedAt,
   loadApiKeyHistory,
   removeApiKeyFromHistory,
   saveActiveApiKey,
@@ -35,13 +36,16 @@ import {
   ADMIN_BOOTSTRAP_EMAIL,
   checkPassKeyClaimInFirestore,
   claimPassKeyInFirestore,
+  deletePasskeyApiKeyFromFirestore,
   deletePassKeyFromFirestore,
+  fetchPasskeyApiKeyFromFirestore,
   isAuthorizedAdminUser,
   isValidPasskeyId,
   normalizePasskeyId,
   PassKeyClaimInfo,
   renewPassKeyInFirestore,
   revokePassKeyInFirestore,
+  savePasskeyApiKeyToFirestore,
   savePassKeyToFirestore,
   signInAdminWithGoogle,
   signOutAdminGoogle,
@@ -100,6 +104,35 @@ function findSafeTradeButton(direction: SignalDirection): HTMLElement | null {
 }
 
 const VALID_TIMEFRAMES: Timeframe[] = ['5s', '10s', '15s', '20s', '30s', '1m'];
+const ACTION_COMMAND_TOOLS = new Set([
+  'scan_market',
+  'place_manual_trade',
+  'change_market',
+  'set_trade_settings'
+]);
+
+function buildLiveChartSummary(candles: CandlePoint[], livePrice: number): string {
+  if (!candles || candles.length === 0) {
+    return `Live price ${livePrice}.`;
+  }
+  const recent = candles.slice(-12);
+  let green = 0;
+  let red = 0;
+  let hi = -Infinity;
+  let lo = Infinity;
+  for (const c of recent) {
+    if (c.close >= c.open) green += 1;
+    else red += 1;
+    if (c.high > hi) hi = c.high;
+    if (c.low < lo) lo = c.low;
+  }
+  const first = recent[0];
+  const last = recent[recent.length - 1];
+  const deltaPct = first.open > 0 ? ((last.close - first.open) / first.open) * 100 : 0;
+  const momentum = deltaPct > 0.01 ? 'UP/BULLISH' : deltaPct < -0.01 ? 'DOWN/BEARISH' : 'SIDEWAYS';
+  const lastDir = last.close >= last.open ? 'GREEN/BULLISH' : 'RED/BEARISH';
+  return `Last ${recent.length} candles: ${green} Green vs ${red} Red, latest candle ${lastDir}, short momentum ${momentum} (${deltaPct >= 0 ? '+' : ''}${deltaPct.toFixed(3)}%), range ${lo.toFixed(5)}-${hi.toFixed(5)}, live price ${livePrice}.`;
+}
 
 function resolveMarketSymbol(rawAsset: unknown, currentAsset: string): string {
   const clean = typeof rawAsset === 'string' ? rawAsset.trim().toLowerCase() : '';
@@ -169,7 +202,7 @@ export default function App() {
     {
       id: 'bot-welcome',
       sender: 'bot',
-      text: 'হ্যালো! আমি ট্রেড লেন্স Gemini লাইভ বট। শুধুমাত্র ট্রেডিং, চার্ট অ্যানালাইসিস ও সিগন্যাল নিয়ে কথা বলুন—প্রতিবার অন করলে ১০ সেকেন্ড লাইভ থাকবে, তারপর অটো মিউট হবে।',
+      text: 'হ্যালো! আমি ট্রেড লেন্স Gemini লাইভ বট। শুধুমাত্র মার্কেট, ট্রেডিং চার্ট ও ক্যান্ডেল নিয়ে আনলিমিটেড কথা বলুন—প্রতিটা প্রশ্নের উত্তর পাবেন। ট্রেড নেওয়া, স্ক্যান বা মার্কেট/সেটিংস বদলানোর কমান্ড দিলে কাজ শেষ করে অটো মিউট হবে।',
       timestamp: Date.now()
     }
   ]);
@@ -328,6 +361,33 @@ export default function App() {
     t.alreadyUsedPasskeyErr,
     adminSettings.voiceEnabled
   ]);
+
+  // Sync user's own Gemini API key with Firestore for their active PassKey
+  useEffect(() => {
+    const passKey = session?.passKey;
+    if (!passKey) return;
+    let cancelled = false;
+
+    const syncApiKeyWithCloud = async () => {
+      const localKey = loadActiveApiKey();
+      const localUpdatedAt = loadActiveApiKeyUpdatedAt();
+      const cloudInfo = await fetchPasskeyApiKeyFromFirestore(passKey).catch(() => null);
+      if (cancelled) return;
+
+      if (cloudInfo?.apiKey && (!localKey || cloudInfo.updatedAtMs > localUpdatedAt)) {
+        saveActiveApiKey(cloudInfo.apiKey, cloudInfo.updatedAtMs || Date.now());
+        setConfirmedApiKey(cloudInfo.apiKey);
+        setApiKeyHistory((prev) => upsertApiKeyHistory(prev, cloudInfo.apiKey));
+      } else if (localKey && (!cloudInfo || localUpdatedAt > cloudInfo.updatedAtMs)) {
+        void savePasskeyApiKeyToFirestore(passKey, localKey).catch(() => {});
+      }
+    };
+
+    void syncApiKeyWithCloud();
+    return () => {
+      cancelled = true;
+    };
+  }, [session?.passKey]);
 
   // Continuous 1-Second Interval: Passkey Expiry Auto-Lock + 5s Cooldown Countdown
   useEffect(() => {
@@ -611,6 +671,9 @@ export default function App() {
         saveActiveApiKey(trimmed);
         setConfirmedApiKey(trimmed);
         setApiKeyHistory((prev) => upsertApiKeyHistory(prev, trimmed));
+        if (session?.passKey) {
+          void savePasskeyApiKeyToFirestore(session.passKey, trimmed).catch(() => {});
+        }
         setApiKeyError(null);
         playSoundFx('signalUp', soundEnabled);
         speakBengali(
@@ -629,46 +692,45 @@ export default function App() {
         setIsConfirmingApiKey(false);
       }
     },
-    [lang, soundEnabled, adminSettings.voiceEnabled]
+    [lang, soundEnabled, adminSettings.voiceEnabled, session?.passKey]
   );
 
   const liveUserMsgIdRef = useRef<string | null>(null);
   const liveBotMsgIdRef = useRef<string | null>(null);
-  const executeToolCallsRef = useRef<((calls: LiveToolCall[]) => Promise<LiveToolResponseItem[]>) | null>(null);
+  const executeToolCallsRef = useRef<
+    ((calls: LiveToolCall[], fromLiveWs?: boolean) => Promise<LiveToolResponseItem[]>) | null
+  >(null);
+  const pendingLiveAutoMuteRef = useRef(false);
+  const liveTurnCompletedForMuteRef = useRef(false);
+  const liveAutoMuteTimerRef = useRef<number | null>(null);
+  const [liveTurnDoneSeq, setLiveTurnDoneSeq] = useState(0);
 
-  const appendLiveTranscript = useCallback(
-    (sender: 'user' | 'bot', chunk: string) => {
-      const piece = chunk;
-      if (!piece.trim()) return;
-      const targetRef = sender === 'user' ? liveUserMsgIdRef : liveBotMsgIdRef;
-      const otherRef = sender === 'user' ? liveBotMsgIdRef : liveUserMsgIdRef;
-      otherRef.current = null;
+  const appendLiveTranscript = useCallback((sender: 'user' | 'bot', chunk: string) => {
+    const piece = chunk;
+    if (!piece.trim()) return;
+    const targetRef = sender === 'user' ? liveUserMsgIdRef : liveBotMsgIdRef;
+    const otherRef = sender === 'user' ? liveBotMsgIdRef : liveUserMsgIdRef;
+    otherRef.current = null;
 
-      if (sender === 'user') {
-        setTalkSecondsLeft(10);
-      }
-
-      if (!targetRef.current) {
-        const newId = `live-${sender}-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
-        targetRef.current = newId;
-        setChatMessages((prev) => [
-          ...prev.slice(-24),
-          {
-            id: newId,
-            sender,
-            text: piece.trimStart(),
-            timestamp: Date.now()
-          }
-        ]);
-      } else {
-        const currentId = targetRef.current;
-        setChatMessages((prev) =>
-          prev.map((m) => (m.id === currentId ? { ...m, text: m.text + piece } : m))
-        );
-      }
-    },
-    []
-  );
+    if (!targetRef.current) {
+      const newId = `live-${sender}-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+      targetRef.current = newId;
+      setChatMessages((prev) => [
+        ...prev.slice(-24),
+        {
+          id: newId,
+          sender,
+          text: piece.trimStart(),
+          timestamp: Date.now()
+        }
+      ]);
+    } else {
+      const currentId = targetRef.current;
+      setChatMessages((prev) =>
+        prev.map((m) => (m.id === currentId ? { ...m, text: m.text + piece } : m))
+      );
+    }
+  }, []);
 
   const liveCurrentState = useMemo(
     () => ({
@@ -677,7 +739,8 @@ export default function App() {
       timeframe: selectedTimeframe || '5s',
       tradeCount: selectedTradeCount || 1,
       autoTrade,
-      tradeAmount
+      tradeAmount,
+      candleSummary: buildLiveChartSummary(latestCandlesRef.current, latestPriceRef.current)
     }),
     [selectedAsset, selectedTimeframe, selectedTradeCount, autoTrade, tradeAmount]
   );
@@ -690,10 +753,14 @@ export default function App() {
     onUserTranscript: (chunk) => appendLiveTranscript('user', chunk),
     onBotTranscript: (chunk) => appendLiveTranscript('bot', chunk),
     onToolCall: (calls) =>
-      executeToolCallsRef.current ? executeToolCallsRef.current(calls) : Promise.resolve([]),
+      executeToolCallsRef.current ? executeToolCallsRef.current(calls, true) : Promise.resolve([]),
     onTurnComplete: () => {
       liveUserMsgIdRef.current = null;
       liveBotMsgIdRef.current = null;
+      if (pendingLiveAutoMuteRef.current) {
+        liveTurnCompletedForMuteRef.current = true;
+        setLiveTurnDoneSeq((prev) => prev + 1);
+      }
     }
   });
 
@@ -703,6 +770,9 @@ export default function App() {
   const handleClearApiKey = useCallback(() => {
     saveActiveApiKey('');
     setConfirmedApiKey('');
+    if (session?.passKey) {
+      void deletePasskeyApiKeyFromFirestore(session.passKey).catch(() => {});
+    }
     setApiKeyError(null);
     talkMutedRef.current = true;
     setTalkActive(false);
@@ -711,7 +781,7 @@ export default function App() {
     setMicArmSeq(0);
     geminiLive.stopLive();
     stopSpeaking();
-  }, [geminiLive]);
+  }, [geminiLive, session?.passKey]);
 
   const handleSwitchApiKey = useCallback(
     (entryKey: string) => {
@@ -720,6 +790,9 @@ export default function App() {
       saveActiveApiKey(normalized);
       setConfirmedApiKey(normalized);
       setApiKeyHistory((prev) => upsertApiKeyHistory(prev, normalized));
+      if (session?.passKey) {
+        void savePasskeyApiKeyToFirestore(session.passKey, normalized).catch(() => {});
+      }
       setApiKeyError(null);
       setScanError(null);
       talkMutedRef.current = true;
@@ -731,7 +804,7 @@ export default function App() {
       stopSpeaking();
       playSoundFx('signalUp', soundEnabled);
     },
-    [geminiLive, soundEnabled]
+    [geminiLive, soundEnabled, session?.passKey]
   );
 
   const handleDeleteApiKeyFromHistory = useCallback(
@@ -1017,12 +1090,13 @@ export default function App() {
   );
 
   const executeLiveToolCalls = useCallback(
-    async (calls: LiveToolCall[]): Promise<LiveToolResponseItem[]> => {
+    async (calls: LiveToolCall[], fromLiveWs = false): Promise<LiveToolResponseItem[]> => {
       const responses: LiveToolResponseItem[] = [];
       let effectiveAsset = latestAppStateRef.current.selectedAsset;
       let effectiveTf: Timeframe = latestAppStateRef.current.selectedTimeframe || '5s';
       let effectiveCount: TradeCount = latestAppStateRef.current.selectedTradeCount || 1;
       let effectiveAuto = latestAppStateRef.current.autoTrade;
+      const hasActionCommand = calls.some((c) => ACTION_COMMAND_TOOLS.has(c.name));
 
       for (const call of calls) {
         const args = call.args || {};
@@ -1205,48 +1279,90 @@ export default function App() {
         });
       }
 
+      if (fromLiveWs && hasActionCommand) {
+        pendingLiveAutoMuteRef.current = true;
+        liveTurnCompletedForMuteRef.current = false;
+        if (liveAutoMuteTimerRef.current !== null) {
+          window.clearTimeout(liveAutoMuteTimerRef.current);
+        }
+        liveAutoMuteTimerRef.current = window.setTimeout(() => {
+          liveAutoMuteTimerRef.current = null;
+          if (pendingLiveAutoMuteRef.current) {
+            pendingLiveAutoMuteRef.current = false;
+            liveTurnCompletedForMuteRef.current = false;
+            talkMutedRef.current = true;
+            liveUserMsgIdRef.current = null;
+            liveBotMsgIdRef.current = null;
+            setTalkActive(false);
+            setTalkMuted(true);
+            setTalkSecondsLeft(0);
+            setMicArmSeq(0);
+            geminiLive.stopLive();
+          }
+        }, 5500);
+      }
+
       return responses;
     },
-    [executeScanForSignal, recordTradeExecution]
+    [executeScanForSignal, recordTradeExecution, geminiLive.stopLive]
   );
 
   executeToolCallsRef.current = executeLiveToolCalls;
 
-  // 10-Second Inactivity Auto-Mute Countdown for Gemini Live Trading Talk
-  const talkBusyRef = useRef(false);
-  talkBusyRef.current = isBotThinking || isScanning || isExecutingTrades || geminiLive.isSpeaking;
+  const muteTalkSessionInternal = useCallback(
+    (keepSpeech = false) => {
+      if (liveAutoMuteTimerRef.current !== null) {
+        window.clearTimeout(liveAutoMuteTimerRef.current);
+        liveAutoMuteTimerRef.current = null;
+      }
+      pendingLiveAutoMuteRef.current = false;
+      liveTurnCompletedForMuteRef.current = false;
+      talkMutedRef.current = true;
+      liveUserMsgIdRef.current = null;
+      liveBotMsgIdRef.current = null;
+      setTalkActive(false);
+      setTalkMuted(true);
+      setTalkSecondsLeft(0);
+      setMicArmSeq(0);
+      geminiLive.stopLive();
+      if (!keepSpeech) {
+        stopSpeaking();
+      }
+    },
+    [geminiLive.stopLive]
+  );
 
+  // Auto-mute after Gemini Live finishes speaking confirmation for an executed action command
   useEffect(() => {
-    if (!talkActive || talkMuted) return;
-    const timer = window.setInterval(() => {
-      if (talkBusyRef.current) return;
-      setTalkSecondsLeft((prev) => {
-        if (prev <= 1) {
-          talkMutedRef.current = true;
-          setTalkActive(false);
-          setTalkMuted(true);
-          setMicArmSeq(0);
-          liveUserMsgIdRef.current = null;
-          liveBotMsgIdRef.current = null;
-          geminiLive.stopLive();
-          stopSpeaking();
-          return 0;
+    if (
+      pendingLiveAutoMuteRef.current &&
+      liveTurnCompletedForMuteRef.current &&
+      !geminiLive.isSpeaking
+    ) {
+      const t = window.setTimeout(() => {
+        if (pendingLiveAutoMuteRef.current && !geminiLive.isSpeaking) {
+          muteTalkSessionInternal(true);
         }
-        return prev - 1;
-      });
-    }, 1000);
-    return () => window.clearInterval(timer);
-  }, [talkActive, talkMuted, geminiLive.stopLive]);
+      }, 150);
+      return () => window.clearTimeout(t);
+    }
+  }, [liveTurnDoneSeq, geminiLive.isSpeaking, muteTalkSessionInternal]);
 
   const handleStartTalkSession = useCallback(
     (withMic = true) => {
       if (!hasActiveApiAccess) return;
+      if (liveAutoMuteTimerRef.current !== null) {
+        window.clearTimeout(liveAutoMuteTimerRef.current);
+        liveAutoMuteTimerRef.current = null;
+      }
+      pendingLiveAutoMuteRef.current = false;
+      liveTurnCompletedForMuteRef.current = false;
       talkMutedRef.current = false;
       liveUserMsgIdRef.current = null;
       liveBotMsgIdRef.current = null;
       setTalkError(null);
       setTalkMuted(false);
-      setTalkSecondsLeft(10);
+      setTalkSecondsLeft(1);
       setTalkActive(true);
       setMicArmSeq((prev) => (withMic ? prev + 1 : 0));
       geminiLive.startLive(withMic);
@@ -1255,16 +1371,8 @@ export default function App() {
   );
 
   const handleMuteTalkSession = useCallback(() => {
-    talkMutedRef.current = true;
-    liveUserMsgIdRef.current = null;
-    liveBotMsgIdRef.current = null;
-    setTalkActive(false);
-    setTalkMuted(true);
-    setTalkSecondsLeft(0);
-    setMicArmSeq(0);
-    geminiLive.stopLive();
-    stopSpeaking();
-  }, [geminiLive.stopLive]);
+    muteTalkSessionInternal(false);
+  }, [muteTalkSessionInternal]);
 
   const handleAskBotQuestion = useCallback(
     async (questionText: string) => {
@@ -1274,7 +1382,7 @@ export default function App() {
       talkMutedRef.current = false;
       setTalkMuted(false);
       setTalkActive(true);
-      setTalkSecondsLeft(10);
+      setTalkSecondsLeft(1);
       liveUserMsgIdRef.current = null;
       liveBotMsgIdRef.current = null;
 
@@ -1285,7 +1393,7 @@ export default function App() {
         timestamp: Date.now()
       };
       const recentHistory = [...chatMessagesRef.current, userMsg]
-        .slice(-6)
+        .slice(-10)
         .map((m) => ({ sender: m.sender, text: m.text }));
 
       setChatMessages((prev) => [...prev.slice(-24), userMsg]);
@@ -1313,7 +1421,8 @@ export default function App() {
             timeframe: selectedTimeframe || '5s',
             tradeCount: selectedTradeCount || 1,
             autoTrade,
-            tradeAmount
+            tradeAmount,
+            candleSummary: buildLiveChartSummary(latestCandlesRef.current, latestPriceRef.current)
           },
           history: recentHistory
         });
@@ -1359,8 +1468,10 @@ export default function App() {
         const data = await fetchTalk(0);
 
         let summaryReply = (data.reply || '').trim();
+        let didActionCommand = false;
         if (data.toolCalls && data.toolCalls.length > 0) {
-          const results = await executeLiveToolCalls(data.toolCalls);
+          didActionCommand = data.toolCalls.some((c) => ACTION_COMMAND_TOOLS.has(c.name));
+          const results = await executeLiveToolCalls(data.toolCalls, false);
           if (!summaryReply) {
             const parts = results.map((r) => {
               const resp = r.response;
@@ -1406,9 +1517,10 @@ export default function App() {
           if (adminSettings.voiceEnabled) {
             speakBengali(summaryReply, true);
           }
-          if (!talkMutedRef.current) {
-            setTalkSecondsLeft(10);
-          }
+        }
+
+        if (didActionCommand) {
+          muteTalkSessionInternal(true);
         }
       } catch (err) {
         const friendly = formatClientErrorMessage(err);
@@ -1431,7 +1543,8 @@ export default function App() {
       selectedTradeCount,
       autoTrade,
       tradeAmount,
-      executeLiveToolCalls
+      executeLiveToolCalls,
+      muteTalkSessionInternal
     ]
   );
 

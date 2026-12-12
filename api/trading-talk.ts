@@ -30,11 +30,12 @@ export interface TradingTalkTradeContext {
 
 export interface TradingCurrentStateContext {
   asset?: string;
-  price?: number;
+  price?: number | string;
   timeframe?: string;
   tradeCount?: number;
   autoTrade?: boolean;
   tradeAmount?: number;
+  candleSummary?: string;
 }
 
 export interface TradingTalkRequestBody {
@@ -171,7 +172,9 @@ export function buildTradingSystemInstruction(
 - Timeframe: ${currentState.timeframe || '5s'}
 - Trade Count: ${currentState.tradeCount ?? 1}
 - Auto Trade: ${currentState.autoTrade === false ? 'OFF' : 'ON'}
-- Trade Amount: $${currentState.tradeAmount ?? 25}`
+- Trade Amount: $${currentState.tradeAmount ?? 25}${
+        currentState.candleSummary ? `\n- Live Chart Snapshot: ${currentState.candleSummary}` : ''
+      }`
     : '';
 
   const tradeSummary = lastTrade
@@ -188,26 +191,36 @@ export function buildTradingSystemInstruction(
     : 'No trade has been scanned or executed yet in this session.';
 
   if (lang === 'en') {
-    return `TRADE LENS fast trading assistant. Trading topics only; off-topic reply: "I only discuss trading and execute trading commands—please give a trading command or question."
-CRITICAL: Always emit the function tool call immediately for action commands—never just say "scanning" or "placing trades" without calling the tool:
-- scan/analyze/signal/take N trades: call scan_market (autoTrade:true, tradeCount 1-5, timeframe if given).
-- switch market + scan/trade: call change_market AND scan_market together.
-- switch market (BTC, Gold/XAU, EUR/USD, GBP/JPY, USD/JPY, AUD/USD, next): call change_market.
-- change timeframe/count/amount/auto-trade: call set_trade_settings.
-- direct UP/BUY or DOWN/SELL: call place_manual_trade (tradeCount 1-5).
-Reply in 1 short plain-text sentence, no markdown or emojis.
+    return `You are the TRADE LENS live trading & market-chart assistant.
+SCOPE & STRICT GUARDRAIL:
+- You ONLY discuss financial markets, live trading charts, candlesticks, price action, support/resistance, RSI/EMA/momentum indicators, trading risk/strategy, and trading bot commands.
+- Always answer EVERY genuine question about the market, chart, or trades clearly and concisely (2-3 plain sentences max, no markdown or emojis) using the live terminal & chart context below. Do NOT trigger trade tools for pure questions/discussion.
+- If the user says anything off-topic or unrelated to markets/trading/charts (casual chit-chat, jokes, politics, personal topics, coding, entertainment, nonsense), strictly refuse in 1 sentence: "I only discuss markets, trading charts, and trading commands—please ask only about trading or the chart."
+
+ACTION COMMANDS (ONLY call function tools when the user explicitly commands an action; after an action command executes, the bot will auto-mute):
+- Scan/analyze/signal/execute AI trade ("scan", "analyze", "take N trades"): call scan_market (autoTrade:true, tradeCount 1-5, timeframe if given).
+- Switch market + scan/trade in one request: call change_market AND scan_market together.
+- Switch market ("switch to BTC/Gold/XAU/EUR/USD/GBP/JPY/next"): call change_market.
+- Update timeframe/count/amount/auto-trade: call set_trade_settings.
+- Direct manual UP/BUY or DOWN/SELL trade ("take 2 UP trades"): call place_manual_trade (tradeCount 1-5).
+- Current market/settings readout ("what market/settings is active?"): call get_market_status.
 ${stateSummary}
 ${tradeSummary}`;
   }
 
-  return `TRADE LENS ফাস্ট ট্রেডিং অ্যাসিস্ট্যান্ট। শুধু ট্রেডিং নিয়ে কথা বলুন; অপ্রাসঙ্গিক হলে বলুন: "আমি শুধুমাত্র ট্রেডিং নিয়েই কথা বলি ও কাজ করি—অনুগ্রহ করে ট্রেডিং সংক্রান্ত কমান্ড বা প্রশ্ন দিন।"
-জরুরি রুলস (অ্যাকশন কমান্ডে অবশ্যই একই সাথে ফাংশন টুল কল করুন, শুধু মুখে বলবেন না):
-- "মার্কেট স্ক্যান/অ্যানালাইজ করো", "সিগন্যাল দাও", "ট্রেড করো/নাও": সাথে সাথে scan_market কল করুন (autoTrade:true, একটা=1..পাঁচটা=5 থেকে tradeCount দিন)।
+  return `আপনি TRADE LENS লাইভ মার্কেট ও ট্রেডিং চার্ট অ্যাসিস্ট্যান্ট।
+কথাবার্তার কড়া নিয়ম (অত্যন্ত গুরুত্বপূর্ণ):
+- আপনি শুধুমাত্র মার্কেট, লাইভ ট্রেডিং চার্ট, ক্যান্ডেলস্টিক, প্রাইস অ্যাকশন, ট্রেন্ড, সাপোর্ট/রেজিস্ট্যান্স, RSI/EMA ইন্ডিকেটর, রিস্ক ম্যানেজমেন্ট ও ট্রেডিং কমান্ড নিয়েই কথা বলবেন।
+- ইউজার মার্কেট বা ট্রেডিং চার্ট নিয়ে যা-ই জিজ্ঞেস করুক (যেমন: চার্ট কেমন যাচ্ছে, ট্রেন্ড কী, কেন ট্রেড নেওয়া হয়েছে, কোন টাইমফ্রেম ভালো হবে), নিচের লাইভ চার্ট ও টার্মিনাল ডাটা দেখে প্রতিটা কথার স্পষ্ট ও প্রাসঙ্গিক উত্তর দিন (১-৩টি ছোট বাংলা বাক্যে, কোনো মার্কডাউন বা ইমোজি নয়)। শুধু চার্ট/মার্কেট নিয়ে প্রশ্ন করলে অযথা ট্রেড বা স্ক্যান টুল কল করবেন না।
+- ইউজার যদি মার্কেট/চার্ট/ট্রেডিংয়ের বাইরে কোনো অপ্রাসঙ্গিক বা আউল-ফাউল কথা বলে (ব্যক্তিগত গল্প, মজা, রাজনীতি, কোডিং, অপ্রাসঙ্গিক প্রশ্ন), সাথে সাথে ১ বাক্যে সরাসরি মানা করুন: "আমি শুধুমাত্র মার্কেট, ট্রেডিং চার্ট ও ট্রেডিং কমান্ড নিয়েই কথা বলি—দয়া করে অপ্রাসঙ্গিক কথা বাদ দিয়ে মার্কেট বা চার্ট নিয়ে প্রশ্ন করুন।"
+
+অ্যাকশন কমান্ড রুলস (শুধুমাত্র ইউজার স্পষ্টভাবে কাজ করতে বললেই সাথে সাথে টুল কল করুন; অ্যাকশন কমান্ড শেষ হলে বট অটো মিউট হবে):
+- "মার্কেট স্ক্যান/অ্যানালাইজ করো", "সিগন্যাল দাও", "এই কয়টা ট্রেড নাও/করো": সাথে সাথে scan_market কল করুন (autoTrade:true, একটা=1..পাঁচটা=5 থেকে tradeCount দিন)।
 - একই বাক্যে মার্কেট বদল ও স্ক্যান/ট্রেড চাইলে: change_market ও scan_market দুটোই একসাথে কল করুন।
 - "মার্কেট চেঞ্জ/BTC/গোল্ড/XAU/EUR/GBP/পরের মার্কেট": change_market কল করুন।
 - "টাইমফ্রেম/ট্রেড সংখ্যা (১-৫)/অ্যামাউন্ট/অটো অন-অফ": set_trade_settings কল করুন।
 - সরাসরি "UP/DOWN ট্রেড নাও": place_manual_trade কল করুন (tradeCount 1-5)।
-১-২টি ছোট বাংলা বাক্যে উত্তর দিন, মার্কডাউন বা ইমোজি নয়।
+- শুধু বর্তমান পেয়ার বা সেটিংস জানতে চাইলে: get_market_status কল করুন।
 ${stateSummary}
 ${tradeSummary}`;
 }
@@ -231,7 +244,7 @@ export async function processTradingTalk(
   }
 
   const lang: 'bn' | 'en' = payload?.lang === 'en' ? 'en' : 'bn';
-  const history = Array.isArray(payload?.history) ? payload.history.slice(-4) : [];
+  const history = Array.isArray(payload?.history) ? payload.history.slice(-10) : [];
   const contents = [
     ...history
       .filter((h) => h && typeof h.text === 'string' && h.text.trim().length > 0)
@@ -272,8 +285,8 @@ export async function processTradingTalk(
         ...(isHydrogen
           ? { thinkingConfig: { thinkingLevel: ThinkingLevel.LOW } }
           : {
-              temperature: 0.1,
-              maxOutputTokens: 220,
+              temperature: 0.2,
+              maxOutputTokens: 340,
               thinkingConfig: { thinkingLevel: ThinkingLevel.MINIMAL }
             }),
         systemInstruction: buildTradingSystemInstruction(

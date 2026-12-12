@@ -1,6 +1,7 @@
 import { ApiKeyHistoryEntry } from '../types/trading';
 
 export const GEMINI_API_STORAGE_KEY = 'tradelens_gemini_api_key_v1';
+export const GEMINI_API_UPDATED_AT_KEY = 'tradelens_gemini_api_key_updated_at_v1';
 export const GEMINI_API_HISTORY_STORAGE_KEY = 'tradelens_gemini_api_key_history_v1';
 const MAX_KEY_HISTORY_ITEMS = 12;
 
@@ -12,12 +13,23 @@ export function loadActiveApiKey(): string {
   }
 }
 
-export function saveActiveApiKey(key: string): void {
+export function loadActiveApiKeyUpdatedAt(): number {
+  try {
+    const raw = Number(localStorage.getItem(GEMINI_API_UPDATED_AT_KEY) || '0');
+    return Number.isFinite(raw) && raw > 0 ? raw : 0;
+  } catch {
+    return 0;
+  }
+}
+
+export function saveActiveApiKey(key: string, updatedAtMs: number = Date.now()): void {
   try {
     if (key) {
       localStorage.setItem(GEMINI_API_STORAGE_KEY, key);
+      localStorage.setItem(GEMINI_API_UPDATED_AT_KEY, String(updatedAtMs));
     } else {
       localStorage.removeItem(GEMINI_API_STORAGE_KEY);
+      localStorage.removeItem(GEMINI_API_UPDATED_AT_KEY);
     }
   } catch {
     // Ignore storage errors in private mode

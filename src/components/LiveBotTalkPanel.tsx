@@ -88,7 +88,7 @@ export const LiveBotTalkPanel: React.FC<LiveBotTalkPanelProps> = ({
   const onAskRef = useRef(onAskQuestion);
 
   onAskRef.current = onAskQuestion;
-  const isLive = talkActive && !talkMuted && talkSecondsLeft > 0;
+  const isLive = talkActive && !talkMuted;
   const usingNativeLive = liveStatus === 'connecting' || liveStatus === 'live';
   const listening = usingNativeLive ? liveMicActive : fallbackListening;
 
@@ -118,8 +118,8 @@ export const LiveBotTalkPanel: React.FC<LiveBotTalkPanelProps> = ({
     if (!Rec) {
       setMicNote(
         lang === 'bn'
-          ? 'মাইক পাওয়া যায়নি—লিখে বা নিচের বাটনে ট্যাপ করুন (১০ সেকেন্ড লাইভ)।'
-          : 'Voice mic unavailable—type or tap a quick question during the 10s live window.'
+          ? 'মাইক পাওয়া যায়নি—মার্কেট ও চার্ট নিয়ে লিখে বা নিচের বাটনে ট্যাপ করুন।'
+          : 'Voice mic unavailable—type or tap a quick market/chart question below.'
       );
       return;
     }
@@ -249,43 +249,45 @@ export const LiveBotTalkPanel: React.FC<LiveBotTalkPanelProps> = ({
 
   const quickQuestions =
     lang === 'bn'
-      ? ['মার্কেট স্ক্যান করো', 'মার্কেট চেঞ্জ করো', 'কেন এই ট্রেড নিলে?']
-      : ['Scan market', 'Next market', 'Why this trade?'];
+      ? ['চার্ট এখন কেমন যাচ্ছে?', 'মার্কেট ট্রেন্ড কী?', 'মার্কেট স্ক্যান করো']
+      : ['How is the chart?', 'Market trend?', 'Scan market'];
 
-  const progressPct = Math.max(0, Math.min(100, (talkSecondsLeft / 10) * 100));
+  const progressPct = isLive ? 100 : 0;
   const combinedError = liveError || talkError;
 
   const liveHeadline = !isLive
     ? lang === 'bn'
       ? compact
-        ? 'অটো মিউট (১০সে)'
-        : 'অটো মিউট হয়েছে (১০ সেকেন্ড শেষ)'
-      : 'Auto-Muted (10s)'
+        ? 'মিউট · অন করুন'
+        : 'মিউট আছে · কমান্ড বা কথা বলতে অন করুন'
+      : compact
+      ? 'Muted · Turn On'
+      : 'Muted · Turn On to Talk'
     : liveStatus === 'connecting'
     ? lang === 'bn'
-      ? `কানেক্ট হচ্ছে... (${talkSecondsLeft}s)`
-      : `Connecting... (${talkSecondsLeft}s)`
+      ? 'কানেক্ট হচ্ছে...'
+      : 'Connecting...'
     : isLiveSpeaking
     ? lang === 'bn'
       ? compact
-        ? `Gemini বলছে · ${talkSecondsLeft}s`
-        : `Gemini কথা বলছে · ${talkSecondsLeft} সেকেন্ড বাকি`
-      : `Gemini Speaking · ${talkSecondsLeft}s`
+        ? 'Gemini বলছে...'
+        : 'Gemini মার্কেট নিয়ে বলছে...'
+      : 'Gemini Speaking...'
     : !listening
     ? lang === 'bn'
       ? compact
-        ? `মাইক অফ · ${talkSecondsLeft}s`
-        : `মাইক অফ — বলতে 🎤 ক্লিক করুন (${talkSecondsLeft}s)`
+        ? 'লাইভ · বলতে 🎤 চাপুন'
+        : 'লাইভ চালু · বলতে 🎤 ক্লিক করুন বা লিখুন'
       : compact
-      ? `Mic Off · ${talkSecondsLeft}s`
-      : `Mic Off — Click 🎤 (${talkSecondsLeft}s)`
+      ? 'Live · Click 🎤'
+      : 'Live On · Click 🎤 or Type'
     : lang === 'bn'
     ? compact
-      ? `শুনছি · ${talkSecondsLeft} সে.`
-      : `শুনছি · সরাসরি কথা বলুন (${talkSecondsLeft}s)`
+      ? 'শুনছি · মার্কেট/চার্ট'
+      : 'শুনছি · মার্কেট ও চার্ট নিয়ে কথা বলুন'
     : compact
-    ? `Listening · ${talkSecondsLeft}s`
-    : `Listening · Speak Now (${talkSecondsLeft}s)`;
+    ? 'Listening · Live'
+    : 'Listening · Discuss Market or Chart';
 
   const lastBotOrUserMsg = messages.length > 0 ? messages[messages.length - 1] : null;
 
@@ -337,11 +339,11 @@ export const LiveBotTalkPanel: React.FC<LiveBotTalkPanelProps> = ({
               <span>
                 {isLive
                   ? lang === 'bn'
-                    ? `মিউট (${talkSecondsLeft}s)`
-                    : `Mute (${talkSecondsLeft}s)`
+                    ? 'মিউট'
+                    : 'Mute'
                   : lang === 'bn'
-                  ? 'অন (১০সে)'
-                  : 'On (10s)'}
+                  ? 'অন করুন'
+                  : 'Turn On'}
               </span>
             </button>
           </div>
@@ -413,11 +415,11 @@ export const LiveBotTalkPanel: React.FC<LiveBotTalkPanelProps> = ({
                   : 'Muted — Turn On'
                 : listening
                 ? lang === 'bn'
-                  ? `শুনছি (${talkSecondsLeft}s)...`
-                  : `Listening (${talkSecondsLeft}s)...`
+                  ? 'শুনছি (মার্কেট/চার্ট)...'
+                  : 'Listening (Market/Chart)...'
                 : lang === 'bn'
-                ? 'বলুন বা লিখুন...'
-                : 'Speak or type...'
+                ? 'মার্কেট/চার্ট নিয়ে বলুন বা লিখুন...'
+                : 'Ask about market or chart...'
             }
             className="h-6.5 min-w-0 flex-1 rounded-md border border-white/15 bg-[#060c19] px-2 text-[9.5px] text-white placeholder:text-slate-500 focus-visible:outline-2 focus-visible:outline-[#22d3ee] disabled:opacity-55"
           />
@@ -474,8 +476,8 @@ export const LiveBotTalkPanel: React.FC<LiveBotTalkPanelProps> = ({
                 <ShieldCheck className="h-2.5 w-2.5 shrink-0 text-[#34d399]" />
                 <span className="truncate">
                   {lang === 'bn'
-                    ? 'ট্রেডিং ও এ-টু-জেড ভয়েস কন্ট্রোল'
-                    : 'Gemini voice · A-to-Z trading control'}
+                    ? 'মার্কেট ও চার্ট কথোপকথন · কমান্ড দিলে অটো মিউট'
+                    : 'Market & chart chat · Auto-mutes on trade command'}
                 </span>
               </p>
             </div>
@@ -494,11 +496,11 @@ export const LiveBotTalkPanel: React.FC<LiveBotTalkPanelProps> = ({
             <span>
               {isLive
                 ? lang === 'bn'
-                  ? `মিউট (${talkSecondsLeft}s)`
-                  : `Mute (${talkSecondsLeft}s)`
+                  ? 'মিউট'
+                  : 'Mute'
                 : lang === 'bn'
-                ? 'আবার অন করুন (১০সে)'
-                : 'Turn On (10s)'}
+                ? 'কথা অন করুন'
+                : 'Turn On'}
             </span>
           </button>
         </div>
@@ -619,8 +621,8 @@ export const LiveBotTalkPanel: React.FC<LiveBotTalkPanelProps> = ({
                 ? 'মাইক্রোফোন চালু/বন্ধ'
                 : 'Toggle mic'
               : lang === 'bn'
-              ? '১০ সেকেন্ড লাইভ চালু করুন'
-              : 'Start 10s live talk'
+              ? 'লাইভ কথা চালু করুন'
+              : 'Start live talk'
           }
           className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border transition-all active:translate-y-0.5 ${
             isLive && listening
@@ -641,15 +643,15 @@ export const LiveBotTalkPanel: React.FC<LiveBotTalkPanelProps> = ({
           placeholder={
             !isLive
               ? lang === 'bn'
-                ? 'মিউট আছে — "আবার অন করুন (১০সে)" চাপুন'
-                : 'Auto-muted — Turn On (10s)'
+                ? 'মিউট আছে — "কথা অন করুন" চাপুন'
+                : 'Muted — Turn On to talk'
               : listening
               ? lang === 'bn'
-                ? `শুনছি (${talkSecondsLeft}s)...`
-                : `Listening (${talkSecondsLeft}s)...`
+                ? 'শুনছি — মার্কেট বা চার্ট নিয়ে বলুন...'
+                : 'Listening — talk about market or chart...'
               : lang === 'bn'
-              ? 'ট্রেডিং নিয়ে প্রশ্ন লিখুন বা বলুন...'
-              : 'Ask about trading...'
+              ? 'মার্কেট বা ট্রেডিং চার্ট নিয়ে প্রশ্ন লিখুন...'
+              : 'Ask about market or trading chart...'
           }
           className="h-9 min-w-0 flex-1 rounded-lg border border-white/15 bg-[#060c19] px-3 text-xs text-white placeholder:text-slate-500 focus-visible:outline-2 focus-visible:outline-[#22d3ee] disabled:opacity-55"
         />

@@ -18,11 +18,12 @@ export interface LiveToolResponseItem {
 
 export interface LiveCurrentStateContext {
   asset?: string;
-  price?: number;
+  price?: number | string;
   timeframe?: string;
   tradeCount?: number;
   autoTrade?: boolean;
   tradeAmount?: number;
+  candleSummary?: string;
 }
 
 interface UseGeminiLiveOptions {
@@ -464,7 +465,15 @@ export function useGeminiLive({
         }
 
         if (msg.type === 'toolCall' && Array.isArray(msg.calls) && msg.calls.length > 0) {
-          if (msg.calls.some((c) => c.name === 'scan_market')) {
+          if (
+            msg.calls.some(
+              (c) =>
+                c.name === 'scan_market' ||
+                c.name === 'place_manual_trade' ||
+                c.name === 'change_market' ||
+                c.name === 'set_trade_settings'
+            )
+          ) {
             pendingMicStartRef.current = false;
             stopMicCapture();
           }
