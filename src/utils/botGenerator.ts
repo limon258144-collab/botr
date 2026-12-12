@@ -104,6 +104,8 @@ export function generateStandaloneBotCode(
     chatInput: '',
     micListening: false,
     micNote: '',
+    liveStatus: 'idle',
+    liveSpeaking: false,
     talkActive: false,
     talkMuted: true,
     talkSeconds: 0,
@@ -920,13 +922,68 @@ export function generateStandaloneBotCode(
   var ORB_IMG_HTML = '<img src="' + LOGO_URL + '" alt="TRADE LENS" draggable="false" style="position:relative;z-index:2;width:54px;height:54px;border-radius:9999px;object-fit:cover;pointer-events:none"/>';
   var HEADER_LOGO_HTML = '<img src="' + LOGO_URL + '" alt="TL" draggable="false" style="position:relative;z-index:2;width:34px;height:34px;border-radius:8px;object-fit:cover;pointer-events:none"/>';
 
-  function verifyAndSaveApiKey(rawKey) {
-    var rawParts = (rawKey || '').split(/[\\s,;]+/);
-    var uniqueTokens = [];
-    for (var kIdx = 0; kIdx < rawParts.length; kIdx++) {
-      var tok = (rawParts[kIdx] || '').trim();
-      if (tok && uniqueTokens.indexOf(tok) === -1) uniqueTokens.push(tok);
+  function getUserApiTokens(rawStr) {
+    var parts = ((rawStr !== undefined ? rawStr : state.apiKey) || '').split(/[\\s,;]+/);
+    var out = [];
+    for (var i = 0; i < parts.length; i++) {
+      var tok = (parts[i] || '').trim();
+      if (tok && out.indexOf(tok) === -1) out.push(tok);
     }
+    return out;
+  }
+
+  function isKeyOrQuotaErrMsg(errText) {
+    var lower = (errText || '').toLowerCase();
+    return (
+      lower.indexOf('api_key_invalid') !== -1 ||
+      lower.indexOf('api key not valid') !== -1 ||
+      lower.indexOf('invalid api key') !== -1 ||
+      lower.indexOf('unauthenticated') !== -1 ||
+      lower.indexOf('permission_denied') !== -1 ||
+      lower.indexOf('missing_key') !== -1 ||
+      lower.indexOf('resource_exhausted') !== -1 ||
+      lower.indexOf('quota') !== -1 ||
+      lower.indexOf('http 400') !== -1 ||
+      lower.indexOf('http 401') !== -1 ||
+      lower.indexOf('http 403') !== -1 ||
+      lower.indexOf('http 429') !== -1
+    );
+  }
+
+  function verifyKeyDirectGemini(tokens, idx) {
+    if (idx >= tokens.length) {
+      return Promise.reject(new Error('[HTTP 400] Gemini API Key verification failed.'));
+    }
+    var candidate = tokens[idx];
+    var url = 'https://generativelanguage.googleapis.com/v1beta/models?pageSize=1&key=' + encodeURIComponent(candidate);
+    var ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
+    var timer = ctrl ? setTimeout(function () { try { ctrl.abort(); } catch (e) {} }, 4500) : null;
+    return fetch(url, { method: 'GET', signal: ctrl ? ctrl.signal : undefined })
+      .then(function (res) {
+        if (timer) clearTimeout(timer);
+        return res.json().catch(function () { return {}; }).then(function (data) {
+          if (!res.ok) {
+            var errMsg = (data && data.error && data.error.message) || ('HTTP ' + res.status);
+            var formatted = normalizeWidgetError(errMsg, '[HTTP ' + res.status + '] API Key verification failed.');
+            if (idx + 1 < tokens.length) {
+              return verifyKeyDirectGemini(tokens, idx + 1);
+            }
+            throw new Error(formatted);
+          }
+          return true;
+        });
+      })
+      .catch(function (err) {
+        if (timer) clearTimeout(timer);
+        if (idx + 1 < tokens.length && isKeyOrQuotaErrMsg(err && err.message)) {
+          return verifyKeyDirectGemini(tokens, idx + 1);
+        }
+        throw err;
+      });
+  }
+
+  function verifyAndSaveApiKey(rawKey) {
+    var uniqueTokens = getUserApiTokens(rawKey);
     var trimmed = uniqueTokens.join(',');
     state.apiKeyInput = trimmed;
     if (uniqueTokens.length === 0) {
@@ -967,39 +1024,73 @@ export function generateStandaloneBotCode(
     state.scanError = '';
     renderPanel();
 
-    console.log('[TRADE LENS][Widget] /api/trade-analyze (verify) calling Gemini with user key ending in:', formatKeyTails(trimmed));
-    fetch(ANALYZE_API_URL, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ mode: 'verify', apiKey: trimmed, apiKeys: uniqueTokens })
-    })
-      .then(function (res) {
-        return res.json().catch(function () { return {}; }).then(function (data) {
-          if (!res.ok || !data.ok) {
-            throw new Error(normalizeWidgetError(data.error, '[HTTP ' + res.status + '] API Key verification failed.'));
-          }
-          commitApiKey();
-        });
+    console.log('[TRADE LENS][Widget] Verifying user Gemini key ending in:', formatKeyTails(trimmed));
+    verifyKeyDirectGemini(uniqueTokens, 0)
+      .then(function () {
+        commitApiKey();
       })
-      .catch(function (err) {
-        var msg = normalizeWidgetError(err && err.message, '[NETWORK_ERROR] API Key verification failed.');
-        state.apiKeyVerifying = false;
-        state.apiKeyError = msg;
-        playFx(240, 160, 0.12);
-        renderPanel();
+      .catch(function (directErr) {
+        var directMsg = (directErr && directErr.message) ? directErr.message : '';
+        if (isKeyOrQuotaErrMsg(directMsg)) {
+          state.apiKeyVerifying = false;
+          state.apiKeyError = normalizeWidgetError(directMsg, 'API Key verification failed.');
+          playFx(240, 160, 0.12);
+          renderPanel();
+          return;
+        }
+        fetch(ANALYZE_API_URL, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ mode: 'verify', apiKey: trimmed, apiKeys: uniqueTokens })
+        })
+          .then(function (res) {
+            return res.json().catch(function () { return {}; }).then(function (data) {
+              if (!res.ok || !data.ok) {
+                throw new Error(normalizeWidgetError(data.error, '[HTTP ' + res.status + '] API Key verification failed.'));
+              }
+              commitApiKey();
+            });
+          })
+          .catch(function (err) {
+            var msg = normalizeWidgetError(err && err.message, '[NETWORK_ERROR] API Key verification failed.');
+            state.apiKeyVerifying = false;
+            state.apiKeyError = msg;
+            playFx(240, 160, 0.12);
+            renderPanel();
+          });
       });
   }
 
   var activeRec = null;
-  function stopTalkMic() {
+  var recAutoRestartTimer = null;
+  var recStartedAtMs = 0;
+  var recFastFailCount = 0;
+  var userMicPaused = false;
+  var fatalMicErr = false;
+
+  function clearRecAutoRestartTimer() {
+    if (recAutoRestartTimer) {
+      clearTimeout(recAutoRestartTimer);
+      recAutoRestartTimer = null;
+    }
+  }
+
+  function stopTalkMic(manualPause) {
+    clearRecAutoRestartTimer();
+    if (manualPause) userMicPaused = true;
     try {
       if (activeRec) {
+        activeRec.onresult = null;
+        activeRec.onerror = null;
+        activeRec.onend = null;
         if (typeof activeRec.abort === 'function') activeRec.abort();
         activeRec.stop();
       }
     } catch (e) {}
     activeRec = null;
-    state.micListening = false;
+    if (state.liveStatus !== 'live') {
+      state.micListening = false;
+    }
   }
 
   function trySwitchQuotexMarket(rawAsset) {
@@ -1059,14 +1150,139 @@ export function generateStandaloneBotCode(
     return false;
   }
 
-  function executeWidgetToolCalls(calls, onComplete) {
+  var WIDGET_TOOL_DECLARATIONS = [
+    {
+      name: 'scan_market',
+      description:
+        'Analyze/scan the current live chart with AI for an UP or DOWN signal. Set autoTrade=false when the user ONLY asks to analyze/scan/check the market ("মার্কেট এনালাইজ করো", "সিগন্যাল দেখো") so you ask before placing trades. Set autoTrade=true ONLY when the user explicitly commands to analyze/scan AND take/place trades together ("মার্কেট এনালাইজ করে ৫টা ট্রেড নাও").',
+      parameters: {
+        type: 'OBJECT',
+        properties: {
+          timeframe: {
+            type: 'STRING',
+            description: 'Optional timeframe override: 5s, 10s, 15s, 20s, 30s, or 1m'
+          },
+          tradeCount: {
+            type: 'INTEGER',
+            description:
+              'Optional number of trades between 1 and 5. Always extract from words like একটা/1, দুইটা/২টা/2, তিনটা/৩টা/3, চারটা/৪টা/4, পাঁচটা/৫টা/5.'
+          },
+          autoTrade: {
+            type: 'BOOLEAN',
+            description:
+              'false = analyze only and ask user confirmation ("বস আপ/ডাউনের সিগন্যাল পাইছি, ট্রেড কি নিব?"). true = analyze AND execute trades immediately.'
+          }
+        }
+      }
+    },
+    {
+      name: 'change_market',
+      description:
+        'Switch the active trading market/pair on the chart terminal or cycle to the next market.',
+      parameters: {
+        type: 'OBJECT',
+        properties: {
+          asset: {
+            type: 'STRING',
+            description: 'Target asset symbol or alias (e.g. "EUR/USD", "GBP/JPY", "BTC/USD", "XAU/USD", "next")'
+          }
+        },
+        required: ['asset']
+      }
+    },
+    {
+      name: 'set_trade_settings',
+      description:
+        'Update trading bot settings: timeframe (5s, 10s, 15s, 20s, 30s, 1m), trade count (1-5), auto-trade ON/OFF, or trade amount in USD.',
+      parameters: {
+        type: 'OBJECT',
+        properties: {
+          timeframe: { type: 'STRING', description: 'Timeframe: 5s, 10s, 15s, 20s, 30s, or 1m' },
+          tradeCount: { type: 'INTEGER', description: 'Number of trades from 1 to 5' },
+          autoTrade: { type: 'BOOLEAN', description: 'Enable (true) or disable (false) auto-trade' },
+          tradeAmount: { type: 'NUMBER', description: 'Trade amount in USD' }
+        }
+      }
+    },
+    {
+      name: 'place_manual_trade',
+      description:
+        'Place UP (BUY/CALL) or DOWN (SELL/PUT) trade(s) on the current market. Also call this when the user confirms a previously analyzed signal (e.g., "আচ্ছা ট্রেড নাও", "হ্যাঁ নাও", "ট্রেড করো") using the direction from Latest TRADE LENS Trade Context.',
+      parameters: {
+        type: 'OBJECT',
+        properties: {
+          direction: {
+            type: 'STRING',
+            description: 'UP or DOWN. If confirming a scanned signal without naming direction, match Latest Trade Context direction.'
+          },
+          tradeCount: {
+            type: 'INTEGER',
+            description: 'Number of trades (1-5). Extract from words like একটা=1, দুইটা=2, তিনটা=3, চারটা=4, পাঁচটা=5.'
+          }
+        }
+      }
+    },
+    {
+      name: 'get_market_status',
+      description: 'Fetch the current active market pair, live price, timeframe, trade count, auto-trade mode, and last trade analysis.',
+      parameters: { type: 'OBJECT', properties: {} }
+    }
+  ];
+
+  function buildWidgetSystemInstruction() {
+    var assetName = detectQuotexAssetName();
+    var priceTxt = detectQuotexPriceText() || 'N/A';
+    var chartSum = buildQuotexChartSummary();
+    var stateSummary =
+      'Active Terminal State:\\n' +
+      '- Selected Market: ' + assetName + '\\n' +
+      '- Live Price: ' + priceTxt + '\\n' +
+      '- Timeframe: ' + state.timeframe + '\\n' +
+      '- Trade Count: ' + state.tradeCount + '\\n' +
+      '- Auto Trade: ' + (state.autoTrade ? 'ON' : 'OFF') + '\\n' +
+      '- ' + chartSum;
+
+    var lt = state.lastTrade;
+    var tradeSummary = lt
+      ? 'Latest TRADE LENS Trade Context:\\n' +
+        '- Asset: ' + (lt.asset || assetName) + '\\n' +
+        '- Direction: ' + (lt.direction || 'Unknown') + '\\n' +
+        '- Timeframe: ' + (lt.timeframe || state.timeframe) + '\\n' +
+        '- Trade Count: ' + (lt.tradeCount || 1) + '\\n' +
+        '- 3-Word Rationale (BN): ' + (lt.reason3Words || 'N/A') + '\\n' +
+        '- RSI: ' + (lt.rsi || 'N/A') + '\\n' +
+        '- EMA Trend: ' + (lt.emaTrend || 'N/A') + '\\n' +
+        '- Confidence: ' + (lt.confidence || 'N/A') + '%'
+      : 'No trade has been scanned or executed yet in this session.';
+
+    return (
+      'আপনি TRADE LENS ভয়েস-কন্ট্রোলড এআই ট্রেডিং পার্টনার।\\n' +
+      'কথাবার্তার মূল নিয়ম (অত্যন্ত গুরুত্বপূর্ণ):\\n' +
+      '- ইউজার ভয়েস কন্ট্রোলে যা-ই বলুক—মার্কেট, ট্রেডিং চার্ট, ক্যান্ডেল নিয়ে প্রশ্ন করুক বা এমনেই সাধারণ/র‍্যান্ডম আড্ডা ও গল্প করুক—প্রতিটা কথার উত্তর দিন! কোনো কথা বাদ বা মানা করবেন না।\\n' +
+      '- সব কথার উত্তর সম্পূর্ণ স্বাভাবিক ও প্রাঞ্জল বাংলাতে দিন ("বস" সম্বোধন করুন), ১-৩টি ছোট বাক্যে, কোনো মার্কডাউন বা ইমোজি ছাড়া। শুধু সাধারণ কথা বা মার্কেট আড্ডায় অযথা ট্রেড টুল কল করবেন না।\\n\\n' +
+      'অ্যানালাইজ ও ট্রেড নেওয়ার ২টি আলাদা কমান্ড নিয়ম:\\n' +
+      '১) শুধু মার্কেট এনালাইজ করতে বললে (যেমন: "আচ্ছা মার্কেটটা এনালাইজ করো তো", "মার্কেট দেখো", "সিগন্যাল চেক করো"—যেখানে ট্রেড নিতে বলেনি):\\n' +
+      '   - scan_market টুল কল করুন autoTrade: false দিয়ে।\\n' +
+      '   - টুল রেজাল্ট (executed: false) পেলে বাংলায় বলুন: "বস, আপের জন্য একটা সিগন্যাল পাইছি (<কারণ>, কনফিডেন্স <confidence>%), ট্রেড কি নিব?" (অথবা ডাউনের জন্য)। এই সময় বট মিউট হবে না, ইউজারের হ্যাঁ/না উত্তরের অপেক্ষা করবে।\\n' +
+      '২) ইউজার যখন উত্তর দেয় "আচ্ছা ট্রেড নাও", "হ্যাঁ নাও", "সিগন্যালটা নাও", "ট্রেড করো" অথবা সরাসরি "UP/DOWN ট্রেড নাও":\\n' +
+      '   - সাথে সাথে place_manual_trade কল করুন (দিক না বললে সর্বশেষ সিগন্যালের UP/DOWN দিন, সংখ্যা বললে tradeCount ১-৫ দিন)। ট্রেড নেওয়ার পর বাংলায় নিশ্চিত করে বলুন এবং তারপর বট অটো মিউট হবে।\\n' +
+      '৩) একসাথে অ্যানালাইজ করে ট্রেড নিতে বললে (যেমন: "মার্কেট এনালাইজ করে পাঁচটা ট্রেড নাও", "স্ক্যান করে ৩টা ট্রেড করো"):\\n' +
+      '   - scan_market কল করুন autoTrade: true এবং tradeCount (১-৫) দিয়ে। ট্রেড নেওয়ার পর বাংলায় নিশ্চিত করে বলুন এবং তারপর বট অটো মিউট হবে।\\n' +
+      '৪) মার্কেট বদল ("BTC/গোল্ড/EUR/GBP/পরের মার্কেট"): change_market কল করুন। টাইমফ্রেম/ট্রেড সংখ্যা/অটো বদলাতে: set_trade_settings কল করুন। শুধু বর্তমান অবস্থা জানতে: get_market_status কল করুন।\\n' +
+      stateSummary + '\\n' + tradeSummary
+    );
+  }
+
+  function executeWidgetToolCalls(calls, onComplete, opts) {
+    var options = opts || {};
     var idx = 0;
     var messages = [];
+    var responses = [];
     var willAutoMute = shouldWidgetToolCallsAutoMute(calls);
 
     function next() {
       if (idx >= calls.length) {
-        onComplete(messages.join(' '), willAutoMute);
+        onComplete(messages.join(' '), willAutoMute, responses);
         return;
       }
       var call = calls[idx++];
@@ -1085,7 +1301,9 @@ export function generateStandaloneBotCode(
         state.cooldown = 0;
         runScan(tf, cnt, function (err, sig) {
           if (err) {
-            messages.push(err.message || 'স্ক্যান ব্যর্থ হয়েছে।');
+            var errText = err.message || 'স্ক্যান ব্যর্থ হয়েছে।';
+            messages.push(errText);
+            responses.push({ id: call.id, name: call.name, response: { ok: false, error: errText } });
           } else if (sig) {
             var dirBn = sig.direction === 'UP' ? 'আপের' : 'ডাউনের';
             var dirTradeBn = sig.direction === 'UP' ? 'আপ (UP)' : 'ডাউন (DOWN)';
@@ -1094,16 +1312,36 @@ export function generateStandaloneBotCode(
             } else {
               messages.push('বস, ' + sig.asset + ' মার্কেট এনালাইজ করে ' + cnt + 'টা ' + dirTradeBn + ' ট্রেড নিয়ে নিয়েছি (' + sig.reason3Words + ', কনফিডেন্স ' + sig.confidence + '%)।');
             }
+            responses.push({
+              id: call.id,
+              name: call.name,
+              response: {
+                ok: true,
+                direction: sig.direction,
+                asset: sig.asset,
+                timeframe: sig.timeframe,
+                tradeCount: sig.tradeCount,
+                confidence: sig.confidence,
+                reason3Words: sig.reason3Words,
+                reason3WordsEn: sig.reason3WordsEn,
+                rsi: sig.rsi,
+                emaTrend: sig.emaTrend,
+                executed: Boolean(effectiveAuto)
+              }
+            });
+          } else {
+            responses.push({ id: call.id, name: call.name, response: { ok: false, error: 'স্ক্যান সম্পন্ন হয়নি।' } });
           }
           next();
-        }, true, effectiveAuto);
+        }, true, effectiveAuto, Boolean(options.keepMic) || !effectiveAuto);
         return;
       }
 
       if (call.name === 'change_market') {
         var switched = trySwitchQuotexMarket(args.asset);
         playFx(620, 920, 0.06);
-        messages.push('মার্কেট পরিবর্তন করে ' + switched + ' সিলেক্ট করা হয়েছে।');
+        messages.push('বস, মার্কেট পরিবর্তন করে ' + switched + ' সিলেক্ট করা হয়েছে।');
+        responses.push({ id: call.id, name: call.name, response: { ok: true, selectedAsset: switched } });
         setTimeout(next, 350);
         return;
       }
@@ -1116,7 +1354,12 @@ export function generateStandaloneBotCode(
         if (cNum >= 1 && cNum <= 5) state.tradeCount = cNum;
         if (typeof args.autoTrade === 'boolean') state.autoTrade = args.autoTrade;
         playFx(480, 760, 0.07);
-        messages.push('সেটিংস আপডেট: ' + state.timeframe + ', ' + state.tradeCount + 'x, অটো ' + (state.autoTrade ? 'ON' : 'OFF') + '।');
+        messages.push('বস, সেটিংস আপডেট হয়েছে: ' + state.timeframe + ', ' + state.tradeCount + 'x, অটো ' + (state.autoTrade ? 'ON' : 'OFF') + '।');
+        responses.push({
+          id: call.id,
+          name: call.name,
+          response: { ok: true, timeframe: state.timeframe, tradeCount: state.tradeCount, autoTrade: state.autoTrade }
+        });
         next();
         return;
       }
@@ -1126,6 +1369,7 @@ export function generateStandaloneBotCode(
         var rawDir = typeof args.direction === 'string' ? args.direction.trim().toUpperCase() : '';
         var dir = rawDir === 'DOWN' ? 'DOWN' : (rawDir === 'UP' ? 'UP' : fallbackDir);
         var tCnt = Math.max(1, Math.min(5, parseInt(args.tradeCount, 10) || (state.lastTrade && state.lastTrade.tradeCount) || state.tradeCount || 1));
+        var curAsset = detectQuotexAssetName();
         var wasOpenManual = state.expanded;
         if (wasOpenManual) {
           state.expanded = false;
@@ -1144,19 +1388,47 @@ export function generateStandaloneBotCode(
         setTimeout(function () {
           if (wasOpenManual) {
             state.expanded = true;
+            renderPanel();
           }
-          messages.push('বস, ' + tCnt + 'টা ' + (dir === 'UP' ? 'আপ (UP)' : 'ডাউন (DOWN)') + ' ট্রেড নিয়ে নিয়েছি।');
+          messages.push('বস, ' + curAsset + '-এ ' + tCnt + 'টা ' + (dir === 'UP' ? 'আপ (UP)' : 'ডাউন (DOWN)') + ' ট্রেড নিয়ে নিয়েছি।');
+          responses.push({
+            id: call.id,
+            name: call.name,
+            response: {
+              ok: true,
+              direction: dir,
+              asset: curAsset,
+              timeframe: state.timeframe,
+              tradeCount: tCnt
+            }
+          });
           next();
         }, manualDoneDelay);
         return;
       }
 
       if (call.name === 'get_market_status') {
-        messages.push(detectQuotexAssetName() + ' · ' + state.timeframe + ' · ' + state.tradeCount + 'x · অটো ' + (state.autoTrade ? 'ON' : 'OFF') + '।');
+        var curA = detectQuotexAssetName();
+        var curP = detectQuotexPriceText() || 'N/A';
+        messages.push('বস, এখন ' + curA + ' মার্কেট চলছে, দাম ' + curP + ', টাইমফ্রেম ' + state.timeframe + ', ট্রেড ' + state.tradeCount + 'x।');
+        responses.push({
+          id: call.id,
+          name: call.name,
+          response: {
+            ok: true,
+            asset: curA,
+            livePrice: curP,
+            timeframe: state.timeframe,
+            tradeCount: state.tradeCount,
+            autoTrade: state.autoTrade,
+            lastTrade: state.lastTrade
+          }
+        });
         next();
         return;
       }
 
+      responses.push({ id: call.id, name: call.name, response: { ok: false, error: 'Unknown tool' } });
       next();
     }
 
@@ -1199,6 +1471,657 @@ export function generateStandaloneBotCode(
     return 'Live canvas bias: ' + biasTxt + ' (score ' + bias.toFixed(2) + ')' + (pTxt ? ', visible price ' + pTxt : '') + '.';
   }
 
+  /* ---- Direct Browser Gemini Live WebSocket Engine (matches website useGeminiLive) ---- */
+  var liveWs = null;
+  var liveReady = false;
+  var liveSessionActive = false;
+  var pendingLiveMicStart = false;
+  var liveConnectTimer = null;
+  var liveMicStream = null;
+  var liveInputCtx = null;
+  var liveProcessor = null;
+  var liveOutputCtx = null;
+  var liveNextStartTime = 0;
+  var liveActiveSources = [];
+  var pendingLiveAutoMute = false;
+  var liveTurnCompletedForMute = false;
+  var liveAutoMuteTimer = null;
+  var liveUserStreamIdx = -1;
+  var liveBotStreamIdx = -1;
+
+  function downsampleFloat32To16kBase64(input, sourceRate) {
+    var targetRate = 16000;
+    var samples;
+    if (!sourceRate || sourceRate === targetRate || sourceRate <= 0) {
+      samples = input;
+    } else {
+      var ratio = sourceRate / targetRate;
+      var outLen = Math.max(1, Math.round(input.length / ratio));
+      samples = new Float32Array(outLen);
+      for (var i = 0; i < outLen; i++) {
+        var idx = i * ratio;
+        var i0 = Math.floor(idx);
+        var i1 = Math.min(input.length - 1, i0 + 1);
+        var frac = idx - i0;
+        samples[i] = input[i0] * (1 - frac) + input[i1] * frac;
+      }
+    }
+    var pcm = new Int16Array(samples.length);
+    for (var j = 0; j < samples.length; j++) {
+      var s = Math.max(-1, Math.min(1, samples[j]));
+      pcm[j] = s < 0 ? s * 0x8000 : s * 0x7fff;
+    }
+    var bytes = new Uint8Array(pcm.buffer);
+    var bin = '';
+    var chunkSize = 0x8000;
+    for (var k = 0; k < bytes.length; k += chunkSize) {
+      bin += String.fromCharCode.apply(null, bytes.subarray(k, k + chunkSize));
+    }
+    return btoa(bin);
+  }
+
+  function decodeBase64Pcm24k(base64) {
+    var bin = atob(base64);
+    var bytes = new Uint8Array(bin.length);
+    for (var i = 0; i < bin.length; i++) {
+      bytes[i] = bin.charCodeAt(i);
+    }
+    var int16 = new Int16Array(bytes.buffer, bytes.byteOffset, Math.floor(bytes.byteLength / 2));
+    var f32 = new Float32Array(int16.length);
+    for (var j = 0; j < int16.length; j++) {
+      f32[j] = int16[j] / 32768;
+    }
+    return f32;
+  }
+
+  function updateTalkDomQuick() {
+    if (!state.talkMode || !state.expanded) return;
+    var isLiveTalk = state.talkActive && !state.talkMuted;
+    var stEl = document.getElementById('tl-talk-status');
+    if (stEl) {
+      stEl.textContent = !isLiveTalk
+        ? '🔇 মিউট · অন করুন'
+        : state.liveStatus === 'connecting'
+        ? '⚡ কানেক্ট হচ্ছে...'
+        : state.liveSpeaking
+        ? '🔊 Gemini বলছে...'
+        : state.micListening
+        ? '🎙️ শুনছি (বাংলায় বলুন)'
+        : '🎤 লাইভ · যা খুশি বলুন';
+    }
+    var boxEl = document.getElementById('tl-chat-box');
+    var latestTxt = state.talkThinking
+      ? 'Gemini কাজ করছে...'
+      : (state.chatMessages.length ? state.chatMessages[state.chatMessages.length - 1].text : '');
+    if (boxEl && latestTxt) {
+      boxEl.textContent = latestTxt;
+      boxEl.scrollTop = boxEl.scrollHeight;
+    }
+    var micBtnEl = document.getElementById('tl-mic-btn');
+    if (micBtnEl) {
+      micBtnEl.textContent = isLiveTalk && state.micListening ? '⏹' : '🎤';
+      micBtnEl.style.background = isLiveTalk && state.micListening ? '#ef4444' : '';
+      micBtnEl.style.color = isLiveTalk && state.micListening ? '#fff' : isLiveTalk ? '#22d3ee' : '#94a3b8';
+      micBtnEl.style.borderColor = isLiveTalk && state.micListening ? '#ef4444' : isLiveTalk ? 'rgba(34,211,238,0.55)' : 'rgba(148,163,184,0.25)';
+    }
+    var activeEl = document.activeElement;
+    if (!activeEl || activeEl.id !== 'tl-chat-in') {
+      var chatInEl = document.getElementById('tl-chat-in');
+      if (chatInEl) {
+        chatInEl.placeholder = !isLiveTalk
+          ? 'মিউট — অন করুন'
+          : state.micListening
+          ? 'শুনছি (বাংলায় বলুন)...'
+          : 'যা খুশি বলুন বা লিখুন...';
+      }
+    }
+  }
+
+  function appendLiveTranscriptMsg(sender, chunk) {
+    if (!chunk || !chunk.trim()) return;
+    var isUser = sender === 'user';
+    var curIdx = isUser ? liveUserStreamIdx : liveBotStreamIdx;
+    if (isUser) {
+      liveBotStreamIdx = -1;
+    } else {
+      liveUserStreamIdx = -1;
+    }
+    if (curIdx >= 0 && curIdx < state.chatMessages.length && state.chatMessages[curIdx].sender === sender) {
+      state.chatMessages[curIdx].text += chunk;
+    } else {
+      state.chatMessages.push({ sender: sender, text: chunk.replace(/^\\s+/, '') });
+      if (state.chatMessages.length > 26) {
+        state.chatMessages = state.chatMessages.slice(-26);
+      }
+      curIdx = state.chatMessages.length - 1;
+      if (isUser) liveUserStreamIdx = curIdx;
+      else liveBotStreamIdx = curIdx;
+    }
+    var activeEl = document.activeElement;
+    if (activeEl && activeEl.id === 'tl-chat-in') {
+      updateTalkDomQuick();
+    } else if (!document.getElementById('tl-chat-box')) {
+      renderPanel();
+    } else {
+      updateTalkDomQuick();
+    }
+  }
+
+  function clearLiveConnectTimer() {
+    if (liveConnectTimer) {
+      clearTimeout(liveConnectTimer);
+      liveConnectTimer = null;
+    }
+  }
+
+  function clearLiveAutoMuteTimer() {
+    if (liveAutoMuteTimer) {
+      clearTimeout(liveAutoMuteTimer);
+      liveAutoMuteTimer = null;
+    }
+  }
+
+  function stopLiveOutputPlayback() {
+    for (var i = 0; i < liveActiveSources.length; i++) {
+      try {
+        liveActiveSources[i].stop();
+        liveActiveSources[i].disconnect();
+      } catch (e) {}
+    }
+    liveActiveSources = [];
+    liveNextStartTime = 0;
+    state.liveSpeaking = false;
+  }
+
+  function stopLiveMicCapture() {
+    if (liveProcessor) {
+      try {
+        liveProcessor.onaudioprocess = null;
+        liveProcessor.disconnect();
+      } catch (e) {}
+      liveProcessor = null;
+    }
+    if (liveMicStream) {
+      var tracks = liveMicStream.getTracks();
+      for (var i = 0; i < tracks.length; i++) {
+        try { tracks[i].stop(); } catch (e) {}
+      }
+      liveMicStream = null;
+    }
+    if (liveInputCtx) {
+      try { liveInputCtx.close(); } catch (e) {}
+      liveInputCtx = null;
+    }
+    if (state.liveStatus === 'live' || state.liveStatus === 'connecting') {
+      state.micListening = false;
+    }
+  }
+
+  function maybeFinishPendingAutoMute() {
+    if (pendingLiveAutoMute && liveTurnCompletedForMute && liveActiveSources.length === 0) {
+      setTimeout(function () {
+        if (pendingLiveAutoMute && liveActiveSources.length === 0) {
+          muteTalkSession(true);
+        }
+      }, 160);
+    }
+  }
+
+  function scheduleLivePcmPlayback(base64Audio) {
+    if (!liveOutputCtx || !liveSessionActive || !state.soundEnabled) return;
+    try {
+      if (liveOutputCtx.state === 'suspended') liveOutputCtx.resume();
+      var samples = decodeBase64Pcm24k(base64Audio);
+      if (!samples.length) return;
+      var buf = liveOutputCtx.createBuffer(1, samples.length, 24000);
+      buf.getChannelData(0).set(samples);
+      var src = liveOutputCtx.createBufferSource();
+      src.buffer = buf;
+      src.connect(liveOutputCtx.destination);
+      var nowT = liveOutputCtx.currentTime;
+      var startAt = liveNextStartTime <= nowT ? nowT + 0.015 : liveNextStartTime;
+      src.start(startAt);
+      liveNextStartTime = startAt + buf.duration;
+      liveActiveSources.push(src);
+      state.liveSpeaking = true;
+      updateTalkDomQuick();
+      src.onended = function () {
+        var idx = liveActiveSources.indexOf(src);
+        if (idx !== -1) liveActiveSources.splice(idx, 1);
+        if (liveActiveSources.length === 0) {
+          state.liveSpeaking = false;
+          updateTalkDomQuick();
+          maybeFinishPendingAutoMute();
+        }
+      };
+    } catch (e) {}
+  }
+
+  function stopWidgetLive() {
+    liveSessionActive = false;
+    liveReady = false;
+    pendingLiveMicStart = false;
+    pendingLiveAutoMute = false;
+    liveTurnCompletedForMute = false;
+    liveUserStreamIdx = -1;
+    liveBotStreamIdx = -1;
+    clearLiveConnectTimer();
+    clearLiveAutoMuteTimer();
+    stopLiveMicCapture();
+    stopLiveOutputPlayback();
+    if (liveWs) {
+      var ws = liveWs;
+      liveWs = null;
+      try {
+        ws.onopen = null;
+        ws.onmessage = null;
+        ws.onerror = null;
+        ws.onclose = null;
+        ws.close();
+      } catch (e) {}
+    }
+    if (liveOutputCtx) {
+      try { liveOutputCtx.close(); } catch (e) {}
+      liveOutputCtx = null;
+    }
+    state.liveStatus = 'idle';
+    state.liveSpeaking = false;
+  }
+
+  function switchToFallbackVoice() {
+    stopLiveMicCapture();
+    if (liveWs) {
+      var oldWs = liveWs;
+      liveWs = null;
+      try {
+        oldWs.onopen = null;
+        oldWs.onmessage = null;
+        oldWs.onerror = null;
+        oldWs.onclose = null;
+        oldWs.close();
+      } catch (e) {}
+    }
+    liveReady = false;
+    state.liveStatus = 'fallback';
+    updateTalkDomQuick();
+    if (state.talkMode && state.talkActive && !state.talkMuted && !state.talkThinking && !userMicPaused && !fatalMicErr) {
+      startTalkMic();
+      updateTalkDomQuick();
+    }
+  }
+
+  function startLiveMicCapture() {
+    if (!liveSessionActive || state.talkMuted) return;
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+      switchToFallbackVoice();
+      return;
+    }
+    stopLiveMicCapture();
+    navigator.mediaDevices.getUserMedia({
+      audio: {
+        channelCount: 1,
+        echoCancellation: true,
+        noiseSuppression: true,
+        autoGainControl: true
+      }
+    }).then(function (stream) {
+      if (!liveSessionActive || !liveReady || state.talkMuted) {
+        var tks = stream.getTracks();
+        for (var i = 0; i < tks.length; i++) { try { tks[i].stop(); } catch (e) {} }
+        return;
+      }
+      var ACtx = window.AudioContext || window.webkitAudioContext;
+      var inCtx;
+      try {
+        inCtx = new ACtx({ sampleRate: 16000 });
+      } catch (e2) {
+        inCtx = new ACtx();
+      }
+      if (inCtx.state === 'suspended') {
+        try { inCtx.resume(); } catch (e3) {}
+      }
+      var src = inCtx.createMediaStreamSource(stream);
+      var proc = inCtx.createScriptProcessor(1024, 1, 1);
+      var silent = inCtx.createGain();
+      silent.gain.value = 0;
+      proc.onaudioprocess = function (ev) {
+        if (!liveSessionActive || !liveReady || !liveWs || liveWs.readyState !== 1 || state.talkMuted) return;
+        var raw = ev.inputBuffer.getChannelData(0);
+        var b64 = downsampleFloat32To16kBase64(raw, inCtx.sampleRate);
+        try {
+          liveWs.send(JSON.stringify({ realtimeInput: { audio: { data: b64, mimeType: 'audio/pcm;rate=16000' } } }));
+        } catch (se) {}
+      };
+      src.connect(proc);
+      proc.connect(silent);
+      silent.connect(inCtx.destination);
+      liveMicStream = stream;
+      liveInputCtx = inCtx;
+      liveProcessor = proc;
+      state.micListening = true;
+      state.micNote = '';
+      fatalMicErr = false;
+      userMicPaused = false;
+      updateTalkDomQuick();
+    }).catch(function () {
+      state.micListening = false;
+      fatalMicErr = true;
+      state.micNote = 'মাইক্রোফোন অনুমতি পাওয়া যায়নি—ব্রাউজার থেকে Allow করুন বা লিখে বলুন।';
+      renderPanel();
+    });
+  }
+
+  function openDirectLiveSocket(tokens, keyIdx) {
+    if (!liveSessionActive || keyIdx >= tokens.length) {
+      switchToFallbackVoice();
+      return;
+    }
+    var activeKey = tokens[keyIdx];
+    var wsUrl = 'wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent?key=' + encodeURIComponent(activeKey);
+    console.log('[TRADE LENS][Widget] Direct Gemini Live connecting with user key ending in:', '...' + activeKey.slice(-4));
+    var ws;
+    try {
+      ws = new WebSocket(wsUrl);
+    } catch (e) {
+      switchToFallbackVoice();
+      return;
+    }
+    liveWs = ws;
+    clearLiveConnectTimer();
+    liveConnectTimer = setTimeout(function () {
+      liveConnectTimer = null;
+      if (!liveSessionActive || liveReady) return;
+      try { ws.close(); } catch (e2) {}
+      if (liveWs === ws) liveWs = null;
+      switchToFallbackVoice();
+    }, 5500);
+
+    ws.onopen = function () {
+      if (!liveSessionActive || liveWs !== ws) {
+        try { ws.close(); } catch (e) {}
+        return;
+      }
+      var setupMsg = {
+        setup: {
+          model: 'models/gemini-3.8-live',
+          generationConfig: {
+            responseModalities: ['AUDIO'],
+            speechConfig: {
+              voiceConfig: {
+                prebuiltVoiceConfig: { voiceName: 'Zephyr' }
+              }
+            }
+          },
+          systemInstruction: {
+            parts: [{ text: buildWidgetSystemInstruction() }]
+          },
+          tools: [{ functionDeclarations: WIDGET_TOOL_DECLARATIONS }],
+          inputAudioTranscription: {},
+          outputAudioTranscription: {}
+        }
+      };
+      try {
+        ws.send(JSON.stringify(setupMsg));
+      } catch (e) {
+        switchToFallbackVoice();
+      }
+    };
+
+    function handleLivePayloadText(jsonStr) {
+      if (!liveSessionActive || liveWs !== ws) return;
+      var msg;
+      try {
+        msg = JSON.parse(jsonStr);
+      } catch (pe) {
+        return;
+      }
+      if (msg.setupComplete && !liveReady) {
+        clearLiveConnectTimer();
+        liveReady = true;
+        state.liveStatus = 'live';
+        state.talkError = '';
+        updateTalkDomQuick();
+        if (pendingLiveMicStart && !state.talkMuted) {
+          pendingLiveMicStart = false;
+          startLiveMicCapture();
+        }
+      }
+      if (msg.toolCall && Array.isArray(msg.toolCall.functionCalls) && msg.toolCall.functionCalls.length > 0) {
+        var fCalls = [];
+        for (var c = 0; c < msg.toolCall.functionCalls.length; c++) {
+          var fc = msg.toolCall.functionCalls[c];
+          if (fc && typeof fc.name === 'string') {
+            fCalls.push({ id: fc.id, name: fc.name, args: fc.args || {} });
+          }
+        }
+        if (fCalls.length > 0) {
+          var willAutoMute = shouldWidgetToolCallsAutoMute(fCalls);
+          if (willAutoMute) {
+            pendingLiveMicStart = false;
+            stopLiveMicCapture();
+            updateTalkDomQuick();
+          }
+          executeWidgetToolCalls(fCalls, function (summary, shouldMute, toolResponses) {
+            if (liveSessionActive && liveWs === ws && ws.readyState === 1) {
+              try {
+                ws.send(JSON.stringify({ toolResponse: { functionResponses: toolResponses } }));
+              } catch (te) {}
+              if (shouldMute) {
+                pendingLiveAutoMute = true;
+                liveTurnCompletedForMute = false;
+                clearLiveAutoMuteTimer();
+                liveAutoMuteTimer = setTimeout(function () {
+                  liveAutoMuteTimer = null;
+                  if (pendingLiveAutoMute) {
+                    muteTalkSession(true);
+                  }
+                }, 6000);
+              }
+            }
+          }, { keepMic: !willAutoMute, skipVoice: true });
+        }
+        return;
+      }
+      var sc = msg.serverContent;
+      if (sc) {
+        if (sc.inputTranscription && sc.inputTranscription.text) {
+          appendLiveTranscriptMsg('user', sc.inputTranscription.text);
+        }
+        if (sc.outputTranscription && sc.outputTranscription.text) {
+          appendLiveTranscriptMsg('bot', sc.outputTranscription.text);
+        }
+        var parts = (sc.modelTurn && sc.modelTurn.parts) || [];
+        for (var p = 0; p < parts.length; p++) {
+          var pt = parts[p];
+          if (pt && pt.inlineData && pt.inlineData.data) {
+            scheduleLivePcmPlayback(pt.inlineData.data);
+          }
+        }
+        if (sc.interrupted) {
+          stopLiveOutputPlayback();
+          liveUserStreamIdx = -1;
+          liveBotStreamIdx = -1;
+          updateTalkDomQuick();
+        }
+        if (sc.turnComplete) {
+          liveUserStreamIdx = -1;
+          liveBotStreamIdx = -1;
+          if (pendingLiveAutoMute) {
+            liveTurnCompletedForMute = true;
+            maybeFinishPendingAutoMute();
+          }
+        }
+      }
+    }
+
+    ws.onmessage = function (ev) {
+      if (!liveSessionActive || liveWs !== ws) return;
+      if (typeof ev.data === 'string') {
+        handleLivePayloadText(ev.data);
+      } else if (typeof Blob !== 'undefined' && ev.data instanceof Blob) {
+        ev.data.text().then(handleLivePayloadText).catch(function () {});
+      } else if (typeof ArrayBuffer !== 'undefined' && ev.data instanceof ArrayBuffer) {
+        try {
+          handleLivePayloadText(new TextDecoder().decode(ev.data));
+        } catch (de) {}
+      }
+    };
+
+    ws.onerror = function () {
+      clearLiveConnectTimer();
+      if (!liveSessionActive || liveWs !== ws) return;
+      if (!liveReady && keyIdx + 1 < tokens.length) {
+        try { ws.close(); } catch (e) {}
+        openDirectLiveSocket(tokens, keyIdx + 1);
+        return;
+      }
+      switchToFallbackVoice();
+    };
+
+    ws.onclose = function (ev) {
+      clearLiveConnectTimer();
+      if (!liveSessionActive || liveWs !== ws) return;
+      var reason = (ev && ev.reason) || '';
+      if (!liveReady && reason && isKeyOrQuotaErrMsg(reason)) {
+        if (keyIdx + 1 < tokens.length) {
+          openDirectLiveSocket(tokens, keyIdx + 1);
+          return;
+        }
+        state.liveStatus = 'error';
+        state.talkError = normalizeWidgetError(reason, 'Gemini Live সংযোগ ব্যর্থ হয়েছে।');
+        stopLiveMicCapture();
+        renderPanel();
+        return;
+      }
+      if (liveReady && !state.talkMuted && state.talkActive) {
+        switchToFallbackVoice();
+      } else if (!liveReady) {
+        switchToFallbackVoice();
+      }
+    };
+  }
+
+  function startWidgetLive(withMic) {
+    stopWidgetLive();
+    var tokens = getUserApiTokens(state.apiKey);
+    if (!tokens.length) {
+      state.liveStatus = 'error';
+      state.talkError = '[HTTP 400 / MISSING_KEY] কোনো User Gemini API Key পাওয়া যায়নি।';
+      renderPanel();
+      return;
+    }
+    liveSessionActive = true;
+    liveReady = false;
+    pendingLiveMicStart = Boolean(withMic);
+    state.liveStatus = 'connecting';
+    state.talkError = '';
+    try {
+      var ACtx = window.AudioContext || window.webkitAudioContext;
+      if (ACtx) {
+        liveOutputCtx = new ACtx({ sampleRate: 24000 });
+        if (liveOutputCtx.state === 'suspended') liveOutputCtx.resume();
+        liveNextStartTime = 0;
+      }
+    } catch (e) {}
+    openDirectLiveSocket(tokens, 0);
+  }
+
+  function sendDirectGeminiTalkRest(clean, historyPayload, tokens, keyIdx) {
+    if (keyIdx >= tokens.length) {
+      return Promise.reject(new Error('Gemini সংযোগ ব্যর্থ হয়েছে।'));
+    }
+    var activeKey = tokens[keyIdx];
+    var contents = [];
+    for (var i = 0; i < historyPayload.length - 1; i++) {
+      var h = historyPayload[i];
+      if (h && h.text) {
+        contents.push({
+          role: h.sender === 'user' ? 'user' : 'model',
+          parts: [{ text: h.text }]
+        });
+      }
+    }
+    contents.push({ role: 'user', parts: [{ text: clean }] });
+
+    var sysObj = { parts: [{ text: buildWidgetSystemInstruction() }] };
+    var toolsArr = [{ functionDeclarations: WIDGET_TOOL_DECLARATIONS }];
+
+    function callModel(modelName, isHydrogen, timeoutMs) {
+      var url = 'https://generativelanguage.googleapis.com/v1beta/models/' + modelName + ':generateContent?key=' + encodeURIComponent(activeKey);
+      var genCfg = isHydrogen
+        ? { thinkingConfig: { thinkingLevel: 'LOW' } }
+        : { temperature: 0.2, maxOutputTokens: 340, thinkingConfig: { thinkingLevel: 'MINIMAL' } };
+      var bodyStr = JSON.stringify({
+        contents: contents,
+        systemInstruction: sysObj,
+        tools: toolsArr,
+        generationConfig: genCfg
+      });
+      var ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
+      var tm = ctrl ? setTimeout(function () { try { ctrl.abort(); } catch (e) {} }, timeoutMs) : null;
+      return fetch(url, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: bodyStr,
+        signal: ctrl ? ctrl.signal : undefined
+      }).then(function (res) {
+        if (tm) clearTimeout(tm);
+        return res.json().catch(function () { return {}; }).then(function (data) {
+          if (!res.ok) {
+            var errMsg = (data && data.error && data.error.message) || ('HTTP ' + res.status);
+            throw new Error(normalizeWidgetError(errMsg, 'Request failed (' + res.status + ')'));
+          }
+          var cand = data && data.candidates && data.candidates[0];
+          var parts = (cand && cand.content && cand.content.parts) || [];
+          var replyParts = [];
+          var calls = [];
+          for (var p = 0; p < parts.length; p++) {
+            var pt = parts[p];
+            if (!pt) continue;
+            if (typeof pt.text === 'string' && !pt.thought && pt.text.trim()) {
+              replyParts.push(pt.text.trim());
+            }
+            if (pt.functionCall && typeof pt.functionCall.name === 'string') {
+              calls.push({
+                id: pt.functionCall.id || ('fc-' + p),
+                name: pt.functionCall.name,
+                args: pt.functionCall.args || {}
+              });
+            }
+          }
+          var reply = replyParts.join(' ').trim();
+          if (!reply && calls.length === 0) {
+            throw new Error('Empty response received from Gemini API.');
+          }
+          return {
+            reply: reply || undefined,
+            toolCalls: calls.length > 0 ? calls : undefined
+          };
+        });
+      }).catch(function (err) {
+        if (tm) clearTimeout(tm);
+        throw err;
+      });
+    }
+
+    console.log('[TRADE LENS][Widget] Direct Gemini REST talk with user key ending in:', '...' + activeKey.slice(-4));
+    return callModel('gemini-3.1-flash-lite', false, 5200).catch(function (err) {
+      var msg = (err && err.message) || '';
+      if (isKeyOrQuotaErrMsg(msg)) {
+        if (keyIdx + 1 < tokens.length) {
+          return sendDirectGeminiTalkRest(clean, historyPayload, tokens, keyIdx + 1);
+        }
+        throw err;
+      }
+      return callModel('gemini-4-hydrogen', true, 6500).catch(function (err2) {
+        if (isKeyOrQuotaErrMsg(err2 && err2.message) && keyIdx + 1 < tokens.length) {
+          return sendDirectGeminiTalkRest(clean, historyPayload, tokens, keyIdx + 1);
+        }
+        throw err2;
+      });
+    });
+  }
+
   function askGeminiTrading(txt, fromVoice) {
     var clean = (txt || '').trim();
     if (!clean || state.talkThinking) return;
@@ -1217,79 +2140,82 @@ export function generateStandaloneBotCode(
     state.talkSeconds = 1;
     state.chatInput = '';
     state.talkError = '';
-    state.talkThinking = true;
+    liveUserStreamIdx = -1;
+    liveBotStreamIdx = -1;
     state.chatMessages.push({ sender: 'user', text: clean });
     if (state.chatMessages.length > 26) state.chatMessages = state.chatMessages.slice(-26);
     playFx(540, 860, 0.06);
+
+    if (liveSessionActive && liveReady && liveWs && liveWs.readyState === 1) {
+      stopLiveOutputPlayback();
+      renderPanel();
+      try {
+        liveWs.send(JSON.stringify({ realtimeInput: { text: clean } }));
+        return;
+      } catch (wsErr) {}
+    }
+
+    state.talkThinking = true;
     renderPanel();
 
     var historyPayload = state.chatMessages.slice(-10).map(function (m) {
       return { sender: m.sender, text: m.text };
     });
-    var livePriceTxt = detectQuotexPriceText();
-    var payloadStr = JSON.stringify({
-      message: clean,
-      apiKey: state.apiKey,
-      lang: 'bn',
-      lastTrade: state.lastTrade,
-      currentState: {
-        asset: detectQuotexAssetName(),
-        price: livePriceTxt || undefined,
-        timeframe: state.timeframe,
-        tradeCount: state.tradeCount,
-        autoTrade: state.autoTrade,
-        candleSummary: buildQuotexChartSummary()
-      },
-      history: historyPayload
-    });
+    var tokens = getUserApiTokens(state.apiKey);
 
-    function postTalk(attempt) {
-      console.log('[TRADE LENS][Widget] /api/trading-talk calling Gemini with user key ending in:', formatKeyTails(state.apiKey));
+    function postBackendTalkFallback() {
+      var livePriceTxt = detectQuotexPriceText();
+      var payloadStr = JSON.stringify({
+        message: clean,
+        apiKey: state.apiKey,
+        lang: 'bn',
+        lastTrade: state.lastTrade,
+        currentState: {
+          asset: detectQuotexAssetName(),
+          price: livePriceTxt || undefined,
+          timeframe: state.timeframe,
+          tradeCount: state.tradeCount,
+          autoTrade: state.autoTrade,
+          candleSummary: buildQuotexChartSummary()
+        },
+        history: historyPayload
+      });
       return fetch(TALK_API_URL, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: payloadStr
-      })
-        .then(function (res) {
-          return res.json().catch(function () { return {}; }).then(function (data) {
-            var hasCalls = Array.isArray(data.toolCalls) && data.toolCalls.length > 0;
-            if (!res.ok || (!data.reply && !hasCalls)) {
-              var retryable = res.status === 502 || res.status === 503;
-              if (retryable && attempt < 1) {
-                return new Promise(function (resolve) { setTimeout(resolve, 250); }).then(function () {
-                  return postTalk(attempt + 1);
-                });
-              }
-              throw new Error(normalizeWidgetError(data.error, 'Request failed (' + res.status + ')'));
-            }
-            return data;
-          });
-        })
-        .catch(function (err) {
-          var em = (err && err.message) ? err.message : '';
-          if (attempt < 1 && /failed to fetch|network|load failed/i.test(em)) {
-            return new Promise(function (resolve) { setTimeout(resolve, 250); }).then(function () {
-              return postTalk(attempt + 1);
-            });
+      }).then(function (res) {
+        return res.json().catch(function () { return {}; }).then(function (data) {
+          var hasCalls = Array.isArray(data.toolCalls) && data.toolCalls.length > 0;
+          if (!res.ok || (!data.reply && !hasCalls)) {
+            throw new Error(normalizeWidgetError(data.error, 'Request failed (' + res.status + ')'));
           }
-          throw err;
+          return data;
         });
+      });
     }
 
     function maybeRearmVoiceMic(shouldRearm) {
-      if (!shouldRearm || !fromVoice || state.talkMuted || !state.talkMode) return;
+      if (!shouldRearm || state.talkMuted || !state.talkMode || userMicPaused || fatalMicErr) return;
+      if (!fromVoice && state.liveStatus !== 'fallback') return;
       setTimeout(function () {
-        if (!state.talkMuted && state.talkMode) {
+        if (!state.talkMuted && state.talkMode && state.talkActive && !state.talkThinking && !userMicPaused && !fatalMicErr) {
           startTalkMic();
           renderPanel();
         }
       }, 150);
     }
 
-    postTalk(0)
+    sendDirectGeminiTalkRest(clean, historyPayload, tokens, 0)
+      .catch(function (directErr) {
+        var msg = (directErr && directErr.message) ? directErr.message : '';
+        if (isKeyOrQuotaErrMsg(msg)) throw directErr;
+        return postBackendTalkFallback();
+      })
       .then(function (data) {
         var hasCalls = Array.isArray(data.toolCalls) && data.toolCalls.length > 0;
         if (hasCalls) {
+          var preAutoMute = shouldWidgetToolCallsAutoMute(data.toolCalls);
           executeWidgetToolCalls(data.toolCalls, function (toolSummary, willAutoMute) {
             state.talkThinking = false;
             var finalMsg = (data.reply && data.reply.trim()) ? data.reply.trim() : toolSummary;
@@ -1311,7 +2237,7 @@ export function generateStandaloneBotCode(
             } else {
               renderPanel();
             }
-          });
+          }, { keepMic: !preAutoMute, skipVoice: true });
           return;
         }
         state.talkThinking = false;
@@ -1339,21 +2265,33 @@ export function generateStandaloneBotCode(
 
   function startTalkMic() {
     if (!state.talkActive || state.talkMuted) return;
-    var Rec = window.SpeechRecognition || window.webkitSpeechRecognition;
-    if (!Rec) {
-      state.micNote = 'এই ব্রাউজারে মাইক সাপোর্ট নেই—লিখে বা উপরের বাটনে ট্যাপ করুন।';
+    if (state.liveStatus === 'live' && liveSessionActive && liveReady) {
+      userMicPaused = false;
+      startLiveMicCapture();
       return;
     }
-    stopTalkMic();
+    var Rec = window.SpeechRecognition || window.webkitSpeechRecognition;
+    if (!Rec) {
+      state.micNote = 'এই ব্রাউজারে মাইক সাপোর্ট নেই—লিখে বা কথা বলুন।';
+      return;
+    }
+    stopTalkMic(false);
+    userMicPaused = false;
+    fatalMicErr = false;
     try {
       var rec = new Rec();
       rec.lang = 'bn-BD';
       rec.interimResults = false;
       rec.maxAlternatives = 1;
+      recStartedAtMs = Date.now();
+      var hadSpeechResult = false;
+      var hadFatalErr = false;
       rec.onresult = function (ev) {
-        stopTalkMic();
+        hadSpeechResult = true;
+        recFastFailCount = 0;
+        stopTalkMic(false);
         var spoken = ev.results && ev.results[0] && ev.results[0][0] && ev.results[0][0].transcript;
-        if (spoken && state.talkMode) {
+        if (spoken && state.talkMode && !state.talkMuted) {
           askGeminiTrading(spoken, true);
         } else {
           renderPanel();
@@ -1363,20 +2301,41 @@ export function generateStandaloneBotCode(
         state.micListening = false;
         var errCode = ev && ev.error ? ev.error : '';
         if (errCode === 'not-allowed' || errCode === 'service-not-allowed') {
+          hadFatalErr = true;
+          fatalMicErr = true;
           state.micNote = 'মাইক্রোফোন অনুমতি পাওয়া যায়নি—ব্রাউজার থেকে Allow করুন বা লিখে বলুন।';
         } else if (errCode === 'audio-capture') {
+          hadFatalErr = true;
+          fatalMicErr = true;
           state.micNote = 'মাইক্রোফোন ডিভাইস পাওয়া যায়নি—মাইক চেক করুন।';
-        } else if (errCode === 'no-speech') {
-          state.micNote = 'কোনো কথা শোনা যায়নি—আবার 🎤 ক্লিক করে বলুন।';
         } else if (errCode === 'network') {
           state.micNote = 'ভয়েস নেটওয়ার্ক সমস্যা—আবার 🎤 ক্লিক করুন বা লিখুন।';
         }
-        renderPanel();
+        updateTalkDomQuick();
       };
       rec.onend = function () {
         state.micListening = false;
         activeRec = null;
-        renderPanel();
+        var elapsed = Date.now() - recStartedAtMs;
+        if (!hadSpeechResult && !hadFatalErr && !userMicPaused && state.talkMode && state.talkActive && !state.talkMuted && !state.talkThinking && !state.scanning) {
+          if (elapsed < 450) recFastFailCount += 1;
+          else recFastFailCount = 0;
+          if (recFastFailCount < 4) {
+            clearRecAutoRestartTimer();
+            recAutoRestartTimer = setTimeout(function () {
+              recAutoRestartTimer = null;
+              if (!userMicPaused && !fatalMicErr && state.talkMode && state.talkActive && !state.talkMuted && !state.talkThinking && !state.scanning && state.liveStatus !== 'live') {
+                startTalkMic();
+                updateTalkDomQuick();
+              }
+            }, 260);
+          } else {
+            state.micNote = 'কথা বলতে 🎤 বাটনে ক্লিক করুন বা নিচে লিখুন।';
+            renderPanel();
+          }
+          return;
+        }
+        updateTalkDomQuick();
       };
       activeRec = rec;
       state.micListening = true;
@@ -1394,28 +2353,41 @@ export function generateStandaloneBotCode(
       return;
     }
     var shouldStartMic = withMic !== false;
+    userMicPaused = false;
+    fatalMicErr = false;
+    recFastFailCount = 0;
     state.talkMuted = false;
     state.talkActive = true;
     state.talkSeconds = 1;
     state.talkError = '';
-    stopTalkMic();
+    state.micNote = '';
+    stopTalkMic(false);
     playFx(600, 960, 0.08);
+    startWidgetLive(false);
     renderPanel();
+
+    function armMicAfterGreeting() {
+      if (!shouldStartMic || state.talkMuted || !state.talkMode || !state.talkActive || state.talkThinking || userMicPaused || fatalMicErr) {
+        return;
+      }
+      if (state.liveStatus === 'live' && liveReady) {
+        pendingLiveMicStart = false;
+        startLiveMicCapture();
+      } else if (state.liveStatus === 'connecting') {
+        pendingLiveMicStart = true;
+      } else {
+        startTalkMic();
+        updateTalkDomQuick();
+      }
+    }
+
     var openGreeting = 'হ্যালো বস! আমি শুনছি, যা খুশি বলুন।';
     if (state.soundEnabled) {
       speakBn(openGreeting, function () {
-        if (shouldStartMic && !state.talkMuted && state.talkMode && state.talkActive && !state.talkThinking) {
-          setTimeout(function () {
-            if (!state.talkMuted && state.talkMode && state.talkActive && !state.talkThinking) {
-              startTalkMic();
-              renderPanel();
-            }
-          }, 120);
-        }
+        setTimeout(armMicAfterGreeting, 120);
       });
-    } else if (shouldStartMic) {
-      startTalkMic();
-      renderPanel();
+    } else {
+      armMicAfterGreeting();
     }
   }
 
@@ -1423,7 +2395,10 @@ export function generateStandaloneBotCode(
     state.talkActive = false;
     state.talkMuted = true;
     state.talkSeconds = 0;
-    stopTalkMic();
+    state.micListening = false;
+    userMicPaused = true;
+    stopTalkMic(true);
+    stopWidgetLive();
     if (!keepSpeech) {
       stopSpeakBn();
     }
@@ -1806,7 +2781,7 @@ export function generateStandaloneBotCode(
           '</div>' +
           '<div style="border-radius:6px;padding:3.5px 5px;border:1px solid ' + (isLiveTalk ? 'rgba(34,211,238,0.5)' : 'rgba(255,255,255,0.14)') + ';background:' + (isLiveTalk ? 'linear-gradient(90deg,#0b2342,#131d44,#1d123b)' : '#080f1f') + '">' +
             '<div style="display:flex;align-items:center;justify-content:space-between;gap:3px">' +
-              '<div id="tl-talk-status" style="font-size:8.5px;font-weight:800;color:#fff;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">' + (isLiveTalk ? (state.micListening ? '🎙️ শুনছি (বাংলায় বলুন)' : '🎤 লাইভ · যা খুশি বলুন') : '🔇 মিউট · অন করুন') + '</div>' +
+              '<div id="tl-talk-status" style="font-size:8.5px;font-weight:800;color:#fff;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">' + (!isLiveTalk ? '🔇 মিউট · অন করুন' : state.liveStatus === 'connecting' ? '⚡ কানেক্ট হচ্ছে...' : state.liveSpeaking ? '🔊 Gemini বলছে...' : state.micListening ? '🎙️ শুনছি (বাংলায় বলুন)' : '🎤 লাইভ · যা খুশি বলুন') + '</div>' +
               '<button id="tl-talk-toggle" class="tl-paste-btn" style="flex-shrink:0;padding:1px 5px;font-size:7px;' + (isLiveTalk ? 'background:rgba(239,68,68,0.2);border-color:rgba(239,68,68,0.6);color:#fca5a5' : 'background:linear-gradient(180deg,#38bdf8,#0284c7);color:#04101f;border-color:#67e8f9') + '">' +
                 (isLiveTalk ? 'মিউট' : 'অন করুন') +
               '</button>' +
@@ -2221,10 +3196,24 @@ export function generateStandaloneBotCode(
       document.getElementById('tl-mic-btn').onclick = function () {
         if (!state.talkActive || state.talkMuted) {
           startTalkSession(true);
+        } else if (state.liveStatus === 'live' && liveSessionActive && liveReady) {
+          stopSpeakBn();
+          if (state.micListening) {
+            userMicPaused = true;
+            stopLiveMicCapture();
+            state.micListening = false;
+            renderPanel();
+          } else {
+            userMicPaused = false;
+            startLiveMicCapture();
+          }
         } else if (state.micListening) {
-          stopTalkMic();
+          stopTalkMic(true);
           renderPanel();
         } else {
+          userMicPaused = false;
+          fatalMicErr = false;
+          recFastFailCount = 0;
           stopSpeakBn();
           startTalkMic();
           renderPanel();
@@ -2270,7 +3259,7 @@ export function generateStandaloneBotCode(
 
   var scanErrTimer = null;
 
-  function runScan(tf, count, onDone, silentVoice, autoTradeOverride) {
+  function runScan(tf, count, onDone, silentVoice, autoTradeOverride, keepTalkMic) {
     if (!state.unlocked || !state.apiKey) {
       state.apiKeyDone = false;
       state.expanded = true;
@@ -2285,8 +3274,12 @@ export function generateStandaloneBotCode(
     }
     var effectiveAuto = typeof autoTradeOverride === 'boolean' ? autoTradeOverride : state.autoTrade;
     var wasExpandedBeforeScan = state.expanded;
-    stopTalkMic();
-    state.expanded = false;
+    if (!keepTalkMic) {
+      stopTalkMic(false);
+    }
+    if (effectiveAuto || !state.talkMode) {
+      state.expanded = false;
+    }
     state.scanning = true;
     state.scanError = '';
     renderPanel();
@@ -2300,6 +3293,100 @@ export function generateStandaloneBotCode(
     var assetName = detectQuotexAssetName();
     var canvasBias = sampleQuotexCanvasBias();
     var priceText = detectQuotexPriceText();
+    var biasDesc = canvasBias > 0.12
+      ? 'Strong Green Candle Dominance'
+      : canvasBias < -0.12
+      ? 'Strong Red Candle Dominance'
+      : 'Balanced / Consolidation Candles';
+    var marketPrompt =
+      'Live Chart Snapshot:\\n' +
+      '- Asset: ' + assetName + '\\n' +
+      '- Timeframe: ' + tf + '\\n' +
+      '- Trade Count: ' + count + '\\n' +
+      '- Visible Price: ' + (priceText || 'N/A') + '\\n' +
+      '- Chart Visual Candle Bias (-1 bear to +1 bull): ' + canvasBias.toFixed(3) + ' (' + biasDesc + ')\\n' +
+      '- Scan Timestamp: ' + new Date().toISOString();
+
+    function analyzeDirectGemini(tokens, keyIdx) {
+      if (keyIdx >= tokens.length) {
+        return Promise.reject(new Error('Gemini analysis failed.'));
+      }
+      var activeKey = tokens[keyIdx];
+      var sysText =
+        'You are TRADE LENS quantitative short-term trading signal analyzer. Analyze the market metrics fast and decide strictly UP or DOWN. Set reason3Words to a crisp 2-to-4 word Bengali trading reason (e.g. "বুলিশ ইএমএ ক্রস", "সাপোর্ট লেভেল রিবাউন্ড", "রেজিস্ট্যান্স লেভেল রিজেকশন", "আরএসআই ওভারবট রিভার্সাল", "ব্রেকআউট আপ মোমেন্টাম"). Set reason3WordsEn to the concise 2-to-4 word English equivalent. Return valid JSON matching the schema.';
+      var schema = {
+        type: 'OBJECT',
+        properties: {
+          direction: { type: 'STRING', description: 'Strictly UP or DOWN' },
+          confidence: { type: 'INTEGER', description: 'Confidence score integer between 78 and 97' },
+          reason3Words: { type: 'STRING', description: 'Concise 2 to 4 word Bengali technical reason' },
+          reason3WordsEn: { type: 'STRING', description: 'Concise 2 to 4 word English technical reason' },
+          rsi: { type: 'INTEGER', description: 'RSI integer between 15 and 85' },
+          emaTrend: { type: 'STRING', description: 'Strictly BULLISH or BEARISH' }
+        },
+        required: ['direction', 'confidence', 'reason3Words', 'reason3WordsEn', 'rsi', 'emaTrend']
+      };
+
+      function callAnalyzeModel(modelName, isHydrogen, timeoutMs) {
+        var url = 'https://generativelanguage.googleapis.com/v1beta/models/' + modelName + ':generateContent?key=' + encodeURIComponent(activeKey);
+        var genCfg = isHydrogen
+          ? { responseMimeType: 'application/json', responseSchema: schema, thinkingConfig: { thinkingLevel: 'LOW' } }
+          : { temperature: 0.1, maxOutputTokens: 160, responseMimeType: 'application/json', responseSchema: schema, thinkingConfig: { thinkingLevel: 'MINIMAL' } };
+        var ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
+        var tm = ctrl ? setTimeout(function () { try { ctrl.abort(); } catch (e) {} }, timeoutMs) : null;
+        return fetch(url, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            contents: [{ role: 'user', parts: [{ text: marketPrompt }] }],
+            systemInstruction: { parts: [{ text: sysText }] },
+            generationConfig: genCfg
+          }),
+          signal: ctrl ? ctrl.signal : undefined
+        }).then(function (res) {
+          if (tm) clearTimeout(tm);
+          return res.json().catch(function () { return {}; }).then(function (data) {
+            if (!res.ok) {
+              var errMsg = (data && data.error && data.error.message) || ('HTTP ' + res.status);
+              throw new Error(normalizeWidgetError(errMsg, 'অ্যানালাইসিস ব্যর্থ হয়েছে।'));
+            }
+            var cand = data && data.candidates && data.candidates[0];
+            var parts = (cand && cand.content && cand.content.parts) || [];
+            var rawTxt = '';
+            for (var p = 0; p < parts.length; p++) {
+              if (parts[p] && typeof parts[p].text === 'string' && !parts[p].thought && parts[p].text.trim()) {
+                rawTxt += parts[p].text;
+              }
+            }
+            rawTxt = rawTxt.trim();
+            var jStart = rawTxt.indexOf('{');
+            var jEnd = rawTxt.lastIndexOf('}');
+            if (jStart !== -1 && jEnd > jStart) {
+              rawTxt = rawTxt.slice(jStart, jEnd + 1);
+            }
+            if (!rawTxt) throw new Error('Empty signal response');
+            return JSON.parse(rawTxt);
+          });
+        }).catch(function (err) {
+          if (tm) clearTimeout(tm);
+          throw err;
+        });
+      }
+
+      return callAnalyzeModel('gemini-4-hydrogen', true, 5500).catch(function (err) {
+        if (isKeyOrQuotaErrMsg(err && err.message)) {
+          if (keyIdx + 1 < tokens.length) return analyzeDirectGemini(tokens, keyIdx + 1);
+          throw err;
+        }
+        return callAnalyzeModel('gemini-3.5-flash-lite', false, 5200).catch(function (err2) {
+          if (isKeyOrQuotaErrMsg(err2 && err2.message) && keyIdx + 1 < tokens.length) {
+            return analyzeDirectGemini(tokens, keyIdx + 1);
+          }
+          throw err2;
+        });
+      });
+    }
+
     var payloadStr = JSON.stringify({
       mode: 'analyze',
       apiKey: state.apiKey,
@@ -2311,39 +3398,27 @@ export function generateStandaloneBotCode(
       priceText: priceText
     });
 
-    function postAnalyze(attempt) {
-      console.log('[TRADE LENS][Widget] /api/trade-analyze (analyze) calling Gemini with user key ending in:', formatKeyTails(state.apiKey));
+    function postAnalyzeFallback() {
+      console.log('[TRADE LENS][Widget] /api/trade-analyze fallback with user key ending in:', formatKeyTails(state.apiKey));
       return fetch(ANALYZE_API_URL, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: payloadStr
-      })
-        .then(function (res) {
-          return res.json().catch(function () { return {}; }).then(function (data) {
-            if (!res.ok || !data.signal) {
-              var retryable = res.status === 502 || res.status === 503;
-              if (retryable && attempt < 1) {
-                return new Promise(function (resolve) { setTimeout(resolve, 250); }).then(function () {
-                  return postAnalyze(attempt + 1);
-                });
-              }
-              throw new Error(normalizeWidgetError(data.error, 'অ্যানালাইসিস ব্যর্থ হয়েছে। Gemini API Key পরীক্ষা করুন।'));
-            }
-            return data.signal;
-          });
-        })
-        .catch(function (err) {
-          var em = (err && err.message) ? err.message : '';
-          if (attempt < 1 && /failed to fetch|network|load failed/i.test(em)) {
-            return new Promise(function (resolve) { setTimeout(resolve, 250); }).then(function () {
-              return postAnalyze(attempt + 1);
-            });
+      }).then(function (res) {
+        return res.json().catch(function () { return {}; }).then(function (data) {
+          if (!res.ok || !data.signal) {
+            throw new Error(normalizeWidgetError(data.error, 'অ্যানালাইসিস ব্যর্থ হয়েছে। Gemini API Key পরীক্ষা করুন।'));
           }
-          throw err;
+          return data.signal;
         });
+      });
     }
 
-    postAnalyze(0)
+    analyzeDirectGemini(getUserApiTokens(state.apiKey), 0)
+      .catch(function (directErr) {
+        if (isKeyOrQuotaErrMsg(directErr && directErr.message)) throw directErr;
+        return postAnalyzeFallback();
+      })
       .then(function (sig) {
         state.scanning = false;
         laser.classList.remove('run');

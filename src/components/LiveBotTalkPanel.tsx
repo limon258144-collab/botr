@@ -99,10 +99,28 @@ export const LiveBotTalkPanel: React.FC<LiveBotTalkPanelProps> = ({
     }
   }, [messages, isThinking, isLiveSpeaking]);
 
+  const fallbackRestartTimerRef = useRef<number | null>(null);
+  const fatalMicErrRef = useRef(false);
+  const recStartedAtRef = useRef(0);
+  const fastFailCountRef = useRef(0);
+
+  const clearFallbackRestartTimer = () => {
+    if (fallbackRestartTimerRef.current !== null) {
+      window.clearTimeout(fallbackRestartTimerRef.current);
+      fallbackRestartTimerRef.current = null;
+    }
+  };
+
   const stopFallbackMic = () => {
+    clearFallbackRestartTimer();
     try {
-      recognitionRef.current?.abort?.();
-      recognitionRef.current?.stop();
+      if (recognitionRef.current) {
+        recognitionRef.current.onresult = null;
+        recognitionRef.current.onerror = null;
+        recognitionRef.current.onend = null;
+        recognitionRef.current.abort?.();
+        recognitionRef.current.stop();
+      }
     } catch {
       // ignore mic cleanup errors
     }
@@ -126,14 +144,20 @@ export const LiveBotTalkPanel: React.FC<LiveBotTalkPanelProps> = ({
     }
 
     stopFallbackMic();
+    fatalMicErrRef.current = false;
     try {
       const rec = new Rec();
       rec.lang = lang === 'bn' ? 'bn-BD' : 'en-US';
       rec.interimResults = false;
       rec.continuous = false;
       rec.maxAlternatives = 1;
+      recStartedAtRef.current = Date.now();
+      let hadResult = false;
+      let hadFatal = false;
 
       rec.onresult = (ev) => {
+        hadResult = true;
+        fastFailCountRef.current = 0;
         const spoken = ev.results?.[0]?.[0]?.transcript?.trim();
         stopFallbackMic();
         if (spoken && !explicitlyMutedRef.current) {
@@ -145,22 +169,20 @@ export const LiveBotTalkPanel: React.FC<LiveBotTalkPanelProps> = ({
         const errCode = ev?.error || '';
         setFallbackListening(false);
         if (errCode === 'not-allowed' || errCode === 'service-not-allowed') {
+          hadFatal = true;
+          fatalMicErrRef.current = true;
           setMicNote(
             lang === 'bn'
               ? 'মাইক্রোফোন অনুমতি পাওয়া যায়নি—ব্রাউজার থেকে Allow করুন বা লিখে বলুন।'
               : 'Microphone permission denied—allow mic or type your command.'
           );
         } else if (errCode === 'audio-capture') {
+          hadFatal = true;
+          fatalMicErrRef.current = true;
           setMicNote(
             lang === 'bn'
               ? 'মাইক্রোফোন ডিভাইস পাওয়া যায়নি—মাইক চেক করুন।'
               : 'No microphone device found.'
-          );
-        } else if (errCode === 'no-speech') {
-          setMicNote(
-            lang === 'bn'
-              ? 'কোনো কথা শোনা যায়নি—আবার 🎤 ক্লিক করে বলুন।'
-              : 'No speech detected—click 🎤 to speak again.'
           );
         } else if (errCode === 'network') {
           setMicNote(
@@ -174,6 +196,39 @@ export const LiveBotTalkPanel: React.FC<LiveBotTalkPanelProps> = ({
       rec.onend = () => {
         recognitionRef.current = null;
         setFallbackListening(false);
+        const elapsed = Date.now() - recStartedAtRef.current;
+        if (
+          !hadResult &&
+          !hadFatal &&
+          !fatalMicErrRef.current &&
+          !explicitlyMutedRef.current &&
+          talkActive &&
+          !talkMuted &&
+          liveStatus === 'fallback' &&
+          !isScanning &&
+          !isThinking
+        ) {
+          if (elapsed < 450) {
+            fastFailCountRef.current += 1;
+          } else {
+            fastFailCountRef.current = 0;
+          }
+          if (fastFailCountRef.current < 4) {
+            clearFallbackRestartTimer();
+            fallbackRestartTimerRef.current = window.setTimeout(() => {
+              fallbackRestartTimerRef.current = null;
+              if (!explicitlyMutedRef.current && !fatalMicErrRef.current) {
+                startFallbackMic();
+              }
+            }, 260);
+          } else {
+            setMicNote(
+              lang === 'bn'
+                ? 'কথা বলতে 🎤 বাটনে ক্লিক করুন বা নিচে লিখুন।'
+                : 'Click 🎤 to speak or type below.'
+            );
+          }
+        }
       };
 
       recognitionRef.current = rec;
@@ -201,6 +256,7 @@ export const LiveBotTalkPanel: React.FC<LiveBotTalkPanelProps> = ({
     explicitlyMutedRef.current = false;
     if (micArmSeq > lastConsumedArmSeqRef.current) {
       lastConsumedArmSeqRef.current = micArmSeq;
+      fastFailCountRef.current = 0;
       startFallbackMic();
     }
   }, [isLive, liveStatus, isScanning, micArmSeq, lang]);
