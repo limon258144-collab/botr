@@ -1386,10 +1386,35 @@ export default function App() {
       setTalkMuted(false);
       setTalkSecondsLeft(1);
       setTalkActive(true);
-      setMicArmSeq((prev) => (withMic ? prev + 1 : 0));
-      geminiLive.startLive(withMic);
+      setMicArmSeq(0);
+      geminiLive.startLive(false);
+
+      const armMicAfterGreeting = () => {
+        if (!withMic || talkMutedRef.current) return;
+        setMicArmSeq((prev) => prev + 1);
+        geminiLive.requestMicOn();
+      };
+
+      const openGreeting =
+        lang === 'bn'
+          ? 'হ্যালো বস! আমি শুনছি, যা খুশি বলুন।'
+          : 'Hello Boss! I am listening, feel free to talk.';
+
+      if (adminSettings.voiceEnabled) {
+        speakBengali(openGreeting, true, () => {
+          window.setTimeout(armMicAfterGreeting, 120);
+        });
+      } else {
+        armMicAfterGreeting();
+      }
     },
-    [hasActiveApiAccess, geminiLive.startLive]
+    [
+      hasActiveApiAccess,
+      geminiLive.startLive,
+      geminiLive.requestMicOn,
+      adminSettings.voiceEnabled,
+      lang
+    ]
   );
 
   const handleMuteTalkSession = useCallback(() => {
@@ -1401,6 +1426,7 @@ export default function App() {
       const clean = questionText.trim();
       if (!clean || !hasActiveApiAccess) return;
 
+      stopSpeaking();
       talkMutedRef.current = false;
       setTalkMuted(false);
       setTalkActive(true);

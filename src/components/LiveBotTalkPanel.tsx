@@ -3,6 +3,7 @@ import { Mic, MicOff, Power, Send, ShieldCheck, Volume2, VolumeX } from 'lucide-
 import type { GeminiLiveStatus } from '../hooks/useGeminiLive';
 import { BotChatMessage, Language, TradeAnalysisContext } from '../types/trading';
 import { playSoundFx } from '../utils/soundFx';
+import { stopSpeaking } from '../utils/speech';
 
 interface LiveBotTalkPanelProps {
   lang: Language;
@@ -239,10 +240,12 @@ export const LiveBotTalkPanel: React.FC<LiveBotTalkPanelProps> = ({
       playSoundFx('orb', soundEnabled);
       onStartTalkSession(true);
     } else if (usingNativeLive) {
+      stopSpeaking();
       onToggleLiveMic?.();
     } else if (fallbackListening) {
       stopFallbackMic();
     } else {
+      stopSpeaking();
       startFallbackMic();
     }
   };

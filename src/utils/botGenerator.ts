@@ -184,17 +184,44 @@ export function generateStandaloneBotCode(
         finishOnce();
         return;
       }
-      window.speechSynthesis.cancel();
+      var synth = window.speechSynthesis;
+      var wasBusy = synth.speaking || synth.pending;
+      if (wasBusy) {
+        synth.cancel();
+      }
+      if (synth.paused) {
+        synth.resume();
+      }
       var u = new SpeechSynthesisUtterance(text);
       u.lang = 'bn-BD';
       u.rate = 1.02;
+      try {
+        var vs = synth.getVoices();
+        for (var vi = 0; vi < vs.length; vi++) {
+          if (vs[vi] && vs[vi].lang && vs[vi].lang.toLowerCase().indexOf('bn') === 0) {
+            u.voice = vs[vi];
+            break;
+          }
+        }
+      } catch (ve) {}
       if (typeof onEnd === 'function') {
         u.onend = finishOnce;
         u.onerror = finishOnce;
         var estMs = Math.min(14000, Math.max(2400, String(text || '').length * 95));
         safetyTimer = setTimeout(finishOnce, estMs);
       }
-      window.speechSynthesis.speak(u);
+      if (wasBusy) {
+        setTimeout(function () {
+          try {
+            if (synth.paused) synth.resume();
+            synth.speak(u);
+          } catch (e2) {
+            finishOnce();
+          }
+        }, 45);
+      } else {
+        synth.speak(u);
+      }
     } catch (e) {
       finishOnce();
     }
@@ -1184,6 +1211,7 @@ export function generateStandaloneBotCode(
       clearTimeout(talkErrTimer);
       talkErrTimer = null;
     }
+    stopSpeakBn();
     state.talkActive = true;
     state.talkMuted = false;
     state.talkSeconds = 1;
@@ -1370,13 +1398,25 @@ export function generateStandaloneBotCode(
     state.talkActive = true;
     state.talkSeconds = 1;
     state.talkError = '';
+    stopTalkMic();
     playFx(600, 960, 0.08);
-    if (shouldStartMic) {
-      startTalkMic();
-    } else {
-      stopTalkMic();
-    }
     renderPanel();
+    var openGreeting = 'হ্যালো বস! আমি শুনছি, যা খুশি বলুন।';
+    if (state.soundEnabled) {
+      speakBn(openGreeting, function () {
+        if (shouldStartMic && !state.talkMuted && state.talkMode && state.talkActive && !state.talkThinking) {
+          setTimeout(function () {
+            if (!state.talkMuted && state.talkMode && state.talkActive && !state.talkThinking) {
+              startTalkMic();
+              renderPanel();
+            }
+          }, 120);
+        }
+      });
+    } else if (shouldStartMic) {
+      startTalkMic();
+      renderPanel();
+    }
   }
 
   function muteTalkSession(keepSpeech) {
@@ -2185,6 +2225,7 @@ export function generateStandaloneBotCode(
           stopTalkMic();
           renderPanel();
         } else {
+          stopSpeakBn();
           startTalkMic();
           renderPanel();
         }

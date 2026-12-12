@@ -11,13 +11,21 @@ export function speakBengali(text: string, enabled = true, onEnd?: () => void): 
     return;
   }
   try {
-    window.speechSynthesis.cancel();
+    const synth = window.speechSynthesis;
+    const wasBusy = synth.speaking || synth.pending;
+    if (wasBusy) {
+      synth.cancel();
+    }
+    if (synth.paused) {
+      synth.resume();
+    }
+
     const utterance = new SpeechSynthesisUtterance(text);
     utterance.lang = 'bn-BD';
     utterance.rate = 1.06;
     utterance.pitch = 1.0;
 
-    const voices = window.speechSynthesis.getVoices();
+    const voices = synth.getVoices();
     const bnVoice = voices.find((v) => v.lang.toLowerCase().startsWith('bn'));
     if (bnVoice) {
       utterance.voice = bnVoice;
@@ -36,7 +44,18 @@ export function speakBengali(text: string, enabled = true, onEnd?: () => void): 
       };
     }
 
-    window.speechSynthesis.speak(utterance);
+    if (wasBusy) {
+      window.setTimeout(() => {
+        try {
+          if (synth.paused) synth.resume();
+          synth.speak(utterance);
+        } catch {
+          finishOnce();
+        }
+      }, 45);
+    } else {
+      synth.speak(utterance);
+    }
   } catch {
     finishOnce();
   }
