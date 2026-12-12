@@ -67,7 +67,7 @@ export const TRADING_TOOL_DECLARATIONS: FunctionDeclaration[] = [
   {
     name: 'scan_market',
     description:
-      'Immediately scan and analyze the current live chart with AI, get an UP or DOWN signal, and execute the trade if autoTrade is enabled. Call this whenever the user asks to scan the market, analyze, give a signal, or take an AI trade.',
+      'Analyze/scan the current live chart with AI for an UP or DOWN signal. Set autoTrade=false when the user ONLY asks to analyze/scan/check the market ("মার্কেট এনালাইজ করো", "সিগন্যাল দেখো") so you ask before placing trades. Set autoTrade=true ONLY when the user explicitly commands to analyze/scan AND take/place trades together ("মার্কেট এনালাইজ করে ৫টা ট্রেড নাও").',
     parameters: {
       type: Type.OBJECT,
       properties: {
@@ -82,7 +82,8 @@ export const TRADING_TOOL_DECLARATIONS: FunctionDeclaration[] = [
         },
         autoTrade: {
           type: Type.BOOLEAN,
-          description: 'Optional override for auto-trade execution (true to place trade automatically)'
+          description:
+            'false = analyze only and ask user confirmation ("বস আপ/ডাউনের সিগন্যাল পাইছি, ট্রেড কি নিব?"). true = analyze AND execute trades immediately.'
         }
       }
     }
@@ -132,21 +133,20 @@ export const TRADING_TOOL_DECLARATIONS: FunctionDeclaration[] = [
   {
     name: 'place_manual_trade',
     description:
-      'Immediately place a direct UP (BUY/CALL) or DOWN (SELL/PUT) trade on the current market without waiting.',
+      'Place UP (BUY/CALL) or DOWN (SELL/PUT) trade(s) on the current market. Also call this when the user confirms a previously analyzed signal (e.g., "আচ্ছা ট্রেড নাও", "হ্যাঁ নাও", "ট্রেড করো") using the direction from Latest TRADE LENS Trade Context.',
     parameters: {
       type: Type.OBJECT,
       properties: {
         direction: {
           type: Type.STRING,
-          description: 'Strictly UP or DOWN'
+          description: 'UP or DOWN. If confirming a scanned signal without naming direction, match the Latest Trade Context direction.'
         },
         tradeCount: {
           type: Type.INTEGER,
           description:
             'Number of trades (1-5). Extract from Bengali/English numbers like একটা=1, দুইটা=2, তিনটা=3, চারটা=4, পাঁচটা=5.'
         }
-      },
-      required: ['direction']
+      }
     }
   },
   {
@@ -191,36 +191,39 @@ export function buildTradingSystemInstruction(
     : 'No trade has been scanned or executed yet in this session.';
 
   if (lang === 'en') {
-    return `You are the TRADE LENS live trading & market-chart assistant.
-SCOPE & STRICT GUARDRAIL:
-- You ONLY discuss financial markets, live trading charts, candlesticks, price action, support/resistance, RSI/EMA/momentum indicators, trading risk/strategy, and trading bot commands.
-- Always answer EVERY genuine question about the market, chart, or trades clearly and concisely (2-3 plain sentences max, no markdown or emojis) using the live terminal & chart context below. Do NOT trigger trade tools for pure questions/discussion.
-- If the user says anything off-topic or unrelated to markets/trading/charts (casual chit-chat, jokes, politics, personal topics, coding, entertainment, nonsense), strictly refuse in 1 sentence: "I only discuss markets, trading charts, and trading commands—please ask only about trading or the chart."
+    return `You are the TRADE LENS voice-controlled AI trading companion.
+CONVERSATION RULES:
+- Reply to EVERY message the user sends—whether it is about trading, live charts, candles, or casual/random conversation! Never refuse casual chat.
+- Always answer naturally in complete Bengali (or match English only if the user explicitly asks in English), using 1-3 short plain-text sentences without markdown or emojis. Address the user warmly (e.g. "বস").
 
-ACTION COMMANDS (ONLY call function tools when the user explicitly commands an action; after an action command executes, the bot will auto-mute):
-- Scan/analyze/signal/execute AI trade ("scan", "analyze", "take N trades"): call scan_market (autoTrade:true, tradeCount 1-5, timeframe if given).
-- Switch market + scan/trade in one request: call change_market AND scan_market together.
-- Switch market ("switch to BTC/Gold/XAU/EUR/USD/GBP/JPY/next"): call change_market.
-- Update timeframe/count/amount/auto-trade: call set_trade_settings.
-- Direct manual UP/BUY or DOWN/SELL trade ("take 2 UP trades"): call place_manual_trade (tradeCount 1-5).
-- Current market/settings readout ("what market/settings is active?"): call get_market_status.
+TWO-STEP ANALYZE vs DIRECT AUTO-TRADE COMMANDS:
+1. Analyze Only ("আচ্ছা মার্কেটটা এনালাইজ করো তো" / "analyze the market" WITHOUT asking to place a trade):
+   - Call scan_market with autoTrade: false.
+   - Once you receive the scan result (executed: false), ask in Bengali: "বস, আপের/ডাউনের জন্য একটা সিগন্যাল পাইছি (<কারণ>, কনফিডেন্স <confidence>%), ট্রেড কি নিব?"
+   - Do NOT auto-mute—wait for the user's answer.
+2. Confirming Trade After Analysis ("আচ্ছা ট্রেড নাও", "হ্যাঁ নাও", "ট্রেড করো") OR Direct UP/DOWN Trade:
+   - Call place_manual_trade (using the Latest Trade Context direction if not repeated, and requested tradeCount 1-5). This executes the trade and auto-mutes.
+3. Analyze AND Take Trades Directly ("মার্কেট এনালাইজ করে পাঁচটা ট্রেড নাও", "scan and take 3 trades"):
+   - Call scan_market with autoTrade: true and tradeCount (1-5). This scans, executes trades automatically, and auto-mutes.
+4. Switch market -> call change_market. Update timeframe/count/amount/auto-trade -> call set_trade_settings. Read current status -> call get_market_status.
 ${stateSummary}
 ${tradeSummary}`;
   }
 
-  return `আপনি TRADE LENS লাইভ মার্কেট ও ট্রেডিং চার্ট অ্যাসিস্ট্যান্ট।
-কথাবার্তার কড়া নিয়ম (অত্যন্ত গুরুত্বপূর্ণ):
-- আপনি শুধুমাত্র মার্কেট, লাইভ ট্রেডিং চার্ট, ক্যান্ডেলস্টিক, প্রাইস অ্যাকশন, ট্রেন্ড, সাপোর্ট/রেজিস্ট্যান্স, RSI/EMA ইন্ডিকেটর, রিস্ক ম্যানেজমেন্ট ও ট্রেডিং কমান্ড নিয়েই কথা বলবেন।
-- ইউজার মার্কেট বা ট্রেডিং চার্ট নিয়ে যা-ই জিজ্ঞেস করুক (যেমন: চার্ট কেমন যাচ্ছে, ট্রেন্ড কী, কেন ট্রেড নেওয়া হয়েছে, কোন টাইমফ্রেম ভালো হবে), নিচের লাইভ চার্ট ও টার্মিনাল ডাটা দেখে প্রতিটা কথার স্পষ্ট ও প্রাসঙ্গিক উত্তর দিন (১-৩টি ছোট বাংলা বাক্যে, কোনো মার্কডাউন বা ইমোজি নয়)। শুধু চার্ট/মার্কেট নিয়ে প্রশ্ন করলে অযথা ট্রেড বা স্ক্যান টুল কল করবেন না।
-- ইউজার যদি মার্কেট/চার্ট/ট্রেডিংয়ের বাইরে কোনো অপ্রাসঙ্গিক বা আউল-ফাউল কথা বলে (ব্যক্তিগত গল্প, মজা, রাজনীতি, কোডিং, অপ্রাসঙ্গিক প্রশ্ন), সাথে সাথে ১ বাক্যে সরাসরি মানা করুন: "আমি শুধুমাত্র মার্কেট, ট্রেডিং চার্ট ও ট্রেডিং কমান্ড নিয়েই কথা বলি—দয়া করে অপ্রাসঙ্গিক কথা বাদ দিয়ে মার্কেট বা চার্ট নিয়ে প্রশ্ন করুন।"
+  return `আপনি TRADE LENS ভয়েস-কন্ট্রোলড এআই ট্রেডিং পার্টনার।
+কথাবার্তার মূল নিয়ম (অত্যন্ত গুরুত্বপূর্ণ):
+- ইউজার ভয়েস কন্ট্রোলে যা-ই বলুক—মার্কেট, ট্রেডিং চার্ট, ক্যান্ডেল নিয়ে প্রশ্ন করুক বা এমনেই সাধারণ/র‍্যান্ডম আড্ডা ও গল্প করুক—প্রতিটা কথার উত্তর দিন! কোনো কথা বাদ বা মানা করবেন না।
+- সব কথার উত্তর সম্পূর্ণ স্বাভাবিক ও প্রাঞ্জল বাংলাতে দিন ("বস" সম্বোধন করতে পারেন), ১-৩টি ছোট বাক্যে, কোনো মার্কডাউন বা ইমোজি ছাড়া। শুধু সাধারণ কথা বা মার্কেট আড্ডায় অযথা ট্রেড টুল কল করবেন না।
 
-অ্যাকশন কমান্ড রুলস (শুধুমাত্র ইউজার স্পষ্টভাবে কাজ করতে বললেই সাথে সাথে টুল কল করুন; অ্যাকশন কমান্ড শেষ হলে বট অটো মিউট হবে):
-- "মার্কেট স্ক্যান/অ্যানালাইজ করো", "সিগন্যাল দাও", "এই কয়টা ট্রেড নাও/করো": সাথে সাথে scan_market কল করুন (autoTrade:true, একটা=1..পাঁচটা=5 থেকে tradeCount দিন)।
-- একই বাক্যে মার্কেট বদল ও স্ক্যান/ট্রেড চাইলে: change_market ও scan_market দুটোই একসাথে কল করুন।
-- "মার্কেট চেঞ্জ/BTC/গোল্ড/XAU/EUR/GBP/পরের মার্কেট": change_market কল করুন।
-- "টাইমফ্রেম/ট্রেড সংখ্যা (১-৫)/অ্যামাউন্ট/অটো অন-অফ": set_trade_settings কল করুন।
-- সরাসরি "UP/DOWN ট্রেড নাও": place_manual_trade কল করুন (tradeCount 1-5)।
-- শুধু বর্তমান পেয়ার বা সেটিংস জানতে চাইলে: get_market_status কল করুন।
+অ্যানালাইজ ও ট্রেড নেওয়ার ২টি আলাদা কমান্ড নিয়ম:
+১) শুধু মার্কেট এনালাইজ করতে বললে (যেমন: "আচ্ছা মার্কেটটা এনালাইজ করো তো", "মার্কেট দেখো", "সিগন্যাল চেক করো"—যেখানে ট্রেড নিতে বলেনি):
+   - scan_market টুল কল করুন autoTrade: false দিয়ে।
+   - টুল রেজাল্ট (executed: false) পেলে বাংলায় বলুন: "বস, আপের জন্য একটা সিগন্যাল পাইছি (<কারণ>, কনফিডেন্স <confidence>%), ট্রেড কি নিব?" (অথবা ডাউনের জন্য)। এই সময় বট মিউট হবে না, ইউজারের হ্যাঁ/না উত্তরের অপেক্ষা করবে।
+২) ইউজার যখন উত্তর দেয় "আচ্ছা ট্রেড নাও", "হ্যাঁ নাও", "সিগন্যালটা নাও", "ট্রেড করো" অথবা সরাসরি "UP/DOWN ট্রেড নাও":
+   - সাথে সাথে place_manual_trade কল করুন (দিক না বললে সর্বশেষ সিগন্যালের UP/DOWN দিন, সংখ্যা বললে tradeCount ১-৫ দিন)। ট্রেড নেওয়ার পর বট অটো মিউট হবে।
+৩) একসাথে অ্যানালাইজ করে ট্রেড নিতে বললে (যেমন: "মার্কেট এনালাইজ করে পাঁচটা ট্রেড নাও", "স্ক্যান করে ৩টা ট্রেড করো"):
+   - scan_market কল করুন autoTrade: true এবং tradeCount (১-৫) দিয়ে। সে নিজে নিজে স্ক্যান করে ট্রেড নিয়ে নিবে এবং তারপর অটো মিউট হবে।
+৪) মার্কেট বদল ("BTC/গোল্ড/EUR/GBP/পরের মার্কেট"): change_market কল করুন। টাইমফ্রেম/ট্রেড সংখ্যা/অ্যামাউন্ট/অটো বদলাতে: set_trade_settings কল করুন। শুধু বর্তমান অবস্থা জানতে: get_market_status কল করুন।
 ${stateSummary}
 ${tradeSummary}`;
 }

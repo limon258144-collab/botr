@@ -104,12 +104,26 @@ function findSafeTradeButton(direction: SignalDirection): HTMLElement | null {
 }
 
 const VALID_TIMEFRAMES: Timeframe[] = ['5s', '10s', '15s', '20s', '30s', '1m'];
-const ACTION_COMMAND_TOOLS = new Set([
-  'scan_market',
-  'place_manual_trade',
-  'change_market',
-  'set_trade_settings'
-]);
+
+function shouldToolCallsAutoMute(
+  calls: Array<{ name: string; args?: Record<string, unknown> }>
+): boolean {
+  return calls.some((c) => {
+    if (
+      c.name === 'place_manual_trade' ||
+      c.name === 'change_market' ||
+      c.name === 'set_trade_settings'
+    ) {
+      return true;
+    }
+    if (c.name === 'scan_market') {
+      const rawAuto = c.args?.autoTrade;
+      const rawCnt = Number(c.args?.tradeCount);
+      return typeof rawAuto === 'boolean' ? rawAuto : Number.isFinite(rawCnt) && rawCnt >= 1;
+    }
+    return false;
+  });
+}
 
 function buildLiveChartSummary(candles: CandlePoint[], livePrice: number): string {
   if (!candles || candles.length === 0) {
@@ -202,7 +216,7 @@ export default function App() {
     {
       id: 'bot-welcome',
       sender: 'bot',
-      text: 'হ্যালো! আমি ট্রেড লেন্স Gemini লাইভ বট। শুধুমাত্র মার্কেট, ট্রেডিং চার্ট ও ক্যান্ডেল নিয়ে আনলিমিটেড কথা বলুন—প্রতিটা প্রশ্নের উত্তর পাবেন। ট্রেড নেওয়া, স্ক্যান বা মার্কেট/সেটিংস বদলানোর কমান্ড দিলে কাজ শেষ করে অটো মিউট হবে।',
+      text: 'হ্যালো বস! আমি ট্রেড লেন্স Gemini লাইভ বট। ভয়েস অন করে ট্রেডিং, চার্ট বা যেকোনো সাধারণ কথা বলুন—সব কথার উত্তর সম্পূর্ণ বাংলায় পাবেন। শুধু "মার্কেট এনালাইজ করো" বললে সিগন্যাল দেখে ট্রেড নিব কি না জিজ্ঞেস করব, আর "এনালাইজ করে কয়টা ট্রেড নাও" বা "ট্রেড নাও" বললে ট্রেড নিয়ে অটো মিউট হব।',
       timestamp: Date.now()
     }
   ]);
@@ -856,7 +870,8 @@ export default function App() {
       countOverride?: TradeCount,
       autoOverride?: boolean,
       silentVoice = false,
-      assetOverride?: string
+      assetOverride?: string,
+      keepTalkMic = false
     ): Promise<{
       ok: boolean;
       direction?: SignalDirection;
@@ -891,8 +906,10 @@ export default function App() {
       const priceSnapshot = latestPriceRef.current;
 
       playSoundFx('launch', soundSnapshot);
-      setMicArmSeq(0);
-      stopLiveMicRef.current();
+      if (!keepTalkMic) {
+        setMicArmSeq(0);
+        stopLiveMicRef.current();
+      }
       setSelectedTimeframe(tfSnapshot);
       setSelectedTradeCount(count);
       setCooldownSeconds(0);
@@ -1096,7 +1113,7 @@ export default function App() {
       let effectiveTf: Timeframe = latestAppStateRef.current.selectedTimeframe || '5s';
       let effectiveCount: TradeCount = latestAppStateRef.current.selectedTradeCount || 1;
       let effectiveAuto = latestAppStateRef.current.autoTrade;
-      const hasActionCommand = calls.some((c) => ACTION_COMMAND_TOOLS.has(c.name));
+      const hasAutoMuteCommand = shouldToolCallsAutoMute(calls);
 
       for (const call of calls) {
         const args = call.args || {};
@@ -1108,19 +1125,19 @@ export default function App() {
             ? (rawTf as Timeframe)
             : effectiveTf;
           const rawCnt = Number(args.tradeCount);
-          const validCnt =
-            Number.isFinite(rawCnt) && rawCnt >= 1 && rawCnt <= 5
-              ? (Math.round(rawCnt) as TradeCount)
-              : effectiveCount;
-          const autoOverride = typeof args.autoTrade === 'boolean' ? args.autoTrade : true;
-          setAutoTrade(autoOverride);
-          latestAppStateRef.current.autoTrade = autoOverride;
+          const hasExplicitCount = Number.isFinite(rawCnt) && rawCnt >= 1 && rawCnt <= 5;
+          const validCnt = hasExplicitCount
+            ? (Math.round(rawCnt) as TradeCount)
+            : effectiveCount;
+          const autoOverride =
+            typeof args.autoTrade === 'boolean' ? args.autoTrade : hasExplicitCount;
           const result = await executeScanForSignal(
             validTf,
             validCnt,
             autoOverride,
             true,
-            effectiveAsset
+            effectiveAsset,
+            !autoOverride
           );
           responses.push({
             id: call.id,
@@ -1205,9 +1222,14 @@ export default function App() {
         }
 
         if (call.name === 'place_manual_trade') {
+          const fallbackDir: SignalDirection = snap.lastTradeContext?.direction || 'UP';
+          const rawDir =
+            typeof args.direction === 'string' ? args.direction.trim().toUpperCase() : '';
           const dir: SignalDirection =
-            String(args.direction || 'UP').toUpperCase() === 'DOWN' ? 'DOWN' : 'UP';
-          const cntRaw = Math.round(Number(args.tradeCount || snap.selectedTradeCount || 1));
+            rawDir === 'DOWN' ? 'DOWN' : rawDir === 'UP' ? 'UP' : fallbackDir;
+          const cntRaw = Math.round(
+            Number(args.tradeCount || snap.lastTradeContext?.tradeCount || snap.selectedTradeCount || 1)
+          );
           const count: TradeCount = (Math.max(1, Math.min(5, cntRaw)) as TradeCount) || 1;
           const tf = snap.selectedTimeframe || '5s';
           const safeBtn = findSafeTradeButton(dir);
@@ -1279,7 +1301,7 @@ export default function App() {
         });
       }
 
-      if (fromLiveWs && hasActionCommand) {
+      if (fromLiveWs && hasAutoMuteCommand) {
         pendingLiveAutoMuteRef.current = true;
         liveTurnCompletedForMuteRef.current = false;
         if (liveAutoMuteTimerRef.current !== null) {
@@ -1375,7 +1397,7 @@ export default function App() {
   }, [muteTalkSessionInternal]);
 
   const handleAskBotQuestion = useCallback(
-    async (questionText: string) => {
+    async (questionText: string, fromVoice = false) => {
       const clean = questionText.trim();
       if (!clean || !hasActiveApiAccess) return;
 
@@ -1468,37 +1490,31 @@ export default function App() {
         const data = await fetchTalk(0);
 
         let summaryReply = (data.reply || '').trim();
-        let didActionCommand = false;
+        const didActionCommand = data.toolCalls ? shouldToolCallsAutoMute(data.toolCalls) : false;
         if (data.toolCalls && data.toolCalls.length > 0) {
-          didActionCommand = data.toolCalls.some((c) => ACTION_COMMAND_TOOLS.has(c.name));
           const results = await executeLiveToolCalls(data.toolCalls, false);
           if (!summaryReply) {
             const parts = results.map((r) => {
               const resp = r.response;
               if (r.name === 'scan_market') {
-                if (!resp.ok) return String(resp.error || 'স্ক্যান ব্যর্থ');
-                return lang === 'bn'
-                  ? `${resp.asset} (${resp.timeframe}) স্ক্যান সম্পন্ন: ${resp.direction} (${resp.reason3Words}, ${resp.confidence}%)।`
-                  : `Scanned ${resp.asset} (${resp.timeframe}): ${resp.direction} (${resp.reason3WordsEn}, ${resp.confidence}%).`;
+                if (!resp.ok) return String(resp.error || 'স্ক্যান ব্যর্থ হয়েছে।');
+                const dirBn = resp.direction === 'UP' ? 'আপের' : 'ডাউনের';
+                const dirTradeBn = resp.direction === 'UP' ? 'আপ (UP)' : 'ডাউন (DOWN)';
+                if (resp.executed === false) {
+                  return `বস, ${dirBn} জন্য একটা সিগন্যাল পাইছি (${resp.reason3Words}, কনফিডেন্স ${resp.confidence}%)। ট্রেড কি নিব?`;
+                }
+                return `বস, ${resp.asset} মার্কেট এনালাইজ করে ${resp.tradeCount}টা ${dirTradeBn} ট্রেড নিয়ে নিয়েছি (${resp.reason3Words}, কনফিডেন্স ${resp.confidence}%)।`;
               }
               if (r.name === 'change_market') {
-                return lang === 'bn'
-                  ? `মার্কেট পরিবর্তন হয়ে ${resp.selectedAsset} সেট হয়েছে।`
-                  : `Switched market to ${resp.selectedAsset}.`;
+                return `মার্কেট পরিবর্তন করে ${resp.selectedAsset} সেট করা হয়েছে।`;
               }
               if (r.name === 'set_trade_settings') {
-                return lang === 'bn'
-                  ? `সেটিংস আপডেট: ${resp.timeframe}, ${resp.tradeCount}x ট্রেড, অটো ${resp.autoTrade ? 'ON' : 'OFF'}, $${resp.tradeAmount}।`
-                  : `Updated settings: ${resp.timeframe}, ${resp.tradeCount}x, Auto ${resp.autoTrade ? 'ON' : 'OFF'}, $${resp.tradeAmount}.`;
+                return `সেটিংস আপডেট: ${resp.timeframe}, ${resp.tradeCount}x ট্রেড, অটো ${resp.autoTrade ? 'ON' : 'OFF'}, $${resp.tradeAmount}।`;
               }
               if (r.name === 'place_manual_trade') {
-                return lang === 'bn'
-                  ? `${resp.asset}-এ ${resp.tradeCount}x ${resp.direction} ট্রেড নেওয়া হয়েছে।`
-                  : `Placed ${resp.tradeCount}x ${resp.direction} trade on ${resp.asset}.`;
+                return `বস, ${resp.asset}-এ ${resp.tradeCount}টা ${resp.direction === 'UP' ? 'আপ (UP)' : 'ডাউন (DOWN)'} ট্রেড নিয়ে নিয়েছি।`;
               }
-              return lang === 'bn'
-                ? `${resp.asset} · দাম ${resp.livePrice} · ${resp.timeframe} · ${resp.tradeCount}x।`
-                : `${resp.asset} · Price ${resp.livePrice} · ${resp.timeframe} · ${resp.tradeCount}x.`;
+              return `${resp.asset} · দাম ${resp.livePrice} · ${resp.timeframe} · ${resp.tradeCount}x।`;
             });
             summaryReply = parts.join(' ');
           }
@@ -1515,8 +1531,20 @@ export default function App() {
             }
           ]);
           if (adminSettings.voiceEnabled) {
-            speakBengali(summaryReply, true);
+            speakBengali(summaryReply, true, () => {
+              if (!didActionCommand && fromVoice && !talkMutedRef.current) {
+                window.setTimeout(() => {
+                  if (!talkMutedRef.current) {
+                    setMicArmSeq((prev) => prev + 1);
+                  }
+                }, 150);
+              }
+            });
+          } else if (!didActionCommand && fromVoice && !talkMutedRef.current) {
+            setMicArmSeq((prev) => prev + 1);
           }
+        } else if (!didActionCommand && fromVoice && !talkMutedRef.current) {
+          setMicArmSeq((prev) => prev + 1);
         }
 
         if (didActionCommand) {

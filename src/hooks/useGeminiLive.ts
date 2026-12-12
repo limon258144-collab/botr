@@ -465,15 +465,22 @@ export function useGeminiLive({
         }
 
         if (msg.type === 'toolCall' && Array.isArray(msg.calls) && msg.calls.length > 0) {
-          if (
-            msg.calls.some(
-              (c) =>
-                c.name === 'scan_market' ||
-                c.name === 'place_manual_trade' ||
-                c.name === 'change_market' ||
-                c.name === 'set_trade_settings'
-            )
-          ) {
+          const shouldStopMic = msg.calls.some((c) => {
+            if (
+              c.name === 'place_manual_trade' ||
+              c.name === 'change_market' ||
+              c.name === 'set_trade_settings'
+            ) {
+              return true;
+            }
+            if (c.name === 'scan_market') {
+              const rawAuto = c.args?.autoTrade;
+              const rawCnt = Number(c.args?.tradeCount);
+              return typeof rawAuto === 'boolean' ? rawAuto : Number.isFinite(rawCnt) && rawCnt >= 1;
+            }
+            return false;
+          });
+          if (shouldStopMic) {
             pendingMicStartRef.current = false;
             stopMicCapture();
           }

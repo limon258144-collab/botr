@@ -1,6 +1,13 @@
 export function speakBengali(text: string, enabled = true, onEnd?: () => void): void {
-  if (!enabled || typeof window === 'undefined' || !('speechSynthesis' in window)) {
+  let finished = false;
+  const finishOnce = () => {
+    if (finished) return;
+    finished = true;
     onEnd?.();
+  };
+
+  if (!enabled || typeof window === 'undefined' || !('speechSynthesis' in window)) {
+    finishOnce();
     return;
   }
   try {
@@ -17,13 +24,21 @@ export function speakBengali(text: string, enabled = true, onEnd?: () => void): 
     }
 
     if (onEnd) {
-      utterance.onend = () => onEnd();
-      utterance.onerror = () => onEnd();
+      const safetyMs = Math.min(14000, Math.max(2400, text.length * 95));
+      const timer = window.setTimeout(finishOnce, safetyMs);
+      utterance.onend = () => {
+        window.clearTimeout(timer);
+        finishOnce();
+      };
+      utterance.onerror = () => {
+        window.clearTimeout(timer);
+        finishOnce();
+      };
     }
 
     window.speechSynthesis.speak(utterance);
   } catch {
-    onEnd?.();
+    finishOnce();
   }
 }
 

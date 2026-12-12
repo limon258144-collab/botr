@@ -8,7 +8,7 @@ interface LiveBotTalkPanelProps {
   lang: Language;
   lastTrade: TradeAnalysisContext | null;
   messages: BotChatMessage[];
-  onAskQuestion: (text: string) => void;
+  onAskQuestion: (text: string, fromVoice?: boolean) => void;
   onSpeakReply: (text: string) => void;
   soundEnabled: boolean;
   talkActive: boolean;
@@ -136,7 +136,7 @@ export const LiveBotTalkPanel: React.FC<LiveBotTalkPanelProps> = ({
         const spoken = ev.results?.[0]?.[0]?.transcript?.trim();
         stopFallbackMic();
         if (spoken && !explicitlyMutedRef.current) {
-          onAskRef.current(spoken);
+          onAskRef.current(spoken, true);
         }
       };
 
@@ -249,8 +249,8 @@ export const LiveBotTalkPanel: React.FC<LiveBotTalkPanelProps> = ({
 
   const quickQuestions =
     lang === 'bn'
-      ? ['চার্ট এখন কেমন যাচ্ছে?', 'মার্কেট ট্রেন্ড কী?', 'মার্কেট স্ক্যান করো']
-      : ['How is the chart?', 'Market trend?', 'Scan market'];
+      ? ['মার্কেট এনালাইজ করো', 'মার্কেট এনালাইজ করে ৩টা ট্রেড নাও', 'কেমন আছো বট?']
+      : ['Analyze market', 'Analyze & take 3 trades', 'How is the chart?'];
 
   const progressPct = isLive ? 100 : 0;
   const combinedError = liveError || talkError;
@@ -271,7 +271,7 @@ export const LiveBotTalkPanel: React.FC<LiveBotTalkPanelProps> = ({
     ? lang === 'bn'
       ? compact
         ? 'Gemini বলছে...'
-        : 'Gemini মার্কেট নিয়ে বলছে...'
+        : 'Gemini বাংলায় কথা বলছে...'
       : 'Gemini Speaking...'
     : !listening
     ? lang === 'bn'
@@ -283,11 +283,11 @@ export const LiveBotTalkPanel: React.FC<LiveBotTalkPanelProps> = ({
       : 'Live On · Click 🎤 or Type'
     : lang === 'bn'
     ? compact
-      ? 'শুনছি · মার্কেট/চার্ট'
-      : 'শুনছি · মার্কেট ও চার্ট নিয়ে কথা বলুন'
+      ? 'শুনছি · কথা বলুন'
+      : 'শুনছি · বাংলায় যা খুশি কথা বা কমান্ড বলুন'
     : compact
     ? 'Listening · Live'
-    : 'Listening · Discuss Market or Chart';
+    : 'Listening · Speak Now';
 
   const lastBotOrUserMsg = messages.length > 0 ? messages[messages.length - 1] : null;
 

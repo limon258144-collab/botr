@@ -112,7 +112,7 @@ export function generateStandaloneBotCode(
     chatMessages: [
       {
         sender: 'bot',
-        text: 'হ্যালো! আমি ট্রেড লেন্স Gemini লাইভ বট। শুধুমাত্র মার্কেট, ট্রেডিং চার্ট ও ক্যান্ডেল নিয়ে আনলিমিটেড কথা বলুন—প্রতিটা প্রশ্নের উত্তর পাবেন। ট্রেড নেওয়া, স্ক্যান বা মার্কেট/সেটিংস বদলানোর কমান্ড দিলে কাজ শেষ করে অটো মিউট হবে।'
+        text: 'হ্যালো বস! আমি ট্রেড লেন্স বট। ট্রেডিং, মার্কেট চার্ট বা যেকোনো কথা মন খুলে বাংলায় বলুন—প্রতিটা কথার উত্তর পাবেন। মার্কেট এনালাইজ করতে বললে সিগন্যাল জানাবো, আর ট্রেড নেওয়ার কমান্ড দিলে ট্রেড নিয়ে অটো মিউট হয়ে যাবো।'
       }
     ]
   };
@@ -165,15 +165,39 @@ export function generateStandaloneBotCode(
     }
   }
 
-  function speakBn(text) {
+  function speakBn(text, onEnd) {
+    var doneCalled = false;
+    var safetyTimer = null;
+    function finishOnce() {
+      if (doneCalled) return;
+      doneCalled = true;
+      if (safetyTimer) {
+        clearTimeout(safetyTimer);
+        safetyTimer = null;
+      }
+      if (typeof onEnd === 'function') {
+        try { onEnd(); } catch (e) {}
+      }
+    }
     try {
-      if (!('speechSynthesis' in window)) return;
+      if (!('speechSynthesis' in window)) {
+        finishOnce();
+        return;
+      }
       window.speechSynthesis.cancel();
       var u = new SpeechSynthesisUtterance(text);
       u.lang = 'bn-BD';
       u.rate = 1.02;
+      if (typeof onEnd === 'function') {
+        u.onend = finishOnce;
+        u.onerror = finishOnce;
+        var estMs = Math.min(14000, Math.max(2400, String(text || '').length * 95));
+        safetyTimer = setTimeout(finishOnce, estMs);
+      }
       window.speechSynthesis.speak(u);
-    } catch (e) {}
+    } catch (e) {
+      finishOnce();
+    }
   }
 
   function stopSpeakBn() {
@@ -987,27 +1011,48 @@ export function generateStandaloneBotCode(
     return rawAsset || detectQuotexAssetName();
   }
 
+  function shouldWidgetToolCallsAutoMute(calls) {
+    if (!Array.isArray(calls)) return false;
+    for (var i = 0; i < calls.length; i++) {
+      var c = calls[i];
+      if (!c) continue;
+      if (c.name === 'place_manual_trade' || c.name === 'change_market' || c.name === 'set_trade_settings') {
+        return true;
+      }
+      if (c.name === 'scan_market') {
+        var args = c.args || {};
+        if (typeof args.autoTrade === 'boolean') {
+          if (args.autoTrade) return true;
+        } else {
+          var cnt = parseInt(args.tradeCount, 10);
+          if (cnt >= 1 && cnt <= 5) return true;
+        }
+      }
+    }
+    return false;
+  }
+
   function executeWidgetToolCalls(calls, onComplete) {
     var idx = 0;
     var messages = [];
-    var didActionCommand = false;
+    var willAutoMute = shouldWidgetToolCallsAutoMute(calls);
 
     function next() {
       if (idx >= calls.length) {
-        onComplete(messages.join(' '), didActionCommand);
+        onComplete(messages.join(' '), willAutoMute);
         return;
       }
       var call = calls[idx++];
       var args = (call && call.args) || {};
 
       if (call.name === 'scan_market') {
-        didActionCommand = true;
         var tf = (typeof args.timeframe === 'string' && TIMEFRAMES.indexOf(args.timeframe.trim()) !== -1)
           ? args.timeframe.trim()
           : state.timeframe;
         var cntNum = parseInt(args.tradeCount, 10);
-        var cnt = (cntNum >= 1 && cntNum <= 5) ? cntNum : state.tradeCount;
-        state.autoTrade = typeof args.autoTrade === 'boolean' ? args.autoTrade : true;
+        var hasExplicitCount = cntNum >= 1 && cntNum <= 5;
+        var cnt = hasExplicitCount ? cntNum : state.tradeCount;
+        var effectiveAuto = typeof args.autoTrade === 'boolean' ? args.autoTrade : hasExplicitCount;
         state.timeframe = tf;
         state.tradeCount = cnt;
         state.cooldown = 0;
@@ -1015,15 +1060,20 @@ export function generateStandaloneBotCode(
           if (err) {
             messages.push(err.message || 'স্ক্যান ব্যর্থ হয়েছে।');
           } else if (sig) {
-            messages.push(sig.asset + ' (' + sig.timeframe + ') স্ক্যান সম্পন্ন: ' + sig.direction + ' (' + sig.reason3Words + ', ' + sig.confidence + '%)।');
+            var dirBn = sig.direction === 'UP' ? 'আপের' : 'ডাউনের';
+            var dirTradeBn = sig.direction === 'UP' ? 'আপ (UP)' : 'ডাউন (DOWN)';
+            if (!effectiveAuto) {
+              messages.push('বস, ' + dirBn + ' জন্য একটা সিগন্যাল পাইছি (' + sig.reason3Words + ', কনফিডেন্স ' + sig.confidence + '%)। ট্রেড কি নিব?');
+            } else {
+              messages.push('বস, ' + sig.asset + ' মার্কেট এনালাইজ করে ' + cnt + 'টা ' + dirTradeBn + ' ট্রেড নিয়ে নিয়েছি (' + sig.reason3Words + ', কনফিডেন্স ' + sig.confidence + '%)।');
+            }
           }
           next();
-        }, true);
+        }, true, effectiveAuto);
         return;
       }
 
       if (call.name === 'change_market') {
-        didActionCommand = true;
         var switched = trySwitchQuotexMarket(args.asset);
         playFx(620, 920, 0.06);
         messages.push('মার্কেট পরিবর্তন করে ' + switched + ' সিলেক্ট করা হয়েছে।');
@@ -1032,7 +1082,6 @@ export function generateStandaloneBotCode(
       }
 
       if (call.name === 'set_trade_settings') {
-        didActionCommand = true;
         if (typeof args.timeframe === 'string' && TIMEFRAMES.indexOf(args.timeframe.trim()) !== -1) {
           state.timeframe = args.timeframe.trim();
         }
@@ -1046,9 +1095,10 @@ export function generateStandaloneBotCode(
       }
 
       if (call.name === 'place_manual_trade') {
-        didActionCommand = true;
-        var dir = String(args.direction || 'UP').toUpperCase() === 'DOWN' ? 'DOWN' : 'UP';
-        var tCnt = Math.max(1, Math.min(5, parseInt(args.tradeCount, 10) || state.tradeCount || 1));
+        var fallbackDir = (state.lastTrade && state.lastTrade.direction === 'DOWN') ? 'DOWN' : 'UP';
+        var rawDir = typeof args.direction === 'string' ? args.direction.trim().toUpperCase() : '';
+        var dir = rawDir === 'DOWN' ? 'DOWN' : (rawDir === 'UP' ? 'UP' : fallbackDir);
+        var tCnt = Math.max(1, Math.min(5, parseInt(args.tradeCount, 10) || (state.lastTrade && state.lastTrade.tradeCount) || state.tradeCount || 1));
         var wasOpenManual = state.expanded;
         if (wasOpenManual) {
           state.expanded = false;
@@ -1068,7 +1118,7 @@ export function generateStandaloneBotCode(
           if (wasOpenManual) {
             state.expanded = true;
           }
-          messages.push(tCnt + 'x ' + dir + ' ট্রেড নেওয়া হয়েছে।');
+          messages.push('বস, ' + tCnt + 'টা ' + (dir === 'UP' ? 'আপ (UP)' : 'ডাউন (DOWN)') + ' ট্রেড নিয়ে নিয়েছি।');
           next();
         }, manualDoneDelay);
         return;
@@ -1122,7 +1172,7 @@ export function generateStandaloneBotCode(
     return 'Live canvas bias: ' + biasTxt + ' (score ' + bias.toFixed(2) + ')' + (pTxt ? ', visible price ' + pTxt : '') + '.';
   }
 
-  function askGeminiTrading(txt) {
+  function askGeminiTrading(txt, fromVoice) {
     var clean = (txt || '').trim();
     if (!clean || state.talkThinking) return;
     if (!state.apiKey) {
@@ -1198,21 +1248,37 @@ export function generateStandaloneBotCode(
         });
     }
 
+    function maybeRearmVoiceMic(shouldRearm) {
+      if (!shouldRearm || !fromVoice || state.talkMuted || !state.talkMode) return;
+      setTimeout(function () {
+        if (!state.talkMuted && state.talkMode) {
+          startTalkMic();
+          renderPanel();
+        }
+      }, 150);
+    }
+
     postTalk(0)
       .then(function (data) {
         var hasCalls = Array.isArray(data.toolCalls) && data.toolCalls.length > 0;
         if (hasCalls) {
-          executeWidgetToolCalls(data.toolCalls, function (toolSummary, didActionCommand) {
+          executeWidgetToolCalls(data.toolCalls, function (toolSummary, willAutoMute) {
             state.talkThinking = false;
             var finalMsg = (data.reply && data.reply.trim()) ? data.reply.trim() : toolSummary;
             if (finalMsg) {
               state.chatMessages.push({ sender: 'bot', text: finalMsg });
               if (state.chatMessages.length > 26) state.chatMessages = state.chatMessages.slice(-26);
               if (state.soundEnabled && state.talkMode) {
-                speakBn(finalMsg);
+                speakBn(finalMsg, function () {
+                  maybeRearmVoiceMic(!willAutoMute);
+                });
+              } else {
+                maybeRearmVoiceMic(!willAutoMute);
               }
+            } else {
+              maybeRearmVoiceMic(!willAutoMute);
             }
-            if (didActionCommand) {
+            if (willAutoMute) {
               muteTalkSession(true);
             } else {
               renderPanel();
@@ -1224,7 +1290,11 @@ export function generateStandaloneBotCode(
         state.chatMessages.push({ sender: 'bot', text: data.reply });
         if (state.chatMessages.length > 26) state.chatMessages = state.chatMessages.slice(-26);
         if (state.soundEnabled && state.talkMode) {
-          speakBn(data.reply);
+          speakBn(data.reply, function () {
+            maybeRearmVoiceMic(true);
+          });
+        } else {
+          maybeRearmVoiceMic(true);
         }
         renderPanel();
       })
@@ -1256,7 +1326,7 @@ export function generateStandaloneBotCode(
         stopTalkMic();
         var spoken = ev.results && ev.results[0] && ev.results[0][0] && ev.results[0][0].transcript;
         if (spoken && state.talkMode) {
-          askGeminiTrading(spoken);
+          askGeminiTrading(spoken, true);
         } else {
           renderPanel();
         }
@@ -1691,12 +1761,12 @@ export function generateStandaloneBotCode(
       bodyHtml =
         '<div class="tl-body" style="padding:4px 5.5px;gap:3.5px">' +
           '<div style="display:flex;align-items:center;justify-content:space-between;gap:3px">' +
-            '<span style="font-family:monospace;font-size:8px;font-weight:800;color:#22d3ee">🎙️ মার্কেট/চার্ট</span>' +
+            '<span style="font-family:monospace;font-size:8px;font-weight:800;color:#22d3ee">🎙️ কথা বলুন</span>' +
             '<button id="tl-talk-back" class="tl-pill-btn" style="padding:1px 5px;font-size:7px">← প্যানেল</button>' +
           '</div>' +
           '<div style="border-radius:6px;padding:3.5px 5px;border:1px solid ' + (isLiveTalk ? 'rgba(34,211,238,0.5)' : 'rgba(255,255,255,0.14)') + ';background:' + (isLiveTalk ? 'linear-gradient(90deg,#0b2342,#131d44,#1d123b)' : '#080f1f') + '">' +
             '<div style="display:flex;align-items:center;justify-content:space-between;gap:3px">' +
-              '<div id="tl-talk-status" style="font-size:8.5px;font-weight:800;color:#fff;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">' + (isLiveTalk ? (state.micListening ? '🎙️ শুনছি (মার্কেট/চার্ট)' : '🎤 লাইভ · 🎤 বা লিখুন') : '🔇 মিউট · অন করুন') + '</div>' +
+              '<div id="tl-talk-status" style="font-size:8.5px;font-weight:800;color:#fff;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">' + (isLiveTalk ? (state.micListening ? '🎙️ শুনছি (বাংলায় বলুন)' : '🎤 লাইভ · যা খুশি বলুন') : '🔇 মিউট · অন করুন') + '</div>' +
               '<button id="tl-talk-toggle" class="tl-paste-btn" style="flex-shrink:0;padding:1px 5px;font-size:7px;' + (isLiveTalk ? 'background:rgba(239,68,68,0.2);border-color:rgba(239,68,68,0.6);color:#fca5a5' : 'background:linear-gradient(180deg,#38bdf8,#0284c7);color:#04101f;border-color:#67e8f9') + '">' +
                 (isLiveTalk ? 'মিউট' : 'অন করুন') +
               '</button>' +
@@ -1717,7 +1787,7 @@ export function generateStandaloneBotCode(
           (state.micNote ? '<div style="font-size:7.5px;font-weight:700;color:#fbbf24;text-align:center">' + state.micNote + '</div>' : '') +
           '<div style="display:flex;align-items:center;gap:3px">' +
             '<button id="tl-mic-btn" class="tl-sq-btn" title="মাইক / অন" style="width:22px;height:22px;font-size:9px;' + (isLiveTalk && state.micListening ? 'background:#ef4444;border-color:#ef4444;color:#fff' : isLiveTalk ? 'color:#22d3ee;border-color:rgba(34,211,238,0.55)' : 'color:#94a3b8;border-color:rgba(148,163,184,0.25)') + '">' + (isLiveTalk && state.micListening ? '⏹' : '🎤') + '</button>' +
-            '<input id="tl-chat-in" class="tl-key-in" style="height:22px;text-align:left;font-family:inherit;font-size:8.5px;padding:0 5px" type="text" ' + (isLiveTalk && !state.talkThinking ? '' : 'disabled') + ' value="' + (state.chatInput || '').replace(/"/g, '&quot;') + '" placeholder="' + (!isLiveTalk ? 'মিউট — অন করুন' : state.micListening ? 'শুনছি (মার্কেট/চার্ট)...' : 'মার্কেট/চার্ট লিখুন...') + '"/>' +
+            '<input id="tl-chat-in" class="tl-key-in" style="height:22px;text-align:left;font-family:inherit;font-size:8.5px;padding:0 5px" type="text" ' + (isLiveTalk && !state.talkThinking ? '' : 'disabled') + ' value="' + (state.chatInput || '').replace(/"/g, '&quot;') + '" placeholder="' + (!isLiveTalk ? 'মিউট — অন করুন' : state.micListening ? 'শুনছি (বাংলায় বলুন)...' : 'যা খুশি বলুন বা লিখুন...') + '"/>' +
             '<button id="tl-chat-send" class="tl-sq-btn" ' + (isLiveTalk && !state.talkThinking ? '' : 'disabled') + ' style="width:22px;height:22px;font-size:9px;background:linear-gradient(180deg,#38bdf8,#0284c7);color:#04101f;border-color:#67e8f9">➤</button>' +
           '</div>' +
         '</div>';
@@ -2159,7 +2229,7 @@ export function generateStandaloneBotCode(
 
   var scanErrTimer = null;
 
-  function runScan(tf, count, onDone, silentVoice) {
+  function runScan(tf, count, onDone, silentVoice, autoTradeOverride) {
     if (!state.unlocked || !state.apiKey) {
       state.apiKeyDone = false;
       state.expanded = true;
@@ -2172,6 +2242,7 @@ export function generateStandaloneBotCode(
       clearTimeout(scanErrTimer);
       scanErrTimer = null;
     }
+    var effectiveAuto = typeof autoTradeOverride === 'boolean' ? autoTradeOverride : state.autoTrade;
     var wasExpandedBeforeScan = state.expanded;
     stopTalkMic();
     state.expanded = false;
@@ -2247,16 +2318,19 @@ export function generateStandaloneBotCode(
           rsi: sig.rsi || (isUp ? 42 : 62),
           emaTrend: sig.emaTrend || (isUp ? 'BULLISH' : 'BEARISH'),
           confidence: sig.confidence || 88,
+          executed: effectiveAuto,
           timestamp: Date.now()
         };
         state.lastTrade = analysis;
         state.chatMessages.push({
           sender: 'bot',
-          text: 'আমরা এই ' + (isUp ? 'UP (BUY)' : 'DOWN (SELL)') + ' ট্রেডটা "' + analysis.reason3Words + '"-এর জন্য নিছি (' + analysis.asset + ', ' + tf + ', কনফিডেন্স ' + analysis.confidence + '%)।'
+          text: effectiveAuto
+            ? 'আমরা এই ' + (isUp ? 'UP (BUY)' : 'DOWN (SELL)') + ' ট্রেডটা "' + analysis.reason3Words + '"-এর জন্য নিছি (' + analysis.asset + ', ' + tf + ', কনফিডেন্স ' + analysis.confidence + '%)।'
+            : 'এনালাইসিস (' + analysis.asset + ', ' + tf + '): ' + (isUp ? 'UP (BUY)' : 'DOWN (SELL)') + ' সিগন্যাল — "' + analysis.reason3Words + '" (কনফিডেন্স ' + analysis.confidence + '%)।'
         });
         if (state.chatMessages.length > 26) state.chatMessages = state.chatMessages.slice(-26);
 
-        if (state.autoTrade) {
+        if (effectiveAuto) {
           for (var t = 0; t < count; t++) {
             (function (idx) {
               setTimeout(function () {
@@ -2288,7 +2362,7 @@ export function generateStandaloneBotCode(
             '<div style="font-size:15px;font-weight:800;color:#22d3ee;margin-top:2px">' + analysis.reason3Words + '</div>' +
           '</div>' +
           '<div style="font-size:12px;color:#cbd5e1;margin:6px 0 10px">' +
-            (state.autoTrade ? 'অটো ট্রেড চালু আছে — এন্ট্রি হচ্ছে' : 'ম্যানুয়ালি এন্ট্রি নিন') +
+            (effectiveAuto ? 'অটো ট্রেড চালু আছে — এন্ট্রি হচ্ছে' : 'ম্যানুয়ালি এন্ট্রি নিন') +
           '</div>' +
           '<button id="tl-pop-close" class="tl-cta" style="padding:8px 18px;width:auto">ঠিক আছে</button>' +
           '<div style="margin-top:12px;height:3px;width:100%;background:rgba(255,255,255,0.1);border-radius:9999px;overflow:hidden">' +
@@ -2304,7 +2378,7 @@ export function generateStandaloneBotCode(
 
         state.cooldown = 2;
         renderPanel();
-        var finishDelayMs = state.autoTrade ? ((Math.max(1, count) - 1) * 180 + 450) : 350;
+        var finishDelayMs = effectiveAuto ? ((Math.max(1, count) - 1) * 180 + 450) : 350;
         setTimeout(function () {
           if (wasExpandedBeforeScan) {
             state.expanded = true;
