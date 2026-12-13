@@ -145,17 +145,19 @@ export const BotControlPanel: React.FC<BotControlPanelProps> = ({
   const [keyInput, setKeyInput] = useState('');
   const [showTalkPanel, setShowTalkPanel] = useState(false);
   const [showApiSettings, setShowApiSettings] = useState(false);
-  const hasApiAccess = Boolean(confirmedApiKey) || serverKeyCount > 0;
+  const hasApiAccess = Boolean(confirmedApiKey);
   const [geminiKeyDraft, setGeminiKeyDraft] = useState(confirmedApiKey);
   const [editingApiKey, setEditingApiKey] = useState(!hasApiAccess);
   const [showApiText, setShowApiText] = useState(false);
 
   useEffect(() => {
     setGeminiKeyDraft(confirmedApiKey);
-    if (confirmedApiKey || serverKeyCount > 0) {
-      setEditingApiKey(false);
+    setEditingApiKey(!confirmedApiKey);
+    if (!confirmedApiKey) {
+      setShowApiSettings(false);
+      setShowTalkPanel(false);
     }
-  }, [confirmedApiKey, serverKeyCount]);
+  }, [confirmedApiKey]);
 
   const handleConfirmApiSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -374,13 +376,9 @@ export const BotControlPanel: React.FC<BotControlPanelProps> = ({
             <div className="flex items-center gap-2 text-xs">
               <CheckCircle2 className="h-4 w-4 shrink-0 text-[#10b981]" />
               <span className="font-bold text-[#34d399]">
-                {confirmedApiKey
-                  ? lang === 'bn'
-                    ? `Gemini API Key: ডান ✓ (${confirmedApiKey.split(',').filter(Boolean).length}টি)`
-                    : `Gemini API Key: Done ✓ (${confirmedApiKey.split(',').filter(Boolean).length})`
-                  : lang === 'bn'
-                  ? `সার্ভার API Key সক্রিয় ✓ (${serverKeyCount}টি)`
-                  : `Server API Keys Active ✓ (${serverKeyCount})`}
+                {lang === 'bn'
+                  ? `Gemini API Key: ডান ✓ (${confirmedApiKey.split(',').filter(Boolean).length}টি)`
+                  : `Gemini API Key: Done ✓ (${confirmedApiKey.split(',').filter(Boolean).length})`}
               </span>
               {confirmedApiKey && (
                 <span className="rounded bg-white/5 px-2 py-0.5 font-mono-tabular text-[11px] text-slate-400">

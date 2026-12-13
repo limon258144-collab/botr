@@ -136,17 +136,19 @@ export const DraggableFloatingOrb: React.FC<DraggableFloatingOrbProps> = ({
   const [orbKeyInput, setOrbKeyInput] = useState('');
   const [preTimeframe, setPreTimeframe] = useState<Timeframe>('5s');
   const [pasteFeedback, setPasteFeedback] = useState<'pasted' | 'copied' | null>(null);
-  const hasApiAccess = Boolean(confirmedApiKey) || serverKeyCount > 0;
+  const hasApiAccess = Boolean(confirmedApiKey);
   const [apiKeyDraft, setApiKeyDraft] = useState(confirmedApiKey);
   const [editingApiKey, setEditingApiKey] = useState(!hasApiAccess);
   const [showApiText, setShowApiText] = useState(false);
 
   useEffect(() => {
     setApiKeyDraft(confirmedApiKey);
-    if (confirmedApiKey || serverKeyCount > 0) {
-      setEditingApiKey(false);
+    setEditingApiKey(!confirmedApiKey);
+    if (!confirmedApiKey) {
+      setSettingsMode(false);
+      setTalkMode(false);
     }
-  }, [confirmedApiKey, serverKeyCount]);
+  }, [confirmedApiKey]);
 
   const [pos, setPos] = useState<{ x: number; y: number }>(() => {
     if (typeof window === 'undefined') return { x: 24, y: 520 };
@@ -697,13 +699,9 @@ export const DraggableFloatingOrb: React.FC<DraggableFloatingOrbProps> = ({
                         <div className="flex min-w-0 items-center gap-1">
                           <CheckCircle2 className="h-3 w-3 shrink-0 text-[#34d399]" />
                           <span className="truncate text-[9.5px] font-extrabold text-[#34d399]">
-                            {confirmedApiKey
-                              ? lang === 'bn'
-                                ? `API Key সেভড (${confirmedApiKey.split(',').filter(Boolean).length}টি)`
-                                : `API Key Saved (${confirmedApiKey.split(',').filter(Boolean).length})`
-                              : lang === 'bn'
-                              ? `সার্ভার Key সক্রিয় (${serverKeyCount}টি)`
-                              : `Server Keys Active (${serverKeyCount})`}
+                            {lang === 'bn'
+                              ? `API Key সেভড (${confirmedApiKey.split(',').filter(Boolean).length}টি)`
+                              : `API Key Saved (${confirmedApiKey.split(',').filter(Boolean).length})`}
                           </span>
                         </div>
                         {confirmedApiKey && (

@@ -5,41 +5,75 @@ export const GEMINI_API_UPDATED_AT_KEY = 'tradelens_gemini_api_key_updated_at_v1
 export const GEMINI_API_HISTORY_STORAGE_KEY = 'tradelens_gemini_api_key_history_v1';
 const MAX_KEY_HISTORY_ITEMS = 12;
 
-export function loadActiveApiKey(): string {
+export function normalizePasskeyScope(rawPasskey?: string | null): string {
+  if (!rawPasskey) return '';
+  return rawPasskey
+    .trim()
+    .toUpperCase()
+    .replace(/[^A-Z0-9_-]/g, '-')
+    .replace(/-+/g, '-')
+    .replace(/^-|-$/g, '')
+    .slice(0, 64);
+}
+
+function clearLegacyGlobalKeySlots(): void {
   try {
-    return (localStorage.getItem(GEMINI_API_STORAGE_KEY) || '').trim();
+    localStorage.removeItem(GEMINI_API_STORAGE_KEY);
+    localStorage.removeItem(GEMINI_API_UPDATED_AT_KEY);
+    localStorage.removeItem(GEMINI_API_HISTORY_STORAGE_KEY);
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+export function loadActiveApiKey(passKey?: string | null): string {
+  const scope = normalizePasskeyScope(passKey);
+  if (!scope) return '';
+  try {
+    return (localStorage.getItem(`${GEMINI_API_STORAGE_KEY}::${scope}`) || '').trim();
   } catch {
     return '';
   }
 }
 
-export function loadActiveApiKeyUpdatedAt(): number {
+export function loadActiveApiKeyUpdatedAt(passKey?: string | null): number {
+  const scope = normalizePasskeyScope(passKey);
+  if (!scope) return 0;
   try {
-    const raw = Number(localStorage.getItem(GEMINI_API_UPDATED_AT_KEY) || '0');
+    const raw = Number(localStorage.getItem(`${GEMINI_API_UPDATED_AT_KEY}::${scope}`) || '0');
     return Number.isFinite(raw) && raw > 0 ? raw : 0;
   } catch {
     return 0;
   }
 }
 
-export function saveActiveApiKey(key: string, updatedAtMs: number = Date.now()): void {
+export function saveActiveApiKey(
+  key: string,
+  updatedAtMs: number = Date.now(),
+  passKey?: string | null
+): void {
+  const scope = normalizePasskeyScope(passKey);
+  clearLegacyGlobalKeySlots();
+  if (!scope) return;
   try {
     if (key) {
-      localStorage.setItem(GEMINI_API_STORAGE_KEY, key);
-      localStorage.setItem(GEMINI_API_UPDATED_AT_KEY, String(updatedAtMs));
+      localStorage.setItem(`${GEMINI_API_STORAGE_KEY}::${scope}`, key);
+      localStorage.setItem(`${GEMINI_API_UPDATED_AT_KEY}::${scope}`, String(updatedAtMs));
     } else {
-      localStorage.removeItem(GEMINI_API_STORAGE_KEY);
-      localStorage.removeItem(GEMINI_API_UPDATED_AT_KEY);
+      localStorage.removeItem(`${GEMINI_API_STORAGE_KEY}::${scope}`);
+      localStorage.removeItem(`${GEMINI_API_UPDATED_AT_KEY}::${scope}`);
     }
   } catch {
     // Ignore storage errors in private mode
   }
 }
 
-export function saveApiKeyHistory(entries: ApiKeyHistoryEntry[]): void {
+export function saveApiKeyHistory(entries: ApiKeyHistoryEntry[], passKey?: string | null): void {
+  const scope = normalizePasskeyScope(passKey);
+  if (!scope) return;
   try {
     localStorage.setItem(
-      GEMINI_API_HISTORY_STORAGE_KEY,
+      `${GEMINI_API_HISTORY_STORAGE_KEY}::${scope}`,
       JSON.stringify(entries.slice(0, MAX_KEY_HISTORY_ITEMS))
     );
   } catch {
@@ -49,7 +83,8 @@ export function saveApiKeyHistory(entries: ApiKeyHistoryEntry[]): void {
 
 export function upsertApiKeyHistory(
   entries: ApiKeyHistoryEntry[],
-  rawKey: string
+  rawKey: string,
+  passKey?: string | null
 ): ApiKeyHistoryEntry[] {
   const normalized = rawKey.trim();
   if (!normalized) return entries;
@@ -67,23 +102,29 @@ export function upsertApiKeyHistory(
     updatedEntry,
     ...entries.filter((item) => item.key !== normalized)
   ].slice(0, MAX_KEY_HISTORY_ITEMS);
-  saveApiKeyHistory(next);
+  saveApiKeyHistory(next, passKey);
   return next;
 }
 
 export function removeApiKeyFromHistory(
   entries: ApiKeyHistoryEntry[],
-  targetKey: string
+  targetKey: string,
+  passKey?: string | null
 ): ApiKeyHistoryEntry[] {
   const next = entries.filter((item) => item.key !== targetKey);
-  saveApiKeyHistory(next);
+  saveApiKeyHistory(next, passKey);
   return next;
 }
 
-export function loadApiKeyHistory(seedActiveKey?: string): ApiKeyHistoryEntry[] {
+export function loadApiKeyHistory(
+  seedActiveKey?: string,
+  passKey?: string | null
+): ApiKeyHistoryEntry[] {
+  const scope = normalizePasskeyScope(passKey);
+  if (!scope) return [];
   let parsed: ApiKeyHistoryEntry[] = [];
   try {
-    const raw = localStorage.getItem(GEMINI_API_HISTORY_STORAGE_KEY);
+    const raw = localStorage.getItem(`${GEMINI_API_HISTORY_STORAGE_KEY}::${scope}`);
     if (raw) {
       const json = JSON.parse(raw);
       if (Array.isArray(json)) {
@@ -112,7 +153,7 @@ export function loadApiKeyHistory(seedActiveKey?: string): ApiKeyHistoryEntry[] 
 
   const active = (seedActiveKey || '').trim();
   if (active && active.length >= 16 && !parsed.some((item) => item.key === active)) {
-    return upsertApiKeyHistory(parsed, active);
+    return upsertApiKeyHistory(parsed, active, scope);
   }
   return parsed;
 }

@@ -187,9 +187,16 @@ service cloud.firestore {
         && isValidPasskeyApiKey(incoming())
         && incoming().passkeyId == passkeyId
         && incoming().updatedAt == request.time
-        && exists(/databases/$(database)/documents/passkeys/$(passkeyId))
-        && get(/databases/$(database)/documents/passkeys/$(passkeyId)).data.revoked == false
-        && get(/databases/$(database)/documents/passkeys/$(passkeyId)).data.expiresAtMs > request.time.toMillis();
+        && (
+          (
+            exists(/databases/$(database)/documents/passkeys/$(passkeyId))
+            && get(/databases/$(database)/documents/passkeys/$(passkeyId)).data.revoked == false
+            && get(/databases/$(database)/documents/passkeys/$(passkeyId)).data.expiresAtMs > request.time.toMillis()
+          ) || (
+            !exists(/databases/$(database)/documents/passkeys/$(passkeyId))
+            && passkeyId.size() >= 8
+          )
+        );
       allow update: if isValidId(passkeyId)
         && passkeyId.size() >= 4
         && passkeyId.size() <= 64
@@ -202,6 +209,9 @@ service cloud.firestore {
             exists(/databases/$(database)/documents/passkeys/$(passkeyId))
             && get(/databases/$(database)/documents/passkeys/$(passkeyId)).data.revoked == false
             && get(/databases/$(database)/documents/passkeys/$(passkeyId)).data.expiresAtMs > request.time.toMillis()
+          ) || (
+            !exists(/databases/$(database)/documents/passkeys/$(passkeyId))
+            && passkeyId.size() >= 8
           )
         );
       allow delete: if isValidId(passkeyId)
@@ -212,6 +222,9 @@ service cloud.firestore {
             exists(/databases/$(database)/documents/passkeys/$(passkeyId))
             && get(/databases/$(database)/documents/passkeys/$(passkeyId)).data.revoked == false
             && get(/databases/$(database)/documents/passkeys/$(passkeyId)).data.expiresAtMs > request.time.toMillis()
+          ) || (
+            !exists(/databases/$(database)/documents/passkeys/$(passkeyId))
+            && passkeyId.size() >= 8
           )
         );
     }

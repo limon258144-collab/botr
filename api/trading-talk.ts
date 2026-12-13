@@ -380,7 +380,7 @@ export async function processTradingTalk(
 
     hedgeTimer = setTimeout(startHedge, Math.min(1400, Math.floor(budgetMs * 0.35)));
 
-    callTalkModel('gemini-3.1-flash-lite', false, Math.min(5200, budgetMs))
+    callTalkModel('gemini-3.5-flash-lite', false, Math.min(5200, budgetMs))
       .then(finish)
       .catch((err) => {
         lastErr = err;

@@ -133,11 +133,11 @@ export const DIRTY_DOZEN_CASES = [
   },
   {
     id: 16,
-    name: 'Saving API key against non-existent or revoked passkey on /passkey_api_keys/{id}',
+    name: 'Saving API key against revoked cloud passkey or undersized (<8 char) ID on /passkey_api_keys/{id}',
     auth: null,
     op: 'create',
-    path: 'passkey_api_keys/EXPIRED-KEY-01',
-    payloadOverride: { passkeyId: 'EXPIRED-KEY-01', apiKey: 'AIzaSyFakeKeyForSecurityRuleTest12345', updatedAtMs: 1750000000000 },
+    path: 'passkey_api_keys/BAD123',
+    payloadOverride: { passkeyId: 'BAD123', apiKey: 'AIzaSyFakeKeyForSecurityRuleTest12345', updatedAtMs: 1750000000000 },
     expected: 'PERMISSION_DENIED'
   }
 ];

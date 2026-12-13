@@ -746,15 +746,30 @@ export function generateStandaloneBotCode(
     return '';
   }
 
-  function saveApiKeyHistoryList(list) {
+  function getApiKeyStoragePrefix(passKey) {
+    return normalizePasskeyId(passKey !== undefined ? passKey : state.activeKey);
+  }
+
+  function clearLegacyGlobalApiSlots() {
     try {
-      localStorage.setItem(API_KEY_HISTORY_STORAGE, JSON.stringify((list || []).slice(0, 12)));
+      localStorage.removeItem(API_KEY_STORAGE);
+      localStorage.removeItem(API_KEY_UPDATED_AT_STORAGE);
+      localStorage.removeItem(API_KEY_HISTORY_STORAGE);
     } catch (e) {}
   }
 
-  function upsertApiKeyHistoryEntry(rawKey) {
+  function saveApiKeyHistoryList(list, passKey) {
+    var scope = getApiKeyStoragePrefix(passKey);
+    if (!scope) return;
+    try {
+      localStorage.setItem(API_KEY_HISTORY_STORAGE + '::' + scope, JSON.stringify((list || []).slice(0, 12)));
+    } catch (e) {}
+  }
+
+  function upsertApiKeyHistoryEntry(rawKey, passKey) {
     var norm = (rawKey || '').trim();
-    if (!norm || norm.length < 16) return;
+    var scope = getApiKeyStoragePrefix(passKey);
+    if (!norm || norm.length < 16 || !scope) return;
     var now = Date.now();
     var existing = null;
     var rest = [];
@@ -778,13 +793,18 @@ export function generateStandaloneBotCode(
       lastUsedAt: now
     };
     state.apiKeyHistory = [entry].concat(rest).slice(0, 12);
-    saveApiKeyHistoryList(state.apiKeyHistory);
+    saveApiKeyHistoryList(state.apiKeyHistory, scope);
   }
 
-  function loadApiKeyHistoryList(seedKey) {
+  function loadApiKeyHistoryList(seedKey, passKey) {
+    var scope = getApiKeyStoragePrefix(passKey);
+    if (!scope) {
+      state.apiKeyHistory = [];
+      return;
+    }
     var list = [];
     try {
-      var raw = localStorage.getItem(API_KEY_HISTORY_STORAGE);
+      var raw = localStorage.getItem(API_KEY_HISTORY_STORAGE + '::' + scope);
       if (raw) {
         var parsed = JSON.parse(raw);
         if (parsed && parsed.length) {
@@ -818,7 +838,7 @@ export function generateStandaloneBotCode(
           break;
         }
       }
-      if (!foundSeed) upsertApiKeyHistoryEntry(seedKey);
+      if (!foundSeed) upsertApiKeyHistoryEntry(seedKey, scope);
     }
   }
 
@@ -853,34 +873,48 @@ export function generateStandaloneBotCode(
       .replace(/"/g, '&quot;');
   }
 
-  function restoreApiKey() {
+  function restoreApiKey(passKey) {
+    clearLegacyGlobalApiSlots();
+    var scope = getApiKeyStoragePrefix(passKey);
+    state.apiKey = '';
+    state.apiKeyInput = '';
+    state.apiKeyDone = false;
+    state.apiKeyEditing = true;
+    state.apiKeyError = '';
+    state.apiKeyHistory = [];
+    if (!scope) return;
     try {
-      var saved = (localStorage.getItem(API_KEY_STORAGE) || '').trim();
+      var saved = (localStorage.getItem(API_KEY_STORAGE + '::' + scope) || '').trim();
       if (saved) {
         state.apiKey = saved;
         state.apiKeyInput = saved;
         state.apiKeyDone = true;
         state.apiKeyEditing = false;
       }
-      loadApiKeyHistoryList(saved);
+      loadApiKeyHistoryList(saved, scope);
     } catch (e) {}
   }
 
-  function saveLocalApiKeyWithTs(keyStr, tsMs) {
+  function saveLocalApiKeyWithTs(keyStr, tsMs, passKey) {
+    clearLegacyGlobalApiSlots();
+    var scope = getApiKeyStoragePrefix(passKey);
+    if (!scope) return;
     try {
       if (keyStr) {
-        localStorage.setItem(API_KEY_STORAGE, keyStr);
-        localStorage.setItem(API_KEY_UPDATED_AT_STORAGE, String(tsMs || Date.now()));
+        localStorage.setItem(API_KEY_STORAGE + '::' + scope, keyStr);
+        localStorage.setItem(API_KEY_UPDATED_AT_STORAGE + '::' + scope, String(tsMs || Date.now()));
       } else {
-        localStorage.removeItem(API_KEY_STORAGE);
-        localStorage.removeItem(API_KEY_UPDATED_AT_STORAGE);
+        localStorage.removeItem(API_KEY_STORAGE + '::' + scope);
+        localStorage.removeItem(API_KEY_UPDATED_AT_STORAGE + '::' + scope);
       }
     } catch (e) {}
   }
 
-  function loadLocalApiKeyUpdatedAt() {
+  function loadLocalApiKeyUpdatedAt(passKey) {
+    var scope = getApiKeyStoragePrefix(passKey);
+    if (!scope) return 0;
     try {
-      var n = Number(localStorage.getItem(API_KEY_UPDATED_AT_STORAGE) || '0');
+      var n = Number(localStorage.getItem(API_KEY_UPDATED_AT_STORAGE + '::' + scope) || '0');
       return isFinite(n) && n > 0 ? n : 0;
     } catch (e) {
       return 0;
@@ -888,16 +922,18 @@ export function generateStandaloneBotCode(
   }
 
   function syncUserApiKeyWithCloud(passKey) {
-    if (!passKey) return;
+    var scope = getApiKeyStoragePrefix(passKey);
+    if (!passKey || !scope) return;
     fetchFirestoreUserApiKey(passKey).then(function (cloudInfo) {
+      if (getApiKeyStoragePrefix(state.activeKey) !== scope) return;
       var localKey = '';
-      try { localKey = (localStorage.getItem(API_KEY_STORAGE) || '').trim(); } catch (e) {}
-      var localUpdatedAt = loadLocalApiKeyUpdatedAt();
+      try { localKey = (localStorage.getItem(API_KEY_STORAGE + '::' + scope) || '').trim(); } catch (e) {}
+      var localUpdatedAt = loadLocalApiKeyUpdatedAt(scope);
       if (cloudInfo && cloudInfo.apiKey && (!localKey || cloudInfo.updatedAtMs > localUpdatedAt)) {
-        saveLocalApiKeyWithTs(cloudInfo.apiKey, cloudInfo.updatedAtMs || Date.now());
+        saveLocalApiKeyWithTs(cloudInfo.apiKey, cloudInfo.updatedAtMs || Date.now(), scope);
         state.apiKey = cloudInfo.apiKey;
         state.apiKeyInput = cloudInfo.apiKey;
-        upsertApiKeyHistoryEntry(cloudInfo.apiKey);
+        upsertApiKeyHistoryEntry(cloudInfo.apiKey, scope);
         state.apiKeyDone = true;
         state.apiKeyEditing = false;
         state.apiKeyError = '';
@@ -909,9 +945,11 @@ export function generateStandaloneBotCode(
   }
 
   restoreSession();
-  restoreApiKey();
   if (state.unlocked && state.activeKey) {
+    restoreApiKey(state.activeKey);
     syncUserApiKeyWithCloud(state.activeKey);
+  } else {
+    restoreApiKey('');
   }
   state.expanded = !state.unlocked;
 
@@ -1002,10 +1040,10 @@ export function generateStandaloneBotCode(
 
     function commitApiKey() {
       var savedAtMs = Date.now();
-      saveLocalApiKeyWithTs(trimmed, savedAtMs);
+      saveLocalApiKeyWithTs(trimmed, savedAtMs, state.activeKey);
       state.apiKey = trimmed;
       state.apiKeyInput = trimmed;
-      upsertApiKeyHistoryEntry(trimmed);
+      upsertApiKeyHistoryEntry(trimmed, state.activeKey);
       if (state.activeKey) {
         saveFirestoreUserApiKey(state.activeKey, trimmed, savedAtMs);
       }
@@ -1843,7 +1881,7 @@ export function generateStandaloneBotCode(
       }
       var setupMsg = {
         setup: {
-          model: 'models/gemini-3.8-live',
+          model: 'models/gemini-4-live',
           generationConfig: {
             responseModalities: ['AUDIO'],
             speechConfig: {
@@ -2105,7 +2143,7 @@ export function generateStandaloneBotCode(
     }
 
     console.log('[TRADE LENS][Widget] Direct Gemini REST talk with user key ending in:', '...' + activeKey.slice(-4));
-    return callModel('gemini-3.1-flash-lite', false, 5200).catch(function (err) {
+    return callModel('gemini-3.5-flash-lite', false, 5200).catch(function (err) {
       var msg = (err && err.message) || '';
       if (isKeyOrQuotaErrMsg(msg)) {
         if (keyIdx + 1 < tokens.length) {
@@ -2507,6 +2545,7 @@ export function generateStandaloneBotCode(
     );
     playFx(587, 1046, 0.14);
     speakBn('পাস কী সফলভাবে যাচাই হয়েছে। এই ডিভাইসের জন্য ট্রেড লেন্স আনলক করা হয়েছে।');
+    restoreApiKey(keyStr);
     syncUserApiKeyWithCloud(keyStr);
     renderPanel();
   }
@@ -2696,7 +2735,7 @@ export function generateStandaloneBotCode(
       var settingsApiHtml = (state.apiKeyDone && !state.apiKeyEditing)
         ? '<div style="border-radius:7px;border:1px solid rgba(16,185,129,0.42);background:rgba(6,33,28,0.85);padding:5px;display:flex;flex-direction:column;gap:4px">' +
             '<div style="display:flex;align-items:center;justify-content:space-between;gap:4px">' +
-              '<span style="font-size:8.5px;font-weight:800;color:#34d399">' + (state.apiKey ? '✓ API Key সেভড (' + state.apiKey.split(',').filter(Boolean).length + 'টি)' : '✓ সার্ভার Key সক্রিয় (' + state.serverKeyCount + 'টি)') + '</span>' +
+              '<span style="font-size:8.5px;font-weight:800;color:#34d399">' + ('✓ API Key সেভড (' + state.apiKey.split(',').filter(Boolean).length + 'টি)') + '</span>' +
               (state.apiKey ? '<span style="font-family:monospace;font-size:8px;color:#cbd5e1">•••' + state.apiKey.slice(-4) + '</span>' : '') +
             '</div>' +
             '<div style="font-size:7.5px;color:#94a3b8">একটির লিমিট শেষ হলে অটো পরেরটি চলবে।</div>' +
@@ -3014,7 +3053,7 @@ export function generateStandaloneBotCode(
       if (apiClearBtn) {
         apiClearBtn.onclick = function () {
           playFx(480, 360, 0.06);
-          saveLocalApiKeyWithTs('', 0);
+          saveLocalApiKeyWithTs('', 0, state.activeKey);
           if (state.activeKey) {
             deleteFirestoreUserApiKey(state.activeKey);
           }
@@ -3094,10 +3133,10 @@ export function generateStandaloneBotCode(
           if (!entry || !entry.key) return;
           playFx(587, 1046, 0.12);
           var switchAtMs = Date.now();
-          saveLocalApiKeyWithTs(entry.key, switchAtMs);
+          saveLocalApiKeyWithTs(entry.key, switchAtMs, state.activeKey);
           state.apiKey = entry.key;
           state.apiKeyInput = entry.key;
-          upsertApiKeyHistoryEntry(entry.key);
+          upsertApiKeyHistoryEntry(entry.key, state.activeKey);
           if (state.activeKey) {
             saveFirestoreUserApiKey(state.activeKey, entry.key, switchAtMs);
           }
@@ -3120,9 +3159,9 @@ export function generateStandaloneBotCode(
             if (nh !== idx) nextHist.push(state.apiKeyHistory[nh]);
           }
           state.apiKeyHistory = nextHist;
-          saveApiKeyHistoryList(nextHist);
+          saveApiKeyHistoryList(nextHist, state.activeKey);
           if (entry.key === state.apiKey) {
-            saveLocalApiKeyWithTs('', 0);
+            saveLocalApiKeyWithTs('', 0, state.activeKey);
             if (state.activeKey) {
               deleteFirestoreUserApiKey(state.activeKey);
             }
@@ -3528,6 +3567,7 @@ export function generateStandaloneBotCode(
       state.unlocked = false;
       state.activeKey = null;
       state.expiresAt = 0;
+      restoreApiKey('');
       state.errorMsg = 'পাস কী-এর মেয়াদ শেষ হয়ে গেছে — অটো লক হয়েছে।';
       localStorage.removeItem(SESSION_KEY);
       speakBn('আপনার পাস কী-এর মেয়াদ শেষ হয়ে গেছে। সিস্টেম লক করা হয়েছে।');
@@ -3545,6 +3585,7 @@ export function generateStandaloneBotCode(
           state.unlocked = false;
           state.activeKey = null;
           state.expiresAt = 0;
+          restoreApiKey('');
           state.errorMsg = 'এই পাস কী-টি অন্য ডিভাইসে ব্যবহৃত হওয়ায় লক করা হয়েছে।';
           localStorage.removeItem(SESSION_KEY);
           speakBn('অন্য ডিভাইসে ব্যবহৃত হওয়ায় সিস্টেম লক করা হয়েছে।');
@@ -3556,6 +3597,7 @@ export function generateStandaloneBotCode(
             state.unlocked = false;
             state.activeKey = null;
             state.expiresAt = 0;
+            restoreApiKey('');
             state.errorMsg = cloudRes.record.revoked
               ? 'অ্যাডমিন কর্তৃক পাস কী বাতিল করা হয়েছে।'
               : 'পাস কী-এর মেয়াদ শেষ হয়ে গেছে।';

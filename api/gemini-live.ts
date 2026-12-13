@@ -123,6 +123,7 @@ export function setupGeminiLiveWs(httpServer: HttpServer): void {
             );
             const ai = new GoogleGenAI({
               apiKey: candidateKey,
+              apiVersion: 'v1beta',
               httpOptions: {
                 headers: {
                   'User-Agent': 'aistudio-build'
@@ -131,7 +132,7 @@ export function setupGeminiLiveWs(httpServer: HttpServer): void {
             });
 
             const session = await ai.live.connect({
-              model: 'gemini-3.8-live',
+              model: 'gemini-4-live',
               config: {
                 responseModalities: [Modality.AUDIO],
               speechConfig: {

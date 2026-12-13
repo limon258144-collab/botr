@@ -7,7 +7,7 @@
 4. **Zero-Enumeration Privacy**: `allow list` on `/passkeys` is restricted exclusively to verified administrators (`isAdmin()`), and `allow list` on `/passkey_claims` is strictly disabled (`allow list: if false;`). Clients and admins only inspect claims via exact known `passkeyId` `get` lookups.
 5. **No Client Admin Escalation**: `/admins/{uid}` cannot be created, updated, or deleted from any client SDK.
 6. **Single-Device One-Time Passkey Claim**: `/passkey_claims/{passkeyId}` enforces strict create-once semantics (`!exists(/passkey_claims/$(passkeyId))`, `allow update: if false;`), requires an active non-revoked unexpired parent passkey, and locks `claimedAt == request.time`. Only admins may delete a claim (e.g., on renewal or deletion).
-7. **Per-PassKey User API Key Storage**: `/passkey_api_keys/{passkeyId}` stores each user's own Gemini API key(s) strictly scoped to an active non-revoked unexpired parent passkey, with `allow list: if false` (no scraping), strict field/size checks (`16 <= apiKey.size() <= 512`), and server-verified `updatedAt == request.time`.
+7. **Per-PassKey User API Key Storage**: `/passkey_api_keys/{passkeyId}` stores each user's own Gemini API key(s) strictly scoped to their PassKey (requiring an active non-revoked unexpired cloud passkey if present in `/passkeys`, or a >=8 char valid PassKey ID for signed/offline keys), with `allow list: if false` (no scraping), strict field/size checks (`16 <= apiKey.size() <= 512`), and server-verified `updatedAt == request.time`.
 
 ## 2. The "Dirty Dozen" Attack Payloads (Expected: PERMISSION_DENIED)
 1. **Unauthenticated Create**: Unauthenticated user calls `setDoc(doc(db, 'passkeys', 'HACK-1234'), validPayload)`.

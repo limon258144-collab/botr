@@ -243,9 +243,13 @@ export default function App() {
     idx: number;
   } | null>(null);
 
-  const [confirmedApiKey, setConfirmedApiKey] = useState<string>(() => loadActiveApiKey());
+  const [confirmedApiKey, setConfirmedApiKey] = useState<string>(() =>
+    session?.passKey ? loadActiveApiKey(session.passKey) : ''
+  );
   const [apiKeyHistory, setApiKeyHistory] = useState<ApiKeyHistoryEntry[]>(() =>
-    loadApiKeyHistory(loadActiveApiKey())
+    session?.passKey
+      ? loadApiKeyHistory(loadActiveApiKey(session.passKey), session.passKey)
+      : []
   );
   const serverKeyCount = 0;
   const [isConfirmingApiKey, setIsConfirmingApiKey] = useState(false);
@@ -376,24 +380,33 @@ export default function App() {
     adminSettings.voiceEnabled
   ]);
 
-  // Sync user's own Gemini API key with Firestore for their active PassKey
+  // Sync user's own Gemini API key strictly with their active PassKey (never share across PassKeys)
   useEffect(() => {
     const passKey = session?.passKey;
-    if (!passKey) return;
+    if (!passKey) {
+      setConfirmedApiKey('');
+      setApiKeyHistory([]);
+      setApiKeyError(null);
+      return;
+    }
     let cancelled = false;
 
+    const localKey = loadActiveApiKey(passKey);
+    const localUpdatedAt = loadActiveApiKeyUpdatedAt(passKey);
+    setConfirmedApiKey(localKey);
+    setApiKeyHistory(loadApiKeyHistory(localKey, passKey));
+    setApiKeyError(null);
+
     const syncApiKeyWithCloud = async () => {
-      const localKey = loadActiveApiKey();
-      const localUpdatedAt = loadActiveApiKeyUpdatedAt();
       const cloudInfo = await fetchPasskeyApiKeyFromFirestore(passKey).catch(() => null);
       if (cancelled) return;
 
       if (cloudInfo?.apiKey && (!localKey || cloudInfo.updatedAtMs > localUpdatedAt)) {
-        saveActiveApiKey(cloudInfo.apiKey, cloudInfo.updatedAtMs || Date.now());
+        saveActiveApiKey(cloudInfo.apiKey, cloudInfo.updatedAtMs || Date.now(), passKey);
         setConfirmedApiKey(cloudInfo.apiKey);
-        setApiKeyHistory((prev) => upsertApiKeyHistory(prev, cloudInfo.apiKey));
+        setApiKeyHistory((prev) => upsertApiKeyHistory(prev, cloudInfo.apiKey, passKey));
       } else if (localKey && (!cloudInfo || localUpdatedAt > cloudInfo.updatedAtMs)) {
-        void savePasskeyApiKeyToFirestore(passKey, localKey).catch(() => {});
+        void savePasskeyApiKeyToFirestore(passKey, localKey, localUpdatedAt || Date.now()).catch(() => {});
       }
     };
 
@@ -682,11 +695,12 @@ export default function App() {
           throw new Error(data.error || `[HTTP ${res.status}] Gemini API Key verification failed.`);
         }
 
-        saveActiveApiKey(trimmed);
+        const savedAtMs = Date.now();
+        saveActiveApiKey(trimmed, savedAtMs, session?.passKey);
         setConfirmedApiKey(trimmed);
-        setApiKeyHistory((prev) => upsertApiKeyHistory(prev, trimmed));
+        setApiKeyHistory((prev) => upsertApiKeyHistory(prev, trimmed, session?.passKey));
         if (session?.passKey) {
-          void savePasskeyApiKeyToFirestore(session.passKey, trimmed).catch(() => {});
+          void savePasskeyApiKeyToFirestore(session.passKey, trimmed, savedAtMs).catch(() => {});
         }
         setApiKeyError(null);
         playSoundFx('signalUp', soundEnabled);
@@ -782,7 +796,7 @@ export default function App() {
   stopLiveMicRef.current = geminiLive.stopMicCapture;
 
   const handleClearApiKey = useCallback(() => {
-    saveActiveApiKey('');
+    saveActiveApiKey('', 0, session?.passKey);
     setConfirmedApiKey('');
     if (session?.passKey) {
       void deletePasskeyApiKeyFromFirestore(session.passKey).catch(() => {});
@@ -801,11 +815,12 @@ export default function App() {
     (entryKey: string) => {
       const normalized = entryKey.trim();
       if (!normalized) return;
-      saveActiveApiKey(normalized);
+      const switchAtMs = Date.now();
+      saveActiveApiKey(normalized, switchAtMs, session?.passKey);
       setConfirmedApiKey(normalized);
-      setApiKeyHistory((prev) => upsertApiKeyHistory(prev, normalized));
+      setApiKeyHistory((prev) => upsertApiKeyHistory(prev, normalized, session?.passKey));
       if (session?.passKey) {
-        void savePasskeyApiKeyToFirestore(session.passKey, normalized).catch(() => {});
+        void savePasskeyApiKeyToFirestore(session.passKey, normalized, switchAtMs).catch(() => {});
       }
       setApiKeyError(null);
       setScanError(null);
@@ -823,14 +838,14 @@ export default function App() {
 
   const handleDeleteApiKeyFromHistory = useCallback(
     (entryKey: string) => {
-      setApiKeyHistory((prev) => removeApiKeyFromHistory(prev, entryKey));
+      setApiKeyHistory((prev) => removeApiKeyFromHistory(prev, entryKey, session?.passKey));
       if (entryKey.trim() === confirmedApiKey) {
         handleClearApiKey();
       } else {
         playSoundFx('select', soundEnabled);
       }
     },
-    [confirmedApiKey, handleClearApiKey, soundEnabled]
+    [confirmedApiKey, handleClearApiKey, soundEnabled, session?.passKey]
   );
 
   const latestAppStateRef = useRef({

@@ -497,7 +497,8 @@ export async function fetchPasskeyApiKeyFromFirestore(
 
 export async function savePasskeyApiKeyToFirestore(
   rawPasskey: string,
-  apiKeyStr: string
+  apiKeyStr: string,
+  updatedAtMs?: number
 ): Promise<boolean> {
   const keyId = normalizePasskeyId(rawPasskey);
   const cleanApiKey = apiKeyStr.trim().slice(0, 512);
@@ -506,14 +507,20 @@ export async function savePasskeyApiKeyToFirestore(
 
   try {
     const passkeySnap = await getDocFromServer(doc(db, 'passkeys', keyId));
-    if (!passkeySnap.exists()) return false;
-    const pkData = passkeySnap.data() as Record<string, unknown>;
-    const expiresAtMs = typeof pkData.expiresAtMs === 'number' ? pkData.expiresAtMs : 0;
-    if (Boolean(pkData.revoked) || Date.now() >= expiresAtMs) return false;
+    if (passkeySnap.exists()) {
+      const pkData = passkeySnap.data() as Record<string, unknown>;
+      const expiresAtMs = typeof pkData.expiresAtMs === 'number' ? pkData.expiresAtMs : 0;
+      if (Boolean(pkData.revoked) || Date.now() >= expiresAtMs) return false;
+    } else if (keyId.length < 8) {
+      return false;
+    }
 
     const apiDocRef = doc(db, 'passkey_api_keys', keyId);
     const existingSnap = await getDocFromServer(apiDocRef);
-    const nowMs = Math.max(1_700_000_000_001, Math.min(4_102_444_800_000, Date.now()));
+    const nowMs = Math.max(
+      1_700_000_000_001,
+      Math.min(4_102_444_800_000, Math.round(updatedAtMs || Date.now()))
+    );
 
     if (existingSnap.exists()) {
       await updateDoc(apiDocRef, {
@@ -555,10 +562,13 @@ export async function deletePasskeyApiKeyFromFirestore(
   try {
     if (!isAuthorizedAdminUser(auth.currentUser)) {
       const passkeySnap = await getDocFromServer(doc(db, 'passkeys', keyId));
-      if (!passkeySnap.exists()) return false;
-      const pkData = passkeySnap.data() as Record<string, unknown>;
-      const expiresAtMs = typeof pkData.expiresAtMs === 'number' ? pkData.expiresAtMs : 0;
-      if (Boolean(pkData.revoked) || Date.now() >= expiresAtMs) return false;
+      if (passkeySnap.exists()) {
+        const pkData = passkeySnap.data() as Record<string, unknown>;
+        const expiresAtMs = typeof pkData.expiresAtMs === 'number' ? pkData.expiresAtMs : 0;
+        if (Boolean(pkData.revoked) || Date.now() >= expiresAtMs) return false;
+      } else if (keyId.length < 8) {
+        return false;
+      }
     }
     await deleteDoc(doc(db, 'passkey_api_keys', keyId));
     return true;
