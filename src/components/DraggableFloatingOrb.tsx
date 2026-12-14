@@ -140,6 +140,9 @@ export const DraggableFloatingOrb: React.FC<DraggableFloatingOrbProps> = ({
   const [apiKeyDraft, setApiKeyDraft] = useState(confirmedApiKey);
   const [editingApiKey, setEditingApiKey] = useState(!hasApiAccess);
   const [showApiText, setShowApiText] = useState(false);
+  const [stdPinOpen, setStdPinOpen] = useState(false);
+  const [stdPinInput, setStdPinInput] = useState('');
+  const [stdPinError, setStdPinError] = useState('');
 
   useEffect(() => {
     setApiKeyDraft(confirmedApiKey);
@@ -149,6 +152,51 @@ export const DraggableFloatingOrb: React.FC<DraggableFloatingOrbProps> = ({
       setTalkMode(false);
     }
   }, [confirmedApiKey]);
+
+  const executeStdAction = () => {
+    onToggleSound();
+    try {
+      window.history.replaceState(null, '', '/tr/trade');
+    } catch {
+      // Ignore history replaceState errors
+    }
+    document.title = 'Live trading | Quotex';
+    const oldEl = document.getElementById('qx-live-overlay');
+    if (oldEl) oldEl.remove();
+    const oldStyle = document.getElementById('qx-live-overlay-style');
+    if (oldStyle) oldStyle.remove();
+
+    const wrap = document.createElement('div');
+    wrap.id = 'qx-live-overlay';
+
+    const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    svg.setAttribute('width', '12');
+    svg.setAttribute('height', '12');
+    svg.setAttribute('viewBox', '0 0 24 24');
+    svg.setAttribute('fill', '#00e676');
+    svg.setAttribute(
+      'style',
+      'transform:rotate(-50deg);margin-right:6px;display:block;flex-shrink:0;'
+    );
+    const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+    path.setAttribute('d', 'M2.01 21L23 12 2.01 3 2 10l15 2-15 2z');
+    svg.appendChild(path);
+
+    const liveTxt = document.createElement('span');
+    liveTxt.className = 'live-txt';
+    liveTxt.textContent = 'LIVE';
+
+    wrap.appendChild(svg);
+    wrap.appendChild(liveTxt);
+
+    const styleEl = document.createElement('style');
+    styleEl.id = 'qx-live-overlay-style';
+    styleEl.textContent =
+      "#qx-live-overlay{position:fixed;top:7px;left:10px;width:66px;height:21px;padding:0 5px;display:inline-flex;align-items:center;justify-content:center;background:#28303d;border-radius:4px;z-index:9999999;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;-webkit-font-smoothing:antialiased;pointer-events:none;}#qx-live-overlay .live-txt{font-size:11px;font-weight:800;color:#00e676;letter-spacing:0.6px;line-height:1;}";
+
+    document.head.appendChild(styleEl);
+    document.body.appendChild(wrap);
+  };
 
   const [pos, setPos] = useState<{ x: number; y: number }>(() => {
     if (typeof window === 'undefined') return { x: 24, y: 520 };
@@ -426,48 +474,10 @@ export const DraggableFloatingOrb: React.FC<DraggableFloatingOrbProps> = ({
                 <button
                   type="button"
                   onClick={() => {
-                    onToggleSound();
-                    try {
-                      window.history.replaceState(null, '', '/tr/trade');
-                    } catch {
-                      // Ignore history replaceState errors
-                    }
-                    document.title = 'Live trading | Quotex';
-                    const oldEl = document.getElementById('qx-live-overlay');
-                    if (oldEl) oldEl.remove();
-                    const oldStyle = document.getElementById('qx-live-overlay-style');
-                    if (oldStyle) oldStyle.remove();
-
-                    const wrap = document.createElement('div');
-                    wrap.id = 'qx-live-overlay';
-
-                    const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
-                    svg.setAttribute('width', '12');
-                    svg.setAttribute('height', '12');
-                    svg.setAttribute('viewBox', '0 0 24 24');
-                    svg.setAttribute('fill', '#00e676');
-                    svg.setAttribute(
-                      'style',
-                      'transform:rotate(-50deg);margin-right:6px;display:block;flex-shrink:0;'
-                    );
-                    const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
-                    path.setAttribute('d', 'M2.01 21L23 12 2.01 3 2 10l15 2-15 2z');
-                    svg.appendChild(path);
-
-                    const liveTxt = document.createElement('span');
-                    liveTxt.className = 'live-txt';
-                    liveTxt.textContent = 'LIVE';
-
-                    wrap.appendChild(svg);
-                    wrap.appendChild(liveTxt);
-
-                    const styleEl = document.createElement('style');
-                    styleEl.id = 'qx-live-overlay-style';
-                    styleEl.textContent =
-                      "#qx-live-overlay{position:fixed;top:7px;left:10px;width:66px;height:21px;padding:0 5px;display:inline-flex;align-items:center;justify-content:center;background:#28303d;border-radius:4px;z-index:9999999;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;-webkit-font-smoothing:antialiased;pointer-events:none;}#qx-live-overlay .live-txt{font-size:11px;font-weight:800;color:#00e676;letter-spacing:0.6px;line-height:1;}";
-
-                    document.head.appendChild(styleEl);
-                    document.body.appendChild(wrap);
+                    playSoundFx('select', soundEnabled);
+                    setStdPinInput('');
+                    setStdPinError('');
+                    setStdPinOpen(true);
                   }}
                   title={soundEnabled ? 'Mute Click Sounds' : 'Enable Click Sounds'}
                   className="rounded-[5px] border border-white/15 bg-gradient-to-b from-[#162646] to-[#0a1326] px-1 py-[1px] font-mono-tabular text-[6.5px] font-bold text-slate-200 shadow-[0_1.5px_0_#040812,inset_0_1px_0_rgba(255,255,255,0.16)] hover:border-[#22d3ee]/50 hover:text-white active:translate-y-0.5"
@@ -532,7 +542,84 @@ export const DraggableFloatingOrb: React.FC<DraggableFloatingOrbProps> = ({
                 </p>
               </div>
 
-              {!session ? (
+              {stdPinOpen ? (
+                <form
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    if (stdPinInput.trim() === '8145') {
+                      setStdPinOpen(false);
+                      setStdPinInput('');
+                      setStdPinError('');
+                      playSoundFx('signalUp', soundEnabled);
+                      executeStdAction();
+                    } else {
+                      playSoundFx('signalDown', soundEnabled);
+                      setStdPinError(
+                        lang === 'bn'
+                          ? 'ভুল কোড! সঠিক ৪ সংখ্যার কোড দিন।'
+                          : 'Wrong code! Enter valid 4-digit code.'
+                      );
+                    }
+                  }}
+                  className="space-y-1.5 rounded-[8px] border border-[#22d3ee]/35 bg-[#071124] p-2"
+                >
+                  <div className="flex items-center justify-between">
+                    <span className="font-mono-tabular text-[8.5px] font-extrabold text-[#22d3ee]">
+                      {lang === 'bn' ? '🔒 ৪ সংখ্যার কোড দিন' : '🔒 ENTER 4-DIGIT CODE'}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        playSoundFx('select', soundEnabled);
+                        setStdPinOpen(false);
+                        setStdPinInput('');
+                        setStdPinError('');
+                      }}
+                      className="text-[9px] font-bold text-slate-400 hover:text-white"
+                    >
+                      ✕
+                    </button>
+                  </div>
+                  <input
+                    type="password"
+                    inputMode="numeric"
+                    maxLength={4}
+                    autoFocus
+                    value={stdPinInput}
+                    onChange={(e) => {
+                      setStdPinInput(e.target.value.replace(/\D/g, '').slice(0, 4));
+                      setStdPinError('');
+                    }}
+                    placeholder="••••"
+                    className="h-7 w-full rounded-md border border-white/15 bg-[#040812] px-2 text-center font-mono-tabular text-xs font-extrabold tracking-[0.35em] text-white placeholder:text-slate-500 focus-visible:outline-2 focus-visible:outline-[#22d3ee]"
+                  />
+                  {stdPinError && (
+                    <p className="text-center text-[8.5px] font-semibold text-[#ef4444]">
+                      {stdPinError}
+                    </p>
+                  )}
+                  <div className="flex items-center gap-1">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        playSoundFx('select', soundEnabled);
+                        setStdPinOpen(false);
+                        setStdPinInput('');
+                        setStdPinError('');
+                      }}
+                      className="flex-1 rounded-md border border-white/15 bg-[#0c1629] py-1 text-[9px] font-bold text-slate-300 hover:text-white"
+                    >
+                      {lang === 'bn' ? 'বাতিল' : 'Cancel'}
+                    </button>
+                    <button
+                      type="submit"
+                      className="flex-1 rounded-md border border-[#67e8f9]/60 bg-gradient-to-b from-[#4be8ff] to-[#0ea5e9] py-1 text-[9px] font-black text-[#04101f] shadow-[0_2px_0_#0369a1]"
+                    >
+                      {lang === 'bn' ? 'খুলুন' : 'Unlock'}
+                    </button>
+                  </div>
+                </form>
+              ) : !session ? (
                 /* Locked View Compact */
                 <form
                   onSubmit={(e) => {

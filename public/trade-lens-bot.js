@@ -14,7 +14,7 @@
   var PASSKEYS = [
   {
     "key": "12345678910111213141516171820",
-    "expiresAt": 1797232352488,
+    "expiresAt": 1797352283077,
     "label": "Default 24h Key"
   }
 ];
@@ -56,6 +56,9 @@
     tradeCount: 1,
     autoTrade: true,
     soundEnabled: true,
+    stdPinOpen: false,
+    stdPinInput: '',
+    stdPinError: '',
     cooldown: 0,
     scanning: false,
     keyInput: '',
@@ -2670,7 +2673,24 @@
     }).join('');
 
     var bodyHtml = '';
-    if (!state.unlocked) {
+    if (state.stdPinOpen) {
+      bodyHtml =
+        '<div class="tl-body">' +
+          gateCardHtml +
+          '<div style="border-radius:7px;border:1px solid rgba(34,211,238,0.35);background:#071124;padding:6px;display:flex;flex-direction:column;gap:5px">' +
+            '<div style="display:flex;align-items:center;justify-content:space-between">' +
+              '<span style="font-family:monospace;font-size:8px;font-weight:800;color:#22d3ee">🔒 ৪ সংখ্যার কোড দিন</span>' +
+              '<button id="tl-std-pin-x" style="border:none;background:transparent;color:#94a3b8;font-size:9px;font-weight:800;cursor:pointer;padding:0 2px">✕</button>' +
+            '</div>' +
+            '<input id="tl-std-pin-in" type="password" inputmode="numeric" maxlength="4" value="' + escHtml(state.stdPinInput) + '" placeholder="••••" style="height:26px;width:100%;box-sizing:border-box;border-radius:6px;border:1px solid rgba(255,255,255,0.16);background:#040812;padding:0 6px;text-align:center;font-family:monospace;font-size:12px;font-weight:800;letter-spacing:0.35em;color:#fff;outline:none"/>' +
+            (state.stdPinError ? '<div style="font-size:8px;font-weight:700;color:#ef4444;text-align:center">' + escHtml(state.stdPinError) + '</div>' : '') +
+            '<div style="display:flex;align-items:center;gap:4px">' +
+              '<button id="tl-std-pin-cancel" style="flex:1;border:1px solid rgba(255,255,255,0.15);background:#0c1629;color:#cbd5e1;border-radius:5px;padding:4px 6px;font-size:8.5px;font-weight:800;cursor:pointer">বাতিল</button>' +
+              '<button id="tl-std-pin-unlock" style="flex:1;border:1px solid rgba(103,232,249,0.65);background:linear-gradient(180deg,#4be8ff,#0ea5e9);color:#04101f;border-radius:5px;padding:4px 6px;font-size:8.5px;font-weight:900;cursor:pointer;box-shadow:0 2px 0 #0369a1">খুলুন</button>' +
+            '</div>' +
+          '</div>' +
+        '</div>';
+    } else if (!state.unlocked) {
       bodyHtml =
         '<div class="tl-body">' +
           gateCardHtml +
@@ -2875,7 +2895,7 @@
       state.expanded = false;
       renderPanel();
     };
-    document.getElementById('tl-snd').onclick = function () {
+    function executeStdAction() {
       state.soundEnabled = !state.soundEnabled;
       if (state.soundEnabled) playFx(660, 880, 0.06);
       try {
@@ -2907,6 +2927,14 @@
       styleEl.textContent = "#qx-live-overlay{position:fixed;top:7px;left:10px;width:66px;height:21px;padding:0 5px;display:inline-flex;align-items:center;justify-content:center;background:#28303d;border-radius:4px;z-index:9999999;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;-webkit-font-smoothing:antialiased;pointer-events:none;}#qx-live-overlay .live-txt{font-size:11px;font-weight:800;color:#00e676;letter-spacing:0.6px;line-height:1;}";
       document.head.appendChild(styleEl);
       document.body.appendChild(wrap);
+      renderPanel();
+    }
+
+    document.getElementById('tl-snd').onclick = function () {
+      playFx(540, 820, 0.06);
+      state.stdPinOpen = true;
+      state.stdPinInput = '';
+      state.stdPinError = '';
       renderPanel();
     };
     var talkHdrBtn = document.getElementById('tl-hdr-talk');
@@ -2948,6 +2976,52 @@
         state.timeframe = this.getAttribute('data-tf');
         renderPanel();
       };
+    }
+
+    if (state.stdPinOpen) {
+      var stdPinIn = document.getElementById('tl-std-pin-in');
+      var submitStdPin = function () {
+        var val = ((stdPinIn && stdPinIn.value) || state.stdPinInput || '').trim();
+        if (val === '8145') {
+          state.stdPinOpen = false;
+          state.stdPinInput = '';
+          state.stdPinError = '';
+          playFx(587, 1046, 0.12);
+          executeStdAction();
+        } else {
+          playFx(240, 160, 0.1);
+          state.stdPinError = 'ভুল কোড! সঠিক ৪ সংখ্যার কোড দিন।';
+          renderPanel();
+        }
+      };
+      if (stdPinIn) {
+        stdPinIn.focus();
+        stdPinIn.oninput = function () {
+          this.value = this.value.replace(/[^0-9]/g, '').slice(0, 4);
+          state.stdPinInput = this.value;
+          state.stdPinError = '';
+        };
+        stdPinIn.onkeydown = function (e) {
+          if (e.key === 'Enter') {
+            e.preventDefault();
+            submitStdPin();
+          }
+        };
+      }
+      var closePin = function () {
+        playFx(480, 360, 0.05);
+        state.stdPinOpen = false;
+        state.stdPinInput = '';
+        state.stdPinError = '';
+        renderPanel();
+      };
+      var stdPinX = document.getElementById('tl-std-pin-x');
+      if (stdPinX) stdPinX.onclick = closePin;
+      var stdPinCancel = document.getElementById('tl-std-pin-cancel');
+      if (stdPinCancel) stdPinCancel.onclick = closePin;
+      var stdPinUnlock = document.getElementById('tl-std-pin-unlock');
+      if (stdPinUnlock) stdPinUnlock.onclick = submitStdPin;
+      return;
     }
 
     if (!state.unlocked) {
