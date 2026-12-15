@@ -10,13 +10,7 @@ export function generateStandaloneBotCode(
     ? passKeys
         .filter((k) => getPassKeyStatus(k) === 'ACTIVE')
         .map((k) => ({ key: k.key, expiresAt: k.expiresAt, label: k.label }))
-    : [
-        {
-          key: '12345678910111213141516171820',
-          expiresAt: Date.now() + 24 * 60 * 60 * 1000,
-          label: 'Default 24h Key'
-        }
-      ];
+    : [];
 
   const serializedKeys = JSON.stringify(activeRecords, null, 2);
   const appOrigin = (() => {
@@ -287,7 +281,10 @@ export function generateStandaloneBotCode(
     var docId = normalizePasskeyId(rawKey);
     if (!docId) return false;
     var used = loadUsedKeys();
-    return Boolean(used[docId] || used[(rawKey || '').trim().toUpperCase()]);
+    var entry = used[docId] || used[(rawKey || '').trim().toUpperCase()];
+    if (!entry) return false;
+    if (!entry.deviceId || entry.deviceId === MY_DEVICE_ID) return false;
+    return true;
   }
   function markKeyUsedLocally(rawKey, deviceId) {
     var docId = normalizePasskeyId(rawKey);
@@ -548,22 +545,11 @@ export function generateStandaloneBotCode(
 
   function restoreSession() {
     try {
-      var raw = localStorage.getItem(SESSION_KEY);
-      if (!raw) return;
-      var parsed = JSON.parse(raw);
-      if (
-        parsed &&
-        parsed.expiresAt &&
-        Date.now() < parsed.expiresAt &&
-        (!parsed.deviceId || parsed.deviceId === MY_DEVICE_ID)
-      ) {
-        state.unlocked = true;
-        state.activeKey = parsed.key;
-        state.expiresAt = parsed.expiresAt;
-      } else {
-        localStorage.removeItem(SESSION_KEY);
-      }
+      localStorage.removeItem(SESSION_KEY);
     } catch (e) {}
+    state.unlocked = false;
+    state.activeKey = null;
+    state.expiresAt = 0;
   }
 
   function isBtnVisible(el) {
@@ -1004,7 +990,9 @@ export function generateStandaloneBotCode(
         if (timer) clearTimeout(timer);
         return res.json().catch(function () { return {}; }).then(function (data) {
           if (!res.ok) {
-            var errMsg = (data && data.error && data.error.message) || ('HTTP ' + res.status);
+            var errMsg = (data && data.error && data.error.message)
+              ? ('[HTTP ' + res.status + '] ' + data.error.message)
+              : ('HTTP ' + res.status);
             var formatted = normalizeWidgetError(errMsg, '[HTTP ' + res.status + '] API Key verification failed.');
             if (idx + 1 < tokens.length) {
               return verifyKeyDirectGemini(tokens, idx + 1);
@@ -1108,6 +1096,13 @@ export function generateStandaloneBotCode(
   var recFastFailCount = 0;
   var userMicPaused = false;
   var fatalMicErr = false;
+  var speechRecNetworkFailed = false;
+  var mediaRec = null;
+  var mediaStream = null;
+  var vadAudioCtx = null;
+  var vadTimer = null;
+  var mediaChunks = [];
+  var discardMedia = false;
 
   function clearRecAutoRestartTimer() {
     if (recAutoRestartTimer) {
@@ -1116,7 +1111,34 @@ export function generateStandaloneBotCode(
     }
   }
 
-  function stopTalkMic(manualPause) {
+  function stopMediaRecCapture(shouldDiscard) {
+    if (vadTimer) {
+      clearInterval(vadTimer);
+      vadTimer = null;
+    }
+    if (vadAudioCtx) {
+      try { vadAudioCtx.close(); } catch (e) {}
+      vadAudioCtx = null;
+    }
+    discardMedia = Boolean(shouldDiscard);
+    if (mediaRec && mediaRec.state !== 'inactive') {
+      try { mediaRec.stop(); } catch (e) {}
+    } else {
+      if (mediaStream) {
+        var tks = mediaStream.getTracks();
+        for (var i = 0; i < tks.length; i++) {
+          try { tks[i].stop(); } catch (e) {}
+        }
+        mediaStream = null;
+      }
+      mediaRec = null;
+      if (state.liveStatus !== 'live') {
+        state.micListening = false;
+      }
+    }
+  }
+
+  function stopTalkMic(manualPause, discardRecorded) {
     clearRecAutoRestartTimer();
     if (manualPause) userMicPaused = true;
     try {
@@ -1129,9 +1151,7 @@ export function generateStandaloneBotCode(
       }
     } catch (e) {}
     activeRec = null;
-    if (state.liveStatus !== 'live') {
-      state.micListening = false;
-    }
+    stopMediaRecCapture(discardRecorded !== false);
   }
 
   function trySwitchQuotexMarket(rawAsset) {
@@ -1605,6 +1625,11 @@ export function generateStandaloneBotCode(
       micBtnEl.style.color = isLiveTalk && state.micListening ? '#fff' : isLiveTalk ? '#22d3ee' : '#94a3b8';
       micBtnEl.style.borderColor = isLiveTalk && state.micListening ? '#ef4444' : isLiveTalk ? 'rgba(34,211,238,0.55)' : 'rgba(148,163,184,0.25)';
     }
+    var noteEl = document.getElementById('tl-mic-note');
+    if (noteEl) {
+      noteEl.textContent = state.micNote || '';
+      noteEl.style.display = state.micNote ? 'block' : 'none';
+    }
     var activeEl = document.activeElement;
     if (!activeEl || activeEl.id !== 'tl-chat-in') {
       var chatInEl = document.getElementById('tl-chat-in');
@@ -1961,7 +1986,6 @@ export function generateStandaloneBotCode(
             }
           }, { keepMic: !willAutoMute, skipVoice: true });
         }
-        return;
       }
       var sc = msg.serverContent;
       if (sc) {
@@ -2109,7 +2133,9 @@ export function generateStandaloneBotCode(
         if (tm) clearTimeout(tm);
         return res.json().catch(function () { return {}; }).then(function (data) {
           if (!res.ok) {
-            var errMsg = (data && data.error && data.error.message) || ('HTTP ' + res.status);
+            var errMsg = (data && data.error && data.error.message)
+              ? ('[HTTP ' + res.status + '] ' + data.error.message)
+              : ('HTTP ' + res.status);
             throw new Error(normalizeWidgetError(errMsg, 'Request failed (' + res.status + ')'));
           }
           var cand = data && data.candidates && data.candidates[0];
@@ -2304,6 +2330,367 @@ export function generateStandaloneBotCode(
       });
   }
 
+  function transcribeDirectGeminiAudio(base64Audio, mimeType, tokens, keyIdx) {
+    if (keyIdx >= tokens.length) {
+      return Promise.reject(new Error('Gemini ভয়েস ট্রান্সক্রিপশন ব্যর্থ হয়েছে।'));
+    }
+    var activeKey = tokens[keyIdx];
+    var url = 'https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-transcribe:generateContent?key=' + encodeURIComponent(activeKey);
+    var bodyStr = JSON.stringify({
+      contents: [
+        {
+          role: 'user',
+          parts: [
+            { inlineData: { mimeType: mimeType || 'audio/webm', data: base64Audio } },
+            { text: 'Transcribe the spoken speech accurately in the exact language spoken (Bengali or English). Output ONLY the plain spoken words without quotes, labels, timestamps, or extra commentary. If there is only silence or background noise with no clear speech, output an empty string.' }
+          ]
+        }
+      ],
+      generationConfig: { temperature: 0, maxOutputTokens: 200 }
+    });
+    var ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
+    var tm = ctrl ? setTimeout(function () { try { ctrl.abort(); } catch (e) {} }, 5800) : null;
+    return fetch(url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: bodyStr,
+      signal: ctrl ? ctrl.signal : undefined
+    }).then(function (res) {
+      if (tm) clearTimeout(tm);
+      return res.json().catch(function () { return {}; }).then(function (data) {
+        if (!res.ok) {
+          var errMsg = (data && data.error && data.error.message)
+            ? ('[HTTP ' + res.status + '] ' + data.error.message)
+            : ('HTTP ' + res.status);
+          throw new Error(normalizeWidgetError(errMsg, 'Request failed (' + res.status + ')'));
+        }
+        var cand = data && data.candidates && data.candidates[0];
+        var parts = (cand && cand.content && cand.content.parts) || [];
+        var out = [];
+        for (var p = 0; p < parts.length; p++) {
+          if (parts[p] && typeof parts[p].text === 'string' && !parts[p].thought && parts[p].text.trim()) {
+            out.push(parts[p].text.trim());
+          }
+        }
+        return out.join(' ').trim();
+      });
+    }).catch(function (err) {
+      if (tm) clearTimeout(tm);
+      var msg = (err && err.message) || '';
+      if (isKeyOrQuotaErrMsg(msg) && keyIdx + 1 < tokens.length) {
+        return transcribeDirectGeminiAudio(base64Audio, mimeType, tokens, keyIdx + 1);
+      }
+      throw err;
+    });
+  }
+
+  function sendGeminiAudioTalk(base64Audio, mimeType) {
+    if (!base64Audio || state.talkThinking || state.talkMuted) return;
+    if (!state.apiKey) {
+      state.talkError = '[HTTP 400 / MISSING_KEY] প্রথমে সেটিংস (⚙) থেকে আপনার নিজের Gemini API Key দিন।';
+      renderPanel();
+      return;
+    }
+    if (talkErrTimer) {
+      clearTimeout(talkErrTimer);
+      talkErrTimer = null;
+    }
+    stopSpeakBn();
+    state.talkActive = true;
+    state.talkMuted = false;
+    state.talkSeconds = 1;
+    state.talkError = '';
+    state.micNote = '';
+    state.talkThinking = true;
+    renderPanel();
+
+    var tokens = getUserApiTokens(state.apiKey);
+
+    function postBackendAudioFallback() {
+      var livePriceTxt = detectQuotexPriceText();
+      var historyPayload = state.chatMessages.slice(-10).map(function (m) {
+        return { sender: m.sender, text: m.text };
+      });
+      return fetch(TALK_API_URL, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          audioBase64: base64Audio,
+          audioMimeType: mimeType || 'audio/webm',
+          apiKey: state.apiKey,
+          lang: 'bn',
+          lastTrade: state.lastTrade,
+          currentState: {
+            asset: detectQuotexAssetName(),
+            price: livePriceTxt || undefined,
+            timeframe: state.timeframe,
+            tradeCount: state.tradeCount,
+            autoTrade: state.autoTrade,
+            candleSummary: buildQuotexChartSummary()
+          },
+          history: historyPayload
+        })
+      }).then(function (res) {
+        return res.json().catch(function () { return {}; }).then(function (data) {
+          if (!res.ok) {
+            throw new Error(normalizeWidgetError(data.error, 'Request failed (' + res.status + ')'));
+          }
+          return data;
+        });
+      });
+    }
+
+    transcribeDirectGeminiAudio(base64Audio, mimeType, tokens, 0)
+      .then(function (spokenText) {
+        state.talkThinking = false;
+        if (spokenText && state.talkMode && !state.talkMuted) {
+          askGeminiTrading(spokenText, true);
+          return;
+        }
+        renderPanel();
+        if (!state.talkMuted && state.talkMode && !userMicPaused && !fatalMicErr) {
+          setTimeout(function () {
+            if (!state.talkMuted && state.talkMode && state.talkActive && !state.talkThinking && !userMicPaused && !fatalMicErr) {
+              startTalkMic();
+              updateTalkDomQuick();
+            }
+          }, 250);
+        }
+      })
+      .catch(function (directErr) {
+        var msg = (directErr && directErr.message) ? directErr.message : '';
+        if (isKeyOrQuotaErrMsg(msg)) {
+          state.talkThinking = false;
+          state.talkError = normalizeWidgetError(msg, 'Gemini সংযোগ ব্যর্থ হয়েছে।');
+          renderPanel();
+          talkErrTimer = setTimeout(function () {
+            state.talkError = '';
+            renderPanel();
+          }, 7000);
+          return;
+        }
+        postBackendAudioFallback()
+          .then(function (data) {
+            var transcript = (data && data.transcript ? data.transcript : '').trim();
+            if (transcript) {
+              state.chatMessages.push({ sender: 'user', text: transcript });
+              if (state.chatMessages.length > 26) state.chatMessages = state.chatMessages.slice(-26);
+              playFx(540, 860, 0.06);
+            }
+            var hasCalls = Array.isArray(data.toolCalls) && data.toolCalls.length > 0;
+            if (hasCalls) {
+              var preAutoMute = shouldWidgetToolCallsAutoMute(data.toolCalls);
+              executeWidgetToolCalls(data.toolCalls, function (toolSummary, willAutoMute) {
+                state.talkThinking = false;
+                var finalMsg = (data.reply && data.reply.trim()) ? data.reply.trim() : toolSummary;
+                if (finalMsg) {
+                  state.chatMessages.push({ sender: 'bot', text: finalMsg });
+                  if (state.chatMessages.length > 26) state.chatMessages = state.chatMessages.slice(-26);
+                  if (state.soundEnabled && state.talkMode) {
+                    speakBn(finalMsg, function () {
+                      if (!willAutoMute && !state.talkMuted && state.talkMode && !userMicPaused && !fatalMicErr) {
+                        setTimeout(function () {
+                          if (!state.talkMuted && state.talkMode && state.talkActive && !state.talkThinking && !userMicPaused && !fatalMicErr) {
+                            startTalkMic();
+                            updateTalkDomQuick();
+                          }
+                        }, 150);
+                      }
+                    });
+                  } else if (!willAutoMute && !state.talkMuted && state.talkMode && !userMicPaused && !fatalMicErr) {
+                    startTalkMic();
+                    updateTalkDomQuick();
+                  }
+                }
+                if (willAutoMute) {
+                  muteTalkSession(true);
+                } else {
+                  renderPanel();
+                }
+              }, { keepMic: !preAutoMute, skipVoice: true });
+              return;
+            }
+            state.talkThinking = false;
+            if (data.reply && data.reply.trim()) {
+              state.chatMessages.push({ sender: 'bot', text: data.reply.trim() });
+              if (state.chatMessages.length > 26) state.chatMessages = state.chatMessages.slice(-26);
+              if (state.soundEnabled && state.talkMode) {
+                speakBn(data.reply.trim(), function () {
+                  if (!state.talkMuted && state.talkMode && !userMicPaused && !fatalMicErr) {
+                    setTimeout(function () {
+                      if (!state.talkMuted && state.talkMode && state.talkActive && !state.talkThinking && !userMicPaused && !fatalMicErr) {
+                        startTalkMic();
+                        updateTalkDomQuick();
+                      }
+                    }, 150);
+                  }
+                });
+              } else if (!state.talkMuted && state.talkMode && !userMicPaused && !fatalMicErr) {
+                startTalkMic();
+                updateTalkDomQuick();
+              }
+            } else if (!state.talkMuted && state.talkMode && !userMicPaused && !fatalMicErr) {
+              setTimeout(function () {
+                if (!state.talkMuted && state.talkMode && state.talkActive && !state.talkThinking && !userMicPaused && !fatalMicErr) {
+                  startTalkMic();
+                  updateTalkDomQuick();
+                }
+              }, 250);
+            }
+            renderPanel();
+          })
+          .catch(function (fbErr) {
+            state.talkThinking = false;
+            state.talkError = normalizeWidgetError(fbErr && fbErr.message, 'Gemini সংযোগ ব্যর্থ হয়েছে।');
+            renderPanel();
+            talkErrTimer = setTimeout(function () {
+              state.talkError = '';
+              renderPanel();
+            }, 7000);
+          });
+      });
+  }
+
+  function startGeminiMediaRecorder() {
+    if (!state.talkActive || state.talkMuted || userMicPaused || fatalMicErr) return;
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia || typeof MediaRecorder === 'undefined') {
+      state.micNote = 'এই ব্রাউজারে মাইক সাপোর্ট নেই—নিচে লিখে কথা বলুন।';
+      updateTalkDomQuick();
+      return;
+    }
+    stopTalkMic(false, true);
+    userMicPaused = false;
+    fatalMicErr = false;
+
+    navigator.mediaDevices.getUserMedia({
+      audio: {
+        channelCount: 1,
+        echoCancellation: true,
+        noiseSuppression: true,
+        autoGainControl: true
+      }
+    }).then(function (stream) {
+      if (!state.talkActive || state.talkMuted || userMicPaused || fatalMicErr) {
+        var tks = stream.getTracks();
+        for (var i = 0; i < tks.length; i++) { try { tks[i].stop(); } catch (e) {} }
+        return;
+      }
+      var preferred = ['audio/webm;codecs=opus', 'audio/webm', 'audio/mp4', 'audio/ogg;codecs=opus', 'audio/ogg'];
+      var chosen = '';
+      for (var p = 0; p < preferred.length; p++) {
+        if (typeof MediaRecorder.isTypeSupported === 'function' && MediaRecorder.isTypeSupported(preferred[p])) {
+          chosen = preferred[p];
+          break;
+        }
+      }
+      var mr = chosen ? new MediaRecorder(stream, { mimeType: chosen }) : new MediaRecorder(stream);
+      mediaChunks = [];
+      discardMedia = false;
+      mediaStream = stream;
+      mediaRec = mr;
+
+      var startedAt = Date.now();
+      var heardSpeech = false;
+      var lastSpeechAt = startedAt;
+
+      try {
+        var ACtx = window.AudioContext || window.webkitAudioContext;
+        var ctx = new ACtx();
+        if (ctx.state === 'suspended') { try { ctx.resume(); } catch (re) {} }
+        var src = ctx.createMediaStreamSource(stream);
+        var analyser = ctx.createAnalyser();
+        analyser.fftSize = 1024;
+        src.connect(analyser);
+        vadAudioCtx = ctx;
+        var dataBuf = new Float32Array(analyser.fftSize);
+        vadTimer = setInterval(function () {
+          if (mediaRec !== mr || mr.state !== 'recording') return;
+          analyser.getFloatTimeDomainData(dataBuf);
+          var sumSq = 0;
+          for (var j = 0; j < dataBuf.length; j++) {
+            sumSq += dataBuf[j] * dataBuf[j];
+          }
+          var rms = Math.sqrt(sumSq / dataBuf.length);
+          var now = Date.now();
+          if (now - startedAt > 220 && rms > 0.015) {
+            heardSpeech = true;
+            lastSpeechAt = now;
+          }
+          if (heardSpeech && now - lastSpeechAt >= 1150) {
+            stopMediaRecCapture(false);
+          } else if (now - startedAt >= 12000) {
+            stopMediaRecCapture(!heardSpeech);
+          } else if (!heardSpeech && now - startedAt >= 8000) {
+            state.micNote = 'কথা বলতে 🎤 বাটনে ক্লিক করুন বা নিচে লিখুন।';
+            stopMediaRecCapture(true);
+            updateTalkDomQuick();
+          }
+        }, 80);
+      } catch (vadErr) {
+        vadTimer = setInterval(function () {
+          if (mediaRec !== mr || mr.state !== 'recording') return;
+          if (Date.now() - startedAt >= 6500) {
+            stopMediaRecCapture(false);
+          }
+        }, 250);
+      }
+
+      mr.ondataavailable = function (ev) {
+        if (ev.data && ev.data.size > 0) mediaChunks.push(ev.data);
+      };
+
+      mr.onstop = function () {
+        if (vadTimer) { clearInterval(vadTimer); vadTimer = null; }
+        if (vadAudioCtx) { try { vadAudioCtx.close(); } catch (ce) {} vadAudioCtx = null; }
+        if (mediaStream === stream) mediaStream = null;
+        var sTks = stream.getTracks();
+        for (var k = 0; k < sTks.length; k++) { try { sTks[k].stop(); } catch (te) {} }
+        if (mediaRec === mr) mediaRec = null;
+        if (state.liveStatus !== 'live') state.micListening = false;
+        updateTalkDomQuick();
+
+        var shouldDiscard = discardMedia || userMicPaused || state.talkMuted;
+        var chunks = mediaChunks;
+        mediaChunks = [];
+        if (shouldDiscard || !chunks.length) return;
+
+        var rawMime = (mr.mimeType || chosen || 'audio/webm');
+        var actualMime = (rawMime.split(';')[0] || '').trim() || 'audio/webm';
+        var blob = new Blob(chunks, { type: actualMime });
+        if (blob.size < 450) return;
+
+        var reader = new FileReader();
+        reader.onloadend = function () {
+          var dataUrl = typeof reader.result === 'string' ? reader.result : '';
+          var commaIdx = dataUrl.indexOf(',');
+          var b64 = commaIdx !== -1 ? dataUrl.slice(commaIdx + 1) : '';
+          if (b64 && state.talkMode && !state.talkMuted) {
+            sendGeminiAudioTalk(b64, actualMime);
+          }
+        };
+        reader.readAsDataURL(blob);
+      };
+
+      state.micListening = true;
+      state.micNote = '';
+      mr.start(250);
+      updateTalkDomQuick();
+    }).catch(function (err) {
+      state.micListening = false;
+      var eName = (err && err.name) || '';
+      if (eName === 'NotAllowedError' || eName === 'PermissionDeniedError') {
+        fatalMicErr = true;
+        state.micNote = 'মাইক্রোফোন অনুমতি পাওয়া যায়নি—ব্রাউজার থেকে Allow করুন বা লিখে বলুন।';
+      } else if (eName === 'NotFoundError' || eName === 'DevicesNotFoundError') {
+        fatalMicErr = true;
+        state.micNote = 'মাইক্রোফোন ডিভাইস পাওয়া যায়নি—মাইক চেক করুন।';
+      } else {
+        state.micNote = 'কথা বলতে 🎤 বাটনে ক্লিক করুন বা নিচে লিখুন।';
+      }
+      updateTalkDomQuick();
+    });
+  }
+
   function startTalkMic() {
     if (!state.talkActive || state.talkMuted) return;
     if (state.liveStatus === 'live' && liveSessionActive && liveReady) {
@@ -2312,11 +2699,11 @@ export function generateStandaloneBotCode(
       return;
     }
     var Rec = window.SpeechRecognition || window.webkitSpeechRecognition;
-    if (!Rec) {
-      state.micNote = 'এই ব্রাউজারে মাইক সাপোর্ট নেই—লিখে বা কথা বলুন।';
+    if (!Rec || speechRecNetworkFailed) {
+      startGeminiMediaRecorder();
       return;
     }
-    stopTalkMic(false);
+    stopTalkMic(false, true);
     userMicPaused = false;
     fatalMicErr = false;
     try {
@@ -2330,7 +2717,7 @@ export function generateStandaloneBotCode(
       rec.onresult = function (ev) {
         hadSpeechResult = true;
         recFastFailCount = 0;
-        stopTalkMic(false);
+        stopTalkMic(false, true);
         var spoken = ev.results && ev.results[0] && ev.results[0][0] && ev.results[0][0].transcript;
         if (spoken && state.talkMode && !state.talkMuted) {
           askGeminiTrading(spoken, true);
@@ -2345,14 +2732,21 @@ export function generateStandaloneBotCode(
           hadFatalErr = true;
           fatalMicErr = true;
           state.micNote = 'মাইক্রোফোন অনুমতি পাওয়া যায়নি—ব্রাউজার থেকে Allow করুন বা লিখে বলুন।';
+          updateTalkDomQuick();
         } else if (errCode === 'audio-capture') {
           hadFatalErr = true;
           fatalMicErr = true;
           state.micNote = 'মাইক্রোফোন ডিভাইস পাওয়া যায়নি—মাইক চেক করুন।';
+          updateTalkDomQuick();
         } else if (errCode === 'network') {
-          state.micNote = 'ভয়েস নেটওয়ার্ক সমস্যা—আবার 🎤 ক্লিক করুন বা লিখুন।';
+          hadFatalErr = true;
+          speechRecNetworkFailed = true;
+          state.micNote = '';
+          stopTalkMic(false, true);
+          startGeminiMediaRecorder();
+        } else {
+          updateTalkDomQuick();
         }
-        updateTalkDomQuick();
       };
       rec.onend = function () {
         state.micListening = false;
@@ -2384,6 +2778,7 @@ export function generateStandaloneBotCode(
       rec.start();
     } catch (e) {
       state.micListening = false;
+      startGeminiMediaRecorder();
     }
   }
 
@@ -2576,10 +2971,10 @@ export function generateStandaloneBotCode(
       var cloudRes = results[0];
       var claimRes = results[1];
 
-      if (claimRes && claimRes.status === 'CLAIMED') {
+      if (claimRes && claimRes.status === 'CLAIMED' && claimRes.deviceId !== MY_DEVICE_ID) {
         state.verifying = false;
         markKeyUsedLocally(val, claimRes.deviceId);
-        state.errorMsg = 'এই পাস কী-টি ইতিমধ্যে একবার ব্যবহার করা হয়েছে। অন্য ডিভাইসে বা দ্বিতীয়বার ব্যবহার করা যাবে না।';
+        state.errorMsg = 'এই পাস কী-টি ইতিমধ্যে অন্য ডিভাইসে ব্যবহার করা হয়েছে। অন্য ডিভাইসে ব্যবহার করা যাবে না।';
         playFx(240, 160, 0.12);
         renderPanel();
         return;
@@ -2599,6 +2994,10 @@ export function generateStandaloneBotCode(
           state.errorMsg = 'পাস কী-এর মেয়াদ শেষ হয়ে গেছে।';
           playFx(240, 160, 0.12);
           renderPanel();
+          return;
+        }
+        if (claimRes && claimRes.status === 'CLAIMED' && claimRes.deviceId === MY_DEVICE_ID) {
+          finishUnlock(rec.key, rec.expiresAt);
           return;
         }
         claimFirestorePassKey(rec.key).then(function (claimStatus) {
@@ -2858,7 +3257,7 @@ export function generateStandaloneBotCode(
                 ' <button id="tl-talk-open-settings" style="margin-left:3px;border:none;background:rgba(34,211,238,0.22);color:#67e8f9;border-radius:4px;padding:1px 4px;font-size:7px;font-weight:800;cursor:pointer">⚙ Key বদলান</button>' +
               '</div>'
             : '') +
-          (state.micNote ? '<div style="font-size:7.5px;font-weight:700;color:#fbbf24;text-align:center">' + state.micNote + '</div>' : '') +
+          '<div id="tl-mic-note" style="font-size:7.5px;font-weight:700;color:#fbbf24;text-align:center;display:' + (state.micNote ? 'block' : 'none') + '">' + escHtml(state.micNote || '') + '</div>' +
           '<div style="display:flex;align-items:center;gap:3px">' +
             '<button id="tl-mic-btn" class="tl-sq-btn" title="মাইক / অন" style="width:22px;height:22px;font-size:9px;' + (isLiveTalk && state.micListening ? 'background:#ef4444;border-color:#ef4444;color:#fff' : isLiveTalk ? 'color:#22d3ee;border-color:rgba(34,211,238,0.55)' : 'color:#94a3b8;border-color:rgba(148,163,184,0.25)') + '">' + (isLiveTalk && state.micListening ? '⏹' : '🎤') + '</button>' +
             '<input id="tl-chat-in" class="tl-key-in" style="height:22px;text-align:left;font-family:inherit;font-size:8.5px;padding:0 5px" type="text" ' + (isLiveTalk && !state.talkThinking ? '' : 'disabled') + ' value="' + (state.chatInput || '').replace(/"/g, '&quot;') + '" placeholder="' + (!isLiveTalk ? 'মিউট — অন করুন' : state.micListening ? 'শুনছি (বাংলায় বলুন)...' : 'যা খুশি বলুন বা লিখুন...') + '"/>' +
@@ -3321,7 +3720,8 @@ export function generateStandaloneBotCode(
             startLiveMicCapture();
           }
         } else if (state.micListening) {
-          stopTalkMic(true);
+          var submitRecorded = Boolean(mediaRec && mediaRec.state === 'recording');
+          stopTalkMic(!submitRecorded, !submitRecorded);
           renderPanel();
         } else {
           userMicPaused = false;
@@ -3460,7 +3860,9 @@ export function generateStandaloneBotCode(
           if (tm) clearTimeout(tm);
           return res.json().catch(function () { return {}; }).then(function (data) {
             if (!res.ok) {
-              var errMsg = (data && data.error && data.error.message) || ('HTTP ' + res.status);
+              var errMsg = (data && data.error && data.error.message)
+                ? ('[HTTP ' + res.status + '] ' + data.error.message)
+                : ('HTTP ' + res.status);
               throw new Error(normalizeWidgetError(errMsg, 'অ্যানালাইসিস ব্যর্থ হয়েছে।'));
             }
             var cand = data && data.candidates && data.candidates[0];
@@ -3638,6 +4040,8 @@ export function generateStandaloneBotCode(
   setInterval(function () {
     tickCount += 1;
     if (state.unlocked && Date.now() >= state.expiresAt) {
+      muteTalkSession(false);
+      state.talkMode = false;
       state.unlocked = false;
       state.activeKey = null;
       state.expiresAt = 0;
@@ -3656,6 +4060,8 @@ export function generateStandaloneBotCode(
         var cloudRes = resArr[0];
         var claimRes = resArr[1];
         if (claimRes && claimRes.status === 'CLAIMED' && claimRes.deviceId !== MY_DEVICE_ID) {
+          muteTalkSession(false);
+          state.talkMode = false;
           state.unlocked = false;
           state.activeKey = null;
           state.expiresAt = 0;
@@ -3668,6 +4074,8 @@ export function generateStandaloneBotCode(
         }
         if (cloudRes && cloudRes.status === 'FOUND') {
           if (cloudRes.record.revoked || Date.now() >= cloudRes.record.expiresAt) {
+            muteTalkSession(false);
+            state.talkMode = false;
             state.unlocked = false;
             state.activeKey = null;
             state.expiresAt = 0;

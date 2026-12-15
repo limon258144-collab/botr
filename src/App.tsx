@@ -59,7 +59,6 @@ import {
   getOrCreateDeviceId,
   getPassKeyStatus,
   isPasskeyUsedLocally,
-  loadActiveSession,
   loadAdminSettings,
   loadPassKeys,
   loadTradeHistory,
@@ -178,12 +177,8 @@ export default function App() {
   // Persisted PassKeys, Session, Admin Settings, Trades
   const [passKeys, setPassKeys] = useState<PassKeyRecord[]>(() => loadPassKeys());
   const [session, setSession] = useState<ActiveSession | null>(() => {
-    const saved = loadActiveSession();
-    if (!saved || saved.passKey === 'DIRECT-ACCESS' || Date.now() >= saved.expiresAt) {
-      saveActiveSession(null);
-      return null;
-    }
-    return saved;
+    saveActiveSession(null);
+    return null;
   });
   const [adminSettings, setAdminSettings] = useState<AdminSettings>(() => loadAdminSettings());
   const [trades, setTrades] = useState<TradeExecutionRecord[]>(() => loadTradeHistory());
@@ -469,7 +464,7 @@ export default function App() {
         return;
       }
 
-      if (isPasskeyUsedLocally(trimmed)) {
+      if (isPasskeyUsedLocally(trimmed, deviceId)) {
         setLockError(t.alreadyUsedPasskeyErr);
         return;
       }
@@ -486,7 +481,7 @@ export default function App() {
           checkPassKeyClaimInFirestore(trimmed)
         ]);
 
-        if (existingClaim) {
+        if (existingClaim && existingClaim.deviceId !== deviceId) {
           markPasskeyUsedLocally(trimmed, existingClaim.deviceId);
           setLockError(t.alreadyUsedPasskeyErr);
           return;
@@ -501,11 +496,13 @@ export default function App() {
             setLockError(t.expiredPasskeyErr);
             return;
           }
-          const claimResult = await claimPassKeyInFirestore(cloudRec.key, deviceId);
-          if (claimResult === 'ALREADY_CLAIMED') {
-            markPasskeyUsedLocally(cloudRec.key, deviceId);
-            setLockError(t.alreadyUsedPasskeyErr);
-            return;
+          if (!existingClaim || existingClaim.deviceId !== deviceId) {
+            const claimResult = await claimPassKeyInFirestore(cloudRec.key, deviceId);
+            if (claimResult === 'ALREADY_CLAIMED') {
+              markPasskeyUsedLocally(cloudRec.key, deviceId);
+              setLockError(t.alreadyUsedPasskeyErr);
+              return;
+            }
           }
           unlockedKey = cloudRec.key;
           unlockedExpiresAt = cloudRec.expiresAt;
@@ -1369,6 +1366,15 @@ export default function App() {
     [geminiLive.stopLive]
   );
 
+  useEffect(() => {
+    if (!session) {
+      setIsExecutingTrades(false);
+      if (talkActive || !talkMutedRef.current) {
+        muteTalkSessionInternal(true);
+      }
+    }
+  }, [session, talkActive, muteTalkSessionInternal]);
+
   // Auto-mute after Gemini Live finishes speaking confirmation for an executed action command
   useEffect(() => {
     if (
@@ -1617,6 +1623,199 @@ export default function App() {
     ]
   );
 
+  const handleAskBotAudio = useCallback(
+    async (audioBase64: string, mimeType: string) => {
+      const cleanB64 = audioBase64.trim();
+      if (!cleanB64 || !hasActiveApiAccess) return;
+
+      stopSpeaking();
+      talkMutedRef.current = false;
+      setTalkMuted(false);
+      setTalkActive(true);
+      setTalkSecondsLeft(1);
+      liveUserMsgIdRef.current = null;
+      liveBotMsgIdRef.current = null;
+      setTalkError(null);
+      setIsBotThinking(true);
+
+      try {
+        if (!confirmedApiKey.trim()) {
+          throw new Error(
+            '[HTTP 400 / MISSING_KEY] কোনো User Gemini API Key পাওয়া যায়নি। সেটিংস থেকে আপনার নিজের Key দিন।'
+          );
+        }
+
+        const recentHistory = chatMessagesRef.current
+          .slice(-10)
+          .map((m) => ({ sender: m.sender, text: m.text }));
+
+        const talkBody = JSON.stringify({
+          audioBase64: cleanB64,
+          audioMimeType: mimeType || 'audio/webm',
+          apiKey: confirmedApiKey,
+          lang,
+          lastTrade: lastTradeContext,
+          currentState: {
+            asset: selectedAsset,
+            price: latestPriceRef.current,
+            timeframe: selectedTimeframe || '5s',
+            tradeCount: selectedTradeCount || 1,
+            autoTrade,
+            tradeAmount,
+            candleSummary: buildLiveChartSummary(
+              latestCandlesRef.current,
+              latestPriceRef.current
+            )
+          },
+          history: recentHistory
+        });
+
+        const fetchAudioTalk = async (attempt = 0): Promise<{
+          transcript?: string;
+          reply?: string;
+          toolCalls?: LiveToolCall[];
+          error?: string;
+        }> => {
+          try {
+            console.log(
+              '[TRADE LENS][Client] /api/trading-talk (audio) calling Gemini with user key ending in:',
+              formatKeyTails(confirmedApiKey)
+            );
+            const res = await fetch('/api/trading-talk', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: talkBody
+            });
+            const data = (await res.json().catch(() => ({}))) as {
+              transcript?: string;
+              reply?: string;
+              toolCalls?: LiveToolCall[];
+              error?: string;
+            };
+            if (!res.ok) {
+              if ((res.status === 502 || res.status === 503) && attempt < 1) {
+                await new Promise((r) => window.setTimeout(r, 250));
+                return fetchAudioTalk(attempt + 1);
+              }
+              throw new Error(data.error || `Request failed (${res.status})`);
+            }
+            return data;
+          } catch (err) {
+            const m = err instanceof Error ? err.message : String(err);
+            if (attempt < 1 && /failed to fetch|network|load failed/i.test(m)) {
+              await new Promise((r) => window.setTimeout(r, 250));
+              return fetchAudioTalk(attempt + 1);
+            }
+            throw err;
+          }
+        };
+
+        const data = await fetchAudioTalk(0);
+        const transcript = (data.transcript || '').trim();
+
+        if (transcript) {
+          playSoundFx('orb', soundEnabled);
+          setChatMessages((prev) => [
+            ...prev.slice(-24),
+            {
+              id: `usr-${Date.now()}`,
+              sender: 'user',
+              text: transcript,
+              timestamp: Date.now()
+            }
+          ]);
+        }
+
+        let summaryReply = (data.reply || '').trim();
+        const didActionCommand = data.toolCalls ? shouldToolCallsAutoMute(data.toolCalls) : false;
+        if (data.toolCalls && data.toolCalls.length > 0) {
+          const results = await executeLiveToolCalls(data.toolCalls, false);
+          if (!summaryReply) {
+            const parts = results.map((r) => {
+              const resp = r.response;
+              if (r.name === 'scan_market') {
+                if (!resp.ok) return String(resp.error || 'স্ক্যান ব্যর্থ হয়েছে।');
+                const dirBn = resp.direction === 'UP' ? 'আপের' : 'ডাউনের';
+                const dirTradeBn = resp.direction === 'UP' ? 'আপ (UP)' : 'ডাউন (DOWN)';
+                if (resp.executed === false) {
+                  return `বস, ${dirBn} জন্য একটা সিগন্যাল পাইছি (${resp.reason3Words}, কনফিডেন্স ${resp.confidence}%)। ট্রেড কি নিব?`;
+                }
+                return `বস, ${resp.asset} মার্কেট এনালাইজ করে ${resp.tradeCount}টা ${dirTradeBn} ট্রেড নিয়ে নিয়েছি (${resp.reason3Words}, কনফিডেন্স ${resp.confidence}%)।`;
+              }
+              if (r.name === 'change_market') {
+                return `মার্কেট পরিবর্তন করে ${resp.selectedAsset} সেট করা হয়েছে।`;
+              }
+              if (r.name === 'set_trade_settings') {
+                return `সেটিংস আপডেট: ${resp.timeframe}, ${resp.tradeCount}x ট্রেড, অটো ${resp.autoTrade ? 'ON' : 'OFF'}, $${resp.tradeAmount}।`;
+              }
+              if (r.name === 'place_manual_trade') {
+                return `বস, ${resp.asset}-এ ${resp.tradeCount}টা ${resp.direction === 'UP' ? 'আপ (UP)' : 'ডাউন (DOWN)'} ট্রেড নিয়ে নিয়েছি।`;
+              }
+              return `${resp.asset} · দাম ${resp.livePrice} · ${resp.timeframe} · ${resp.tradeCount}x।`;
+            });
+            summaryReply = parts.join(' ');
+          }
+        }
+
+        if (summaryReply) {
+          setChatMessages((prev) => [
+            ...prev.slice(-24),
+            {
+              id: `bot-${Date.now() + 1}`,
+              sender: 'bot',
+              text: summaryReply,
+              timestamp: Date.now() + 1
+            }
+          ]);
+          if (adminSettings.voiceEnabled) {
+            speakBengali(summaryReply, true, () => {
+              if (!didActionCommand && !talkMutedRef.current) {
+                window.setTimeout(() => {
+                  if (!talkMutedRef.current) {
+                    setMicArmSeq((prev) => prev + 1);
+                  }
+                }, 150);
+              }
+            });
+          } else if (!didActionCommand && !talkMutedRef.current) {
+            setMicArmSeq((prev) => prev + 1);
+          }
+        } else if (!didActionCommand && !talkMutedRef.current) {
+          window.setTimeout(() => {
+            if (!talkMutedRef.current) {
+              setMicArmSeq((prev) => prev + 1);
+            }
+          }, 250);
+        }
+
+        if (didActionCommand) {
+          muteTalkSessionInternal(true);
+        }
+      } catch (err) {
+        const friendly = formatClientErrorMessage(err);
+        setTalkError(friendly);
+        window.setTimeout(() => setTalkError(null), 8000);
+      } finally {
+        setIsBotThinking(false);
+      }
+    },
+    [
+      lastTradeContext,
+      confirmedApiKey,
+      hasActiveApiAccess,
+      lang,
+      soundEnabled,
+      adminSettings.voiceEnabled,
+      selectedAsset,
+      selectedTimeframe,
+      selectedTradeCount,
+      autoTrade,
+      tradeAmount,
+      executeLiveToolCalls,
+      muteTalkSessionInternal
+    ]
+  );
+
   const handleSpeakBotReply = useCallback((text: string) => {
     if (talkMutedRef.current) return;
     speakBengali(text, true);
@@ -1854,6 +2053,7 @@ export default function App() {
               lastTrade={lastTradeContext}
               chatMessages={chatMessages}
               onAskQuestion={handleAskBotQuestion}
+              onAskAudio={handleAskBotAudio}
               onSpeakReply={handleSpeakBotReply}
               talkActive={talkActive}
               talkMuted={talkMuted}
@@ -1963,6 +2163,7 @@ export default function App() {
         lastTrade={lastTradeContext}
         chatMessages={chatMessages}
         onAskQuestion={handleAskBotQuestion}
+        onAskAudio={handleAskBotAudio}
         onSpeakReply={handleSpeakBotReply}
         talkActive={talkActive}
         talkMuted={talkMuted}

@@ -115,6 +115,7 @@ export function useGeminiLive({
   const wsRef = useRef<WebSocket | null>(null);
   const readyRef = useRef(false);
   const activeRef = useRef(false);
+  const hasFatalLiveErrorRef = useRef(false);
   const pendingMicStartRef = useRef(false);
   const connectTimerRef = useRef<number | null>(null);
   const micStreamRef = useRef<MediaStream | null>(null);
@@ -209,6 +210,7 @@ export function useGeminiLive({
   const stopLive = useCallback(() => {
     activeRef.current = false;
     readyRef.current = false;
+    hasFatalLiveErrorRef.current = false;
     pendingMicStartRef.current = false;
     clearConnectTimer();
     stopMicCapture();
@@ -381,6 +383,7 @@ export function useGeminiLive({
 
       activeRef.current = true;
       readyRef.current = false;
+      hasFatalLiveErrorRef.current = false;
       pendingMicStartRef.current = Boolean(withMic);
       setLiveError(null);
       setLiveStatus('connecting');
@@ -554,6 +557,7 @@ export function useGeminiLive({
           stopMicCapture();
 
           if (isKeyOrQuotaError) {
+            hasFatalLiveErrorRef.current = true;
             setLiveError(errText);
             if (activeRef.current) {
               setLiveStatus('error');
@@ -571,7 +575,7 @@ export function useGeminiLive({
           clearConnectTimer();
           readyRef.current = false;
           stopMicCapture();
-          if (activeRef.current) {
+          if (activeRef.current && !hasFatalLiveErrorRef.current) {
             setLiveStatus('fallback');
           }
         }
@@ -579,7 +583,7 @@ export function useGeminiLive({
 
       ws.onerror = () => {
         clearConnectTimer();
-        if (!activeRef.current) return;
+        if (!activeRef.current || hasFatalLiveErrorRef.current) return;
         readyRef.current = false;
         stopMicCapture();
         setLiveStatus('fallback');
@@ -587,7 +591,7 @@ export function useGeminiLive({
 
       ws.onclose = () => {
         clearConnectTimer();
-        if (!activeRef.current) return;
+        if (!activeRef.current || hasFatalLiveErrorRef.current) return;
         readyRef.current = false;
         stopMicCapture();
         setLiveStatus('fallback');

@@ -55,6 +55,7 @@ interface DraggableFloatingOrbProps {
   lastTrade: TradeAnalysisContext | null;
   chatMessages: BotChatMessage[];
   onAskQuestion: (text: string) => void;
+  onAskAudio?: (audioBase64: string, mimeType: string) => void;
   onSpeakReply: (text: string) => void;
   talkActive: boolean;
   talkMuted: boolean;
@@ -103,6 +104,7 @@ export const DraggableFloatingOrb: React.FC<DraggableFloatingOrbProps> = ({
   lastTrade,
   chatMessages,
   onAskQuestion,
+  onAskAudio,
   onSpeakReply,
   talkActive,
   talkMuted,
@@ -1033,6 +1035,7 @@ export const DraggableFloatingOrb: React.FC<DraggableFloatingOrbProps> = ({
                     lastTrade={lastTrade}
                     messages={chatMessages}
                     onAskQuestion={onAskQuestion}
+                    onAskAudio={onAskAudio}
                     onSpeakReply={onSpeakReply}
                     soundEnabled={soundEnabled}
                     talkActive={talkActive}

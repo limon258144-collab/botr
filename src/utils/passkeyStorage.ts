@@ -307,11 +307,16 @@ export function loadUsedPasskeys(): Record<string, { deviceId: string; usedAt: n
   }
 }
 
-export function isPasskeyUsedLocally(rawKey: string): boolean {
+export function isPasskeyUsedLocally(rawKey: string, currentDeviceId?: string): boolean {
   const norm = normalizeUsedKey(rawKey);
   if (!norm) return false;
   const used = loadUsedPasskeys();
-  return Boolean(used[norm] || used[rawKey.trim().toUpperCase()]);
+  const entry = used[norm] || used[rawKey.trim().toUpperCase()];
+  if (!entry) return false;
+  if (currentDeviceId && (!entry.deviceId || entry.deviceId === currentDeviceId)) {
+    return false;
+  }
+  return true;
 }
 
 export function markPasskeyUsedLocally(rawKey: string, deviceId: string): void {

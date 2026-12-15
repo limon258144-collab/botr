@@ -10,6 +10,7 @@ interface LiveBotTalkPanelProps {
   lastTrade: TradeAnalysisContext | null;
   messages: BotChatMessage[];
   onAskQuestion: (text: string, fromVoice?: boolean) => void;
+  onAskAudio?: (audioBase64: string, mimeType: string) => void;
   onSpeakReply: (text: string) => void;
   soundEnabled: boolean;
   talkActive: boolean;
@@ -61,6 +62,7 @@ export const LiveBotTalkPanel: React.FC<LiveBotTalkPanelProps> = ({
   lastTrade,
   messages,
   onAskQuestion,
+  onAskAudio,
   onSpeakReply,
   soundEnabled,
   talkActive,
@@ -87,8 +89,10 @@ export const LiveBotTalkPanel: React.FC<LiveBotTalkPanelProps> = ({
   const lastConsumedArmSeqRef = useRef(0);
   const explicitlyMutedRef = useRef(false);
   const onAskRef = useRef(onAskQuestion);
+  const onAskAudioRef = useRef(onAskAudio);
 
   onAskRef.current = onAskQuestion;
+  onAskAudioRef.current = onAskAudio;
   const isLive = talkActive && !talkMuted;
   const usingNativeLive = liveStatus === 'connecting' || liveStatus === 'live';
   const listening = usingNativeLive ? liveMicActive : fallbackListening;
@@ -101,8 +105,15 @@ export const LiveBotTalkPanel: React.FC<LiveBotTalkPanelProps> = ({
 
   const fallbackRestartTimerRef = useRef<number | null>(null);
   const fatalMicErrRef = useRef(false);
+  const speechRecNetworkFailedRef = useRef(false);
   const recStartedAtRef = useRef(0);
   const fastFailCountRef = useRef(0);
+  const mediaRecorderRef = useRef<MediaRecorder | null>(null);
+  const mediaStreamRef = useRef<MediaStream | null>(null);
+  const vadCtxRef = useRef<AudioContext | null>(null);
+  const vadTimerRef = useRef<number | null>(null);
+  const mediaChunksRef = useRef<BlobPart[]>([]);
+  const discardMediaRef = useRef(false);
 
   const clearFallbackRestartTimer = () => {
     if (fallbackRestartTimerRef.current !== null) {
@@ -111,7 +122,44 @@ export const LiveBotTalkPanel: React.FC<LiveBotTalkPanelProps> = ({
     }
   };
 
-  const stopFallbackMic = () => {
+  const stopMediaRecorderCapture = (discard = true) => {
+    if (vadTimerRef.current !== null) {
+      window.clearInterval(vadTimerRef.current);
+      vadTimerRef.current = null;
+    }
+    if (vadCtxRef.current) {
+      try {
+        void vadCtxRef.current.close();
+      } catch {
+        // Ignore AudioContext close errors
+      }
+      vadCtxRef.current = null;
+    }
+    discardMediaRef.current = discard;
+    const mr = mediaRecorderRef.current;
+    if (mr && mr.state !== 'inactive') {
+      try {
+        mr.stop();
+      } catch {
+        // Ignore MediaRecorder stop errors
+      }
+    } else {
+      if (mediaStreamRef.current) {
+        for (const tr of mediaStreamRef.current.getTracks()) {
+          try {
+            tr.stop();
+          } catch {
+            // Ignore track stop errors
+          }
+        }
+        mediaStreamRef.current = null;
+      }
+      mediaRecorderRef.current = null;
+      setFallbackListening(false);
+    }
+  };
+
+  const stopFallbackMic = (discardMedia = true) => {
     clearFallbackRestartTimer();
     try {
       if (recognitionRef.current) {
@@ -125,16 +173,16 @@ export const LiveBotTalkPanel: React.FC<LiveBotTalkPanelProps> = ({
       // ignore mic cleanup errors
     }
     recognitionRef.current = null;
-    setFallbackListening(false);
+    stopMediaRecorderCapture(discardMedia);
   };
 
-  const startFallbackMic = () => {
-    const win = window as unknown as {
-      SpeechRecognition?: SpeechRecognitionCtor;
-      webkitSpeechRecognition?: SpeechRecognitionCtor;
-    };
-    const Rec = win.SpeechRecognition || win.webkitSpeechRecognition;
-    if (!Rec) {
+  const startGeminiAudioRecorder = async () => {
+    if (explicitlyMutedRef.current || fatalMicErrRef.current) return;
+    if (
+      !navigator.mediaDevices ||
+      !navigator.mediaDevices.getUserMedia ||
+      typeof MediaRecorder === 'undefined'
+    ) {
       setMicNote(
         lang === 'bn'
           ? 'মাইক পাওয়া যায়নি—মার্কেট ও চার্ট নিয়ে লিখে বা নিচের বাটনে ট্যাপ করুন।'
@@ -143,7 +191,198 @@ export const LiveBotTalkPanel: React.FC<LiveBotTalkPanelProps> = ({
       return;
     }
 
-    stopFallbackMic();
+    stopFallbackMic(true);
+    fatalMicErrRef.current = false;
+
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({
+        audio: {
+          channelCount: 1,
+          echoCancellation: true,
+          noiseSuppression: true,
+          autoGainControl: true
+        }
+      });
+
+      if (explicitlyMutedRef.current || fatalMicErrRef.current) {
+        for (const t of stream.getTracks()) t.stop();
+        return;
+      }
+
+      const preferredTypes = [
+        'audio/webm;codecs=opus',
+        'audio/webm',
+        'audio/mp4',
+        'audio/ogg;codecs=opus',
+        'audio/ogg'
+      ];
+      let chosenType = '';
+      for (const candidate of preferredTypes) {
+        if (typeof MediaRecorder.isTypeSupported === 'function' && MediaRecorder.isTypeSupported(candidate)) {
+          chosenType = candidate;
+          break;
+        }
+      }
+
+      const mr = chosenType
+        ? new MediaRecorder(stream, { mimeType: chosenType })
+        : new MediaRecorder(stream);
+
+      mediaChunksRef.current = [];
+      discardMediaRef.current = false;
+      mediaStreamRef.current = stream;
+      mediaRecorderRef.current = mr;
+
+      const startedAt = Date.now();
+      let heardSpeech = false;
+      let lastSpeechAt = startedAt;
+
+      try {
+        const AudioCtx = window.AudioContext;
+        const ctx = new AudioCtx();
+        if (ctx.state === 'suspended') {
+          void ctx.resume();
+        }
+        const src = ctx.createMediaStreamSource(stream);
+        const analyser = ctx.createAnalyser();
+        analyser.fftSize = 1024;
+        src.connect(analyser);
+        vadCtxRef.current = ctx;
+
+        const dataBuf = new Float32Array(analyser.fftSize);
+        vadTimerRef.current = window.setInterval(() => {
+          if (mediaRecorderRef.current !== mr || mr.state !== 'recording') return;
+          analyser.getFloatTimeDomainData(dataBuf);
+          let sumSq = 0;
+          for (let i = 0; i < dataBuf.length; i++) {
+            sumSq += dataBuf[i] * dataBuf[i];
+          }
+          const rms = Math.sqrt(sumSq / dataBuf.length);
+          const now = Date.now();
+          if (now - startedAt > 220 && rms > 0.015) {
+            heardSpeech = true;
+            lastSpeechAt = now;
+          }
+          if (heardSpeech && now - lastSpeechAt >= 1150) {
+            stopMediaRecorderCapture(false);
+          } else if (now - startedAt >= 12000) {
+            stopMediaRecorderCapture(!heardSpeech);
+          } else if (!heardSpeech && now - startedAt >= 8000) {
+            setMicNote(
+              lang === 'bn'
+                ? 'কথা বলতে 🎤 বাটনে ক্লিক করুন বা নিচে লিখুন।'
+                : 'Click 🎤 to speak or type below.'
+            );
+            stopMediaRecorderCapture(true);
+          }
+        }, 80);
+      } catch {
+        vadTimerRef.current = window.setInterval(() => {
+          if (mediaRecorderRef.current !== mr || mr.state !== 'recording') return;
+          if (Date.now() - startedAt >= 6500) {
+            stopMediaRecorderCapture(false);
+          }
+        }, 250);
+      }
+
+      mr.ondataavailable = (ev) => {
+        if (ev.data && ev.data.size > 0) {
+          mediaChunksRef.current.push(ev.data);
+        }
+      };
+
+      mr.onstop = () => {
+        if (vadTimerRef.current !== null) {
+          window.clearInterval(vadTimerRef.current);
+          vadTimerRef.current = null;
+        }
+        if (vadCtxRef.current) {
+          try {
+            void vadCtxRef.current.close();
+          } catch {
+            // Ignore
+          }
+          vadCtxRef.current = null;
+        }
+        if (mediaStreamRef.current === stream) {
+          mediaStreamRef.current = null;
+        }
+        for (const tr of stream.getTracks()) {
+          try {
+            tr.stop();
+          } catch {
+            // Ignore
+          }
+        }
+        if (mediaRecorderRef.current === mr) {
+          mediaRecorderRef.current = null;
+        }
+        setFallbackListening(false);
+
+        const shouldDiscard = discardMediaRef.current || explicitlyMutedRef.current;
+        const chunks = mediaChunksRef.current;
+        mediaChunksRef.current = [];
+        if (shouldDiscard || chunks.length === 0) return;
+
+        const actualMime = (mr.mimeType || chosenType || 'audio/webm').split(';')[0].trim() || 'audio/webm';
+        const blob = new Blob(chunks, { type: actualMime });
+        if (blob.size < 450) return;
+
+        const reader = new FileReader();
+        reader.onloadend = () => {
+          const dataUrl = typeof reader.result === 'string' ? reader.result : '';
+          const commaIdx = dataUrl.indexOf(',');
+          const b64 = commaIdx !== -1 ? dataUrl.slice(commaIdx + 1) : '';
+          if (b64 && !explicitlyMutedRef.current) {
+            onAskAudioRef.current?.(b64, actualMime);
+          }
+        };
+        reader.readAsDataURL(blob);
+      };
+
+      explicitlyMutedRef.current = false;
+      setMicNote(null);
+      setFallbackListening(true);
+      mr.start(250);
+    } catch (err) {
+      setFallbackListening(false);
+      const errName = err instanceof DOMException ? err.name : '';
+      if (errName === 'NotAllowedError' || errName === 'PermissionDeniedError') {
+        fatalMicErrRef.current = true;
+        setMicNote(
+          lang === 'bn'
+            ? 'মাইক্রোফোন অনুমতি পাওয়া যায়নি—ব্রাউজার থেকে Allow করুন বা লিখে বলুন।'
+            : 'Microphone permission denied—allow mic or type your command.'
+        );
+      } else if (errName === 'NotFoundError' || errName === 'DevicesNotFoundError') {
+        fatalMicErrRef.current = true;
+        setMicNote(
+          lang === 'bn'
+            ? 'মাইক্রোফোন ডিভাইস পাওয়া যায়নি—মাইক চেক করুন।'
+            : 'No microphone device found.'
+        );
+      } else {
+        setMicNote(
+          lang === 'bn'
+            ? 'কথা বলতে 🎤 বাটনে ক্লিক করুন বা নিচে লিখুন।'
+            : 'Click 🎤 to speak or type below.'
+        );
+      }
+    }
+  };
+
+  const startFallbackMic = () => {
+    const win = window as unknown as {
+      SpeechRecognition?: SpeechRecognitionCtor;
+      webkitSpeechRecognition?: SpeechRecognitionCtor;
+    };
+    const Rec = win.SpeechRecognition || win.webkitSpeechRecognition;
+    if (!Rec || speechRecNetworkFailedRef.current) {
+      void startGeminiAudioRecorder();
+      return;
+    }
+
+    stopFallbackMic(true);
     fatalMicErrRef.current = false;
     try {
       const rec = new Rec();
@@ -159,7 +398,7 @@ export const LiveBotTalkPanel: React.FC<LiveBotTalkPanelProps> = ({
         hadResult = true;
         fastFailCountRef.current = 0;
         const spoken = ev.results?.[0]?.[0]?.transcript?.trim();
-        stopFallbackMic();
+        stopFallbackMic(true);
         if (spoken && !explicitlyMutedRef.current) {
           onAskRef.current(spoken, true);
         }
@@ -185,11 +424,11 @@ export const LiveBotTalkPanel: React.FC<LiveBotTalkPanelProps> = ({
               : 'No microphone device found.'
           );
         } else if (errCode === 'network') {
-          setMicNote(
-            lang === 'bn'
-              ? 'ভয়েস নেটওয়ার্ক সমস্যা—আবার 🎤 ক্লিক করুন বা লিখুন।'
-              : 'Speech recognition network issue—click 🎤 again or type.'
-          );
+          hadFatal = true;
+          speechRecNetworkFailedRef.current = true;
+          setMicNote(null);
+          stopFallbackMic(true);
+          void startGeminiAudioRecorder();
         }
       };
 
@@ -239,6 +478,7 @@ export const LiveBotTalkPanel: React.FC<LiveBotTalkPanelProps> = ({
     } catch {
       recognitionRef.current = null;
       setFallbackListening(false);
+      void startGeminiAudioRecorder();
     }
   };
 
@@ -292,6 +532,7 @@ export const LiveBotTalkPanel: React.FC<LiveBotTalkPanelProps> = ({
 
   const handleMicButtonClick = () => {
     explicitlyMutedRef.current = false;
+    fatalMicErrRef.current = false;
     if (!isLive) {
       playSoundFx('orb', soundEnabled);
       onStartTalkSession(true);
@@ -299,7 +540,8 @@ export const LiveBotTalkPanel: React.FC<LiveBotTalkPanelProps> = ({
       stopSpeaking();
       onToggleLiveMic?.();
     } else if (fallbackListening) {
-      stopFallbackMic();
+      const activeMr = mediaRecorderRef.current;
+      stopFallbackMic(!(activeMr && activeMr.state === 'recording'));
     } else {
       stopSpeaking();
       startFallbackMic();

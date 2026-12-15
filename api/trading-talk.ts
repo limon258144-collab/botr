@@ -40,6 +40,8 @@ export interface TradingCurrentStateContext {
 
 export interface TradingTalkRequestBody {
   message?: string;
+  audioBase64?: string;
+  audioMimeType?: string;
   apiKey?: string;
   apiKeys?: string[];
   lang?: 'bn' | 'en';
@@ -57,6 +59,7 @@ export interface TradingToolCallPayload {
 export interface TradingTalkResult {
   status: number;
   body: {
+    transcript?: string;
     reply?: string;
     toolCalls?: TradingToolCallPayload[];
     error?: string;
@@ -231,8 +234,13 @@ ${tradeSummary}`;
 export async function processTradingTalk(
   payload: TradingTalkRequestBody
 ): Promise<TradingTalkResult> {
-  const message = typeof payload?.message === 'string' ? payload.message.trim() : '';
-  if (!message) {
+  const rawMessage = typeof payload?.message === 'string' ? payload.message.trim() : '';
+  const rawAudioB64 = typeof payload?.audioBase64 === 'string' ? payload.audioBase64.trim() : '';
+  const strippedAudioB64 = rawAudioB64.replace(/^data:[^;]+;base64,/i, '').trim();
+  const rawAudioMime = typeof payload?.audioMimeType === 'string' ? payload.audioMimeType.trim() : '';
+  const cleanAudioMime = (rawAudioMime.split(';')[0] || '').trim() || 'audio/webm';
+
+  if (!rawMessage && !strippedAudioB64) {
     return { status: 400, body: { error: 'Message is required.' } };
   }
 
@@ -244,6 +252,89 @@ export async function processTradingTalk(
         error: '[HTTP 400 / MISSING_KEY] কোনো User Gemini API Key পাওয়া যায়নি। সেটিংস থেকে আপনার নিজের Gemini API Key দিন।'
       }
     };
+  }
+
+  let message = rawMessage;
+  let transcribedText = '';
+
+  if (!message && strippedAudioB64) {
+    const orderedTranscribeKeys = getOrderedKeyPool(keyPool);
+    let lastTranscribeErr: unknown = null;
+    let transcribedOk = false;
+
+    for (const activeKey of orderedTranscribeKeys) {
+      try {
+        console.log(
+          `[TRADE LENS][Server] /api/trading-talk (gemini-3.5-transcribe) transcribing voice with user key ending in: ${formatKeyTail(activeKey)}`
+        );
+        const ai = new GoogleGenAI({
+          apiKey: activeKey,
+          httpOptions: {
+            headers: {
+              'User-Agent': 'aistudio-build'
+            }
+          }
+        });
+        const trResp = await ai.models.generateContent({
+          model: 'gemini-3.5-transcribe',
+          contents: [
+            {
+              role: 'user',
+              parts: [
+                {
+                  inlineData: {
+                    mimeType: cleanAudioMime,
+                    data: strippedAudioB64
+                  }
+                },
+                {
+                  text: 'Transcribe the spoken speech accurately in the exact language spoken (Bengali or English). Output ONLY the plain spoken words without quotes, labels, timestamps, or extra commentary. If there is only silence or background noise with no clear speech, output an empty string.'
+                }
+              ]
+            }
+          ],
+          config: {
+            abortSignal: AbortSignal.timeout(5800),
+            temperature: 0,
+            maxOutputTokens: 200
+          }
+        });
+        markKeySuccess(activeKey);
+        transcribedText = (trResp.text ?? '').trim();
+        transcribedOk = true;
+        break;
+      } catch (err) {
+        lastTranscribeErr = err;
+        const parsed = extractGeminiErrorInfo(err);
+        const failureKind = classifyStatusFailure(parsed.httpStatus, parsed.formattedError);
+        if (failureKind === 'rate_limit' || failureKind === 'invalid_key') {
+          markKeyFailure(activeKey, failureKind);
+          continue;
+        }
+        return {
+          status: parsed.httpStatus,
+          body: { error: parsed.formattedError }
+        };
+      }
+    }
+
+    if (!transcribedOk) {
+      const parsed = extractGeminiErrorInfo(
+        lastTranscribeErr || new Error('Voice transcription failed.')
+      );
+      return {
+        status: parsed.httpStatus,
+        body: { error: parsed.formattedError }
+      };
+    }
+
+    if (!transcribedText) {
+      return {
+        status: 200,
+        body: { transcript: '' }
+      };
+    }
+    message = transcribedText;
   }
 
   const lang: 'bn' | 'en' = payload?.lang === 'en' ? 'en' : 'bn';
@@ -317,6 +408,7 @@ export async function processTradingTalk(
     return {
       status: 200,
       body: {
+        ...(transcribedText ? { transcript: transcribedText } : {}),
         ...(reply ? { reply } : {}),
         ...(calls.length > 0 ? { toolCalls: calls } : {})
       }
