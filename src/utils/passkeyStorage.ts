@@ -10,6 +10,12 @@ const KEYS_STORAGE_KEY = 'tradelens_passkeys_v1';
 const SESSION_STORAGE_KEY = 'tradelens_session_v1';
 const ADMIN_SETTINGS_KEY = 'tradelens_admin_settings_v1';
 const TRADES_STORAGE_KEY = 'tradelens_trades_v1';
+const PASSKEYS_RESET_EPOCH_KEY = 'tradelens_passkeys_reset_epoch_v2';
+const DEVICE_ID_STORAGE_KEY = 'tradelens_device_id_v1';
+const USED_KEYS_STORAGE_KEY = 'tradelens_used_keys_v1';
+
+export const CURRENT_PASSKEY_EPOCH = 2;
+export const PASSKEY_RESET_CUTOFF_MS = 1797351450000;
 
 export interface DurationPreset {
   id: string;
@@ -28,42 +34,42 @@ export const DURATION_PRESETS: DurationPreset[] = [
 ];
 
 function seedInitialPassKeys(): PassKeyRecord[] {
-  const now = Date.now();
-  const seeded: PassKeyRecord[] = [
-    {
-      id: 'seed-master-1d',
-      key: '12345678910111213141516171820',
-      label: 'Primary Trader Key',
-      durationLabel: '1 Day',
-      durationMs: 24 * 60 * 60 * 1000,
-      createdAt: now,
-      expiresAt: now + 24 * 60 * 60 * 1000,
-      revoked: false
-    },
-    {
-      id: 'seed-demo-5m',
-      key: 'TL-5MIN-DEMO',
-      label: '5-Min Quick Test Key',
-      durationLabel: '5 Minutes',
-      durationMs: 5 * 60 * 1000,
-      createdAt: now,
-      expiresAt: now + 5 * 60 * 1000,
-      revoked: false
-    }
-  ];
-  localStorage.setItem(KEYS_STORAGE_KEY, JSON.stringify(seeded));
-  return seeded;
+  const empty: PassKeyRecord[] = [];
+  try {
+    localStorage.setItem(KEYS_STORAGE_KEY, JSON.stringify(empty));
+    localStorage.setItem(PASSKEYS_RESET_EPOCH_KEY, String(CURRENT_PASSKEY_EPOCH));
+  } catch {
+    // Ignore storage quota errors
+  }
+  return empty;
 }
 
 export function loadPassKeys(): PassKeyRecord[] {
   try {
+    const resetEpoch = localStorage.getItem(PASSKEYS_RESET_EPOCH_KEY);
     const raw = localStorage.getItem(KEYS_STORAGE_KEY);
     if (!raw) {
+      if (resetEpoch !== String(CURRENT_PASSKEY_EPOCH)) {
+        localStorage.removeItem(USED_KEYS_STORAGE_KEY);
+      }
       return seedInitialPassKeys();
     }
     const parsed = JSON.parse(raw);
     if (!Array.isArray(parsed)) {
       return seedInitialPassKeys();
+    }
+    if (resetEpoch !== String(CURRENT_PASSKEY_EPOCH)) {
+      const retained = parsed.filter(
+        (k: PassKeyRecord) =>
+          k &&
+          !k.deletedByAdmin &&
+          !String(k.id || '').startsWith('seed-') &&
+          Math.max(Number(k.updatedAt || 0), Number(k.createdAt || 0)) >= PASSKEY_RESET_CUTOFF_MS
+      );
+      localStorage.setItem(KEYS_STORAGE_KEY, JSON.stringify(retained));
+      localStorage.removeItem(USED_KEYS_STORAGE_KEY);
+      localStorage.setItem(PASSKEYS_RESET_EPOCH_KEY, String(CURRENT_PASSKEY_EPOCH));
+      return retained;
     }
     return parsed;
   } catch {
@@ -80,7 +86,12 @@ export function loadActiveSession(): ActiveSession | null {
     const raw = localStorage.getItem(SESSION_STORAGE_KEY);
     if (!raw) return null;
     const parsed = JSON.parse(raw) as ActiveSession;
-    if (!parsed || typeof parsed.passKey !== 'string' || typeof parsed.expiresAt !== 'number') {
+    if (
+      !parsed ||
+      typeof parsed.passKey !== 'string' ||
+      typeof parsed.expiresAt !== 'number' ||
+      parsed.sessionVersion !== CURRENT_PASSKEY_EPOCH
+    ) {
       return null;
     }
     return parsed;
@@ -89,11 +100,33 @@ export function loadActiveSession(): ActiveSession | null {
   }
 }
 
+export function hasLegacyActiveSession(): boolean {
+  try {
+    const raw = localStorage.getItem(SESSION_STORAGE_KEY);
+    if (!raw) return false;
+    const parsed = JSON.parse(raw) as Partial<ActiveSession>;
+    return Boolean(
+      parsed &&
+        typeof parsed.passKey === 'string' &&
+        parsed.passKey !== 'DIRECT-ACCESS' &&
+        parsed.sessionVersion !== CURRENT_PASSKEY_EPOCH
+    );
+  } catch {
+    return false;
+  }
+}
+
 export function saveActiveSession(session: ActiveSession | null): void {
   if (!session) {
     localStorage.removeItem(SESSION_STORAGE_KEY);
   } else {
-    localStorage.setItem(SESSION_STORAGE_KEY, JSON.stringify(session));
+    localStorage.setItem(
+      SESSION_STORAGE_KEY,
+      JSON.stringify({
+        ...session,
+        sessionVersion: CURRENT_PASSKEY_EPOCH
+      })
+    );
   }
 }
 
@@ -143,7 +176,7 @@ const EPOCH_BASE_MS = 1700000000000;
 function signPassKeyPayload(payload: string): string {
   let s1 = 2166136261;
   let s2 = 3735928559;
-  const full = `${payload}|TRADELENS_2026_VAULT_991`;
+  const full = `${payload}|TRADELENS_2026_VAULT_992`;
   for (let i = 0; i < full.length; i++) {
     const c = full.charCodeAt(i);
     s1 ^= c;
@@ -263,9 +296,6 @@ export function formatDateTime(ts: number): string {
     return new Date(ts).toISOString().slice(11, 19);
   }
 }
-
-const DEVICE_ID_STORAGE_KEY = 'tradelens_device_id_v1';
-const USED_KEYS_STORAGE_KEY = 'tradelens_used_keys_v1';
 
 export function getOrCreateDeviceId(): string {
   try {

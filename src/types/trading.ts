@@ -15,6 +15,7 @@ export interface PassKeyRecord {
   durationLabel: string;
   durationMs: number;
   createdAt: number;
+  updatedAt?: number;
   expiresAt: number;
   revoked: boolean;
   deletedByAdmin?: boolean;
@@ -25,6 +26,7 @@ export interface ActiveSession {
   unlockedAt: number;
   expiresAt: number;
   cloudBacked?: boolean;
+  sessionVersion?: number;
 }
 
 export interface AdminSettings {

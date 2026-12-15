@@ -44,6 +44,8 @@ export function generateStandaloneBotCode(
   var FB_API_KEY = '${FIREBASE_PUBLIC_CONFIG.apiKey}';
   var PASSKEYS = ${serializedKeys};
   var SESSION_KEY = 'tradelens_injected_session_v1';
+  var CURRENT_PASSKEY_EPOCH = 2;
+  var PASSKEY_RESET_CUTOFF_MS = 1797351450000;
   var DEVICE_ID_KEY = 'tradelens_device_id_v1';
   var USED_KEYS_KEY = 'tradelens_used_keys_v1';
   var API_KEY_STORAGE = 'tradelens_gemini_api_key_v1';
@@ -250,7 +252,7 @@ export function generateStandaloneBotCode(
   function signPassKeyPayload(payload) {
     var s1 = 2166136261;
     var s2 = 3735928559;
-    var full = payload + '|TRADELENS_2026_VAULT_991';
+    var full = payload + '|TRADELENS_2026_VAULT_992';
     for (var i = 0; i < full.length; i++) {
       var c = full.charCodeAt(i);
       s1 ^= c;
@@ -335,6 +337,16 @@ export function generateStandaloneBotCode(
           var expRaw = f.expiresAtMs && (f.expiresAtMs.integerValue || f.expiresAtMs.doubleValue);
           var expiresAt = expRaw ? Number(expRaw) : 0;
           if (!expiresAt) return { status: 'NOT_FOUND' };
+          var tsIso =
+            (f.updatedAt && f.updatedAt.timestampValue) ||
+            (f.createdAt && f.createdAt.timestampValue) ||
+            (doc && (doc.updateTime || doc.createTime)) ||
+            '';
+          var cloudUpdatedAtMs = tsIso ? Date.parse(tsIso) : 0;
+          if (cloudUpdatedAtMs > 0 && cloudUpdatedAtMs < PASSKEY_RESET_CUTOFF_MS) {
+            deletedByAdmin = true;
+            revoked = true;
+          }
           return {
             status: 'FOUND',
             record: { key: keyStr, expiresAt: expiresAt, revoked: revoked, deletedByAdmin: deletedByAdmin }
@@ -562,6 +574,23 @@ export function generateStandaloneBotCode(
 
   function restoreSession() {
     try {
+      try {
+        var usedAll = loadUsedKeys();
+        var usedChanged = false;
+        for (var uk in usedAll) {
+          if (Object.prototype.hasOwnProperty.call(usedAll, uk)) {
+            var uEntry = usedAll[uk];
+            if (!uEntry || !uEntry.usedAt || Number(uEntry.usedAt) < PASSKEY_RESET_CUTOFF_MS) {
+              delete usedAll[uk];
+              usedChanged = true;
+            }
+          }
+        }
+        if (usedChanged) {
+          localStorage.setItem(USED_KEYS_KEY, JSON.stringify(usedAll));
+        }
+      } catch (ue) {}
+
       var raw = localStorage.getItem(SESSION_KEY);
       if (!raw) {
         state.unlocked = false;
@@ -575,12 +604,22 @@ export function generateStandaloneBotCode(
         !parsed ||
         !parsed.key ||
         parsed.key === 'DIRECT-ACCESS' ||
+        parsed.sessionVersion !== CURRENT_PASSKEY_EPOCH ||
         typeof parsed.expiresAt !== 'number' ||
         Date.now() >= parsed.expiresAt ||
         (parsed.deviceId && parsed.deviceId !== MY_DEVICE_ID) ||
         isKeyUsedLocally(parsed.key)
       ) {
         localStorage.removeItem(SESSION_KEY);
+        if (parsed && parsed.key && parsed.key !== 'DIRECT-ACCESS') {
+          clearScopedApiStorage(parsed.key, 0);
+          unmarkKeyUsedLocally(parsed.key);
+          if (parsed.sessionVersion !== CURRENT_PASSKEY_EPOCH) {
+            state.errorMsg = 'পূর্বের সকল অ্যাকাউন্ট রিমুভ করা হয়েছে। বট ব্যবহার করতে নতুন পাস কী দিন।';
+          }
+        } else {
+          clearLegacyGlobalApiSlots();
+        }
         state.unlocked = false;
         state.activeKey = null;
         state.expiresAt = 0;
@@ -3061,7 +3100,8 @@ export function generateStandaloneBotCode(
         key: keyStr,
         expiresAt: expiresAt,
         deviceId: MY_DEVICE_ID,
-        cloudBacked: Boolean(isCloudBacked)
+        cloudBacked: Boolean(isCloudBacked),
+        sessionVersion: CURRENT_PASSKEY_EPOCH
       })
     );
     playFx(587, 1046, 0.14);
@@ -4229,7 +4269,8 @@ export function generateStandaloneBotCode(
                 key: state.activeKey,
                 expiresAt: state.expiresAt,
                 deviceId: MY_DEVICE_ID,
-                cloudBacked: true
+                cloudBacked: true,
+                sessionVersion: CURRENT_PASSKEY_EPOCH
               })
             );
           } catch (e) {}
@@ -4257,7 +4298,8 @@ export function generateStandaloneBotCode(
                 key: state.activeKey,
                 expiresAt: state.expiresAt,
                 deviceId: MY_DEVICE_ID,
-                cloudBacked: true
+                cloudBacked: true,
+                sessionVersion: CURRENT_PASSKEY_EPOCH
               })
             );
           } catch (e) {}

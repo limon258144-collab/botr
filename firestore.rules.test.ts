@@ -148,6 +148,15 @@ export const DIRTY_DOZEN_CASES = [
     path: 'passkey_api_keys/TEST-KEY-01',
     payloadOverride: { passkeyId: 'TEST-KEY-01', apiKey: '', clearedByAdmin: true, updatedAtMs: 1750000000000 },
     expected: 'PERMISSION_DENIED'
+  },
+  {
+    id: 18,
+    name: 'Claiming or saving API key against pre-reset cloud passkey (updatedAt < 1797351450000)',
+    auth: null,
+    op: 'create',
+    path: 'passkey_claims/PRE-RESET-KEY-01',
+    payloadOverride: { passkeyId: 'PRE-RESET-KEY-01', deviceId: 'DEV-TEST01', claimedAtMs: 1797352000000 },
+    expected: 'PERMISSION_DENIED'
   }
 ];
 

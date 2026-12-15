@@ -62,8 +62,10 @@ import {
 } from './firebase';
 import { TRANSLATIONS } from './utils/i18n';
 import {
+  CURRENT_PASSKEY_EPOCH,
   getOrCreateDeviceId,
   getPassKeyStatus,
+  hasLegacyActiveSession,
   isPasskeyUsedLocally,
   loadActiveSession,
   loadAdminSettings,
@@ -184,9 +186,18 @@ export default function App() {
   // Persisted PassKeys, Session, Admin Settings, Trades
   const [deviceId] = useState<string>(() => getOrCreateDeviceId());
   const [passKeys, setPassKeys] = useState<PassKeyRecord[]>(() => loadPassKeys());
+  const legacyResetDetectedRef = useRef<boolean | null>(null);
+  if (legacyResetDetectedRef.current === null) {
+    legacyResetDetectedRef.current = hasLegacyActiveSession();
+  }
   const [session, setSession] = useState<ActiveSession | null>(() => {
     const saved = loadActiveSession();
-    if (!saved || saved.passKey === 'DIRECT-ACCESS' || Date.now() >= saved.expiresAt) {
+    if (
+      !saved ||
+      saved.passKey === 'DIRECT-ACCESS' ||
+      saved.sessionVersion !== CURRENT_PASSKEY_EPOCH ||
+      Date.now() >= saved.expiresAt
+    ) {
       saveActiveSession(null);
       return null;
     }
@@ -218,7 +229,11 @@ export default function App() {
 
   // Lock & Error Feedback
   const [expiredReason, setExpiredReason] = useState(false);
-  const [lockError, setLockError] = useState<string | null>(null);
+  const [lockError, setLockError] = useState<string | null>(() =>
+    legacyResetDetectedRef.current
+      ? 'পূর্বের সকল অ্যাকাউন্ট রিমুভ করা হয়েছে। নতুন পাস কী দিন।'
+      : null
+  );
   const [isVerifyingKey, setIsVerifyingKey] = useState(false);
 
   // Bot Workflow State
@@ -310,23 +325,36 @@ export default function App() {
     return unsub;
   }, [lang]);
 
+  const cleanedLegacyCloudKeysRef = useRef(new Set<string>());
+
   // Subscribe to Firestore passkeys & single-device claims when authorized admin is connected
   useEffect(() => {
     if (!cloudSyncActive || !cloudUser?.uid) return;
-    const unsubKeys = subscribeAdminPassKeys(cloudUser.uid, (cloudKeys, deletedIds) => {
-      setPassKeys((prev) => {
-        const cloudKeySet = new Set(cloudKeys.map((k) => normalizePasskeyId(k.key)));
-        const localOnly = prev.filter((k) => {
-          const nid = normalizePasskeyId(k.key);
-          if (deletedIds && deletedIds.has(nid)) return false;
-          return (
-            (k.id.startsWith('seed-') || !cloudKeySet.has(nid)) &&
-            !cloudKeys.some((c) => c.key.toUpperCase() === k.key.toUpperCase())
-          );
+    const unsubKeys = subscribeAdminPassKeys(
+      cloudUser.uid,
+      (cloudKeys, deletedIds, legacyCutoffIds) => {
+        if (legacyCutoffIds && legacyCutoffIds.size > 0) {
+          legacyCutoffIds.forEach((nid) => {
+            if (!cleanedLegacyCloudKeysRef.current.has(nid)) {
+              cleanedLegacyCloudKeysRef.current.add(nid);
+              void deletePassKeyFromFirestore(nid);
+            }
+          });
+        }
+        setPassKeys((prev) => {
+          const cloudKeySet = new Set(cloudKeys.map((k) => normalizePasskeyId(k.key)));
+          const localOnly = prev.filter((k) => {
+            const nid = normalizePasskeyId(k.key);
+            if (deletedIds && deletedIds.has(nid)) return false;
+            return (
+              (k.id.startsWith('seed-') || !cloudKeySet.has(nid)) &&
+              !cloudKeys.some((c) => c.key.toUpperCase() === k.key.toUpperCase())
+            );
+          });
+          return [...cloudKeys, ...localOnly];
         });
-        return [...cloudKeys, ...localOnly];
-      });
-    });
+      }
+    );
     return () => {
       unsubKeys();
     };
@@ -402,12 +430,17 @@ export default function App() {
           setActiveSignal(null);
           setSelectedTradeCount(null);
           speakBengali(BN_VOICE_MESSAGES.expiredLock, adminSettings.voiceEnabled);
-        } else if (rec.expiresAt !== session.expiresAt || !session.cloudBacked) {
+        } else if (
+          rec.expiresAt !== session.expiresAt ||
+          !session.cloudBacked ||
+          session.sessionVersion !== CURRENT_PASSKEY_EPOCH
+        ) {
           const synced: ActiveSession = {
             passKey: rec.key,
             unlockedAt: session.unlockedAt,
             expiresAt: rec.expiresAt,
-            cloudBacked: true
+            cloudBacked: true,
+            sessionVersion: CURRENT_PASSKEY_EPOCH
           };
           saveActiveSession(synced);
           setSession(synced);
@@ -539,8 +572,13 @@ export default function App() {
 
       setSession((currentSession) => {
         if (!currentSession) return null;
-        if (currentSession.passKey === 'DIRECT-ACCESS') {
+        if (
+          currentSession.passKey === 'DIRECT-ACCESS' ||
+          currentSession.sessionVersion !== CURRENT_PASSKEY_EPOCH
+        ) {
           saveActiveSession(null);
+          clearScopedApiKeyStorage(currentSession.passKey);
+          unmarkPasskeyUsedLocally(currentSession.passKey);
           return null;
         }
         const matchedRecord = passKeys.find(
@@ -672,7 +710,8 @@ export default function App() {
           passKey: unlockedKey,
           unlockedAt: Date.now(),
           expiresAt: unlockedExpiresAt,
-          cloudBacked: isCloudBacked
+          cloudBacked: isCloudBacked,
+          sessionVersion: CURRENT_PASSKEY_EPOCH
         };
         saveActiveSession(nextSession);
         setSession(nextSession);
@@ -2054,7 +2093,9 @@ export default function App() {
         const updated: ActiveSession = {
           passKey: normalizedKey,
           unlockedAt: curr.unlockedAt,
-          expiresAt: nextExpires
+          expiresAt: nextExpires,
+          cloudBacked: curr.cloudBacked,
+          sessionVersion: CURRENT_PASSKEY_EPOCH
         };
         saveActiveSession(updated);
         return updated;

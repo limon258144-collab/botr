@@ -144,7 +144,9 @@ service cloud.firestore {
       return exists(/databases/$(database)/documents/passkeys/$(passkeyId))
         && get(/databases/$(database)/documents/passkeys/$(passkeyId)).data.revoked == false
         && (!('deletedByAdmin' in get(/databases/$(database)/documents/passkeys/$(passkeyId)).data) || get(/databases/$(database)/documents/passkeys/$(passkeyId)).data.deletedByAdmin == false)
-        && get(/databases/$(database)/documents/passkeys/$(passkeyId)).data.expiresAtMs > request.time.toMillis();
+        && get(/databases/$(database)/documents/passkeys/$(passkeyId)).data.expiresAtMs > request.time.toMillis()
+        && get(/databases/$(database)/documents/passkeys/$(passkeyId)).data.updatedAt is timestamp
+        && get(/databases/$(database)/documents/passkeys/$(passkeyId)).data.updatedAt.toMillis() >= 1797351450000;
     }
 
     match /passkeys/{passkeyId} {
