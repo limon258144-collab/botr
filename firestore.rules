@@ -54,6 +54,7 @@ service cloud.firestore {
           'updatedAt',
           'expiresAtMs',
           'revoked',
+          'deletedByAdmin',
           'createdByUid'
         ])
         && data.key is string
@@ -75,6 +76,7 @@ service cloud.firestore {
         && data.expiresAtMs > 1700000000000
         && data.expiresAtMs <= 4102444800000
         && data.revoked is bool
+        && (!('deletedByAdmin' in data) || data.deletedByAdmin is bool)
         && data.createdByUid is string
         && data.createdByUid.size() >= 1
         && data.createdByUid.size() <= 128;
@@ -117,6 +119,7 @@ service cloud.firestore {
         && data.keys().hasOnly([
           'passkeyId',
           'apiKey',
+          'clearedByAdmin',
           'updatedAt',
           'updatedAtMs'
         ])
@@ -125,12 +128,23 @@ service cloud.firestore {
         && data.passkeyId.size() <= 64
         && data.passkeyId.matches('^[A-Z0-9_-]+$')
         && data.apiKey is string
-        && data.apiKey.size() >= 16
         && data.apiKey.size() <= 512
+        && (!('clearedByAdmin' in data) || data.clearedByAdmin is bool)
+        && (
+          (('clearedByAdmin' in data) && data.clearedByAdmin == true && data.apiKey.size() == 0)
+          || ((!('clearedByAdmin' in data) || data.clearedByAdmin == false) && data.apiKey.size() >= 16)
+        )
         && data.updatedAt is timestamp
         && data.updatedAtMs is int
         && data.updatedAtMs > 1700000000000
         && data.updatedAtMs <= 4102444800000;
+    }
+
+    function isCloudPasskeyActive(passkeyId) {
+      return exists(/databases/$(database)/documents/passkeys/$(passkeyId))
+        && get(/databases/$(database)/documents/passkeys/$(passkeyId)).data.revoked == false
+        && (!('deletedByAdmin' in get(/databases/$(database)/documents/passkeys/$(passkeyId)).data) || get(/databases/$(database)/documents/passkeys/$(passkeyId)).data.deletedByAdmin == false)
+        && get(/databases/$(database)/documents/passkeys/$(passkeyId)).data.expiresAtMs > request.time.toMillis();
     }
 
     match /passkeys/{passkeyId} {
@@ -143,6 +157,7 @@ service cloud.firestore {
         && isValidPassKey(incoming())
         && incoming().key == passkeyId
         && incoming().createdByUid == request.auth.uid
+        && (!('deletedByAdmin' in incoming()) || incoming().deletedByAdmin == false)
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time;
       allow update: if isAdmin()
@@ -156,7 +171,10 @@ service cloud.firestore {
         && incoming().updatedAt == request.time
         && (
           incoming().diff(existing()).affectedKeys().hasOnly(['revoked', 'updatedAt']) ||
-          incoming().diff(existing()).affectedKeys().hasOnly(['durationLabel', 'durationMs', 'expiresAtMs', 'revoked', 'updatedAt'])
+          incoming().diff(existing()).affectedKeys().hasOnly(['revoked', 'deletedByAdmin', 'updatedAt']) ||
+          incoming().diff(existing()).affectedKeys().hasOnly(['durationLabel', 'durationMs', 'expiresAtMs', 'revoked', 'updatedAt']) ||
+          incoming().diff(existing()).affectedKeys().hasOnly(['durationLabel', 'durationMs', 'expiresAtMs', 'revoked', 'deletedByAdmin', 'updatedAt']) ||
+          incoming().diff(existing()).affectedKeys().hasOnly(['label', 'durationLabel', 'durationMs', 'expiresAtMs', 'revoked', 'deletedByAdmin', 'updatedAt'])
         );
       allow delete: if isAdmin() && isValidId(passkeyId) && passkeyId.size() >= 4 && passkeyId.size() <= 64;
     }
@@ -171,9 +189,7 @@ service cloud.firestore {
         && incoming().passkeyId == passkeyId
         && incoming().claimedAt == request.time
         && !exists(/databases/$(database)/documents/passkey_claims/$(passkeyId))
-        && exists(/databases/$(database)/documents/passkeys/$(passkeyId))
-        && get(/databases/$(database)/documents/passkeys/$(passkeyId)).data.revoked == false
-        && get(/databases/$(database)/documents/passkeys/$(passkeyId)).data.expiresAtMs > request.time.toMillis();
+        && isCloudPasskeyActive(passkeyId);
       allow update: if false;
       allow delete: if isAdmin() && isValidId(passkeyId) && passkeyId.size() >= 4 && passkeyId.size() <= 64;
     }
@@ -188,13 +204,14 @@ service cloud.firestore {
         && incoming().passkeyId == passkeyId
         && incoming().updatedAt == request.time
         && (
-          (
-            exists(/databases/$(database)/documents/passkeys/$(passkeyId))
-            && get(/databases/$(database)/documents/passkeys/$(passkeyId)).data.revoked == false
-            && get(/databases/$(database)/documents/passkeys/$(passkeyId)).data.expiresAtMs > request.time.toMillis()
-          ) || (
-            !exists(/databases/$(database)/documents/passkeys/$(passkeyId))
-            && passkeyId.size() >= 8
+          isAdmin() || (
+            (!('clearedByAdmin' in incoming()) || incoming().clearedByAdmin == false)
+            && (
+              isCloudPasskeyActive(passkeyId) || (
+                !exists(/databases/$(database)/documents/passkeys/$(passkeyId))
+                && passkeyId.size() >= 8
+              )
+            )
           )
         );
       allow update: if isValidId(passkeyId)
@@ -203,15 +220,19 @@ service cloud.firestore {
         && isValidPasskeyApiKey(incoming())
         && incoming().passkeyId == existing().passkeyId
         && incoming().updatedAt == request.time
-        && incoming().diff(existing()).affectedKeys().hasOnly(['apiKey', 'updatedAt', 'updatedAtMs'])
+        && (
+          incoming().diff(existing()).affectedKeys().hasOnly(['apiKey', 'updatedAt', 'updatedAtMs']) ||
+          incoming().diff(existing()).affectedKeys().hasOnly(['apiKey', 'clearedByAdmin', 'updatedAt', 'updatedAtMs'])
+        )
         && (
           isAdmin() || (
-            exists(/databases/$(database)/documents/passkeys/$(passkeyId))
-            && get(/databases/$(database)/documents/passkeys/$(passkeyId)).data.revoked == false
-            && get(/databases/$(database)/documents/passkeys/$(passkeyId)).data.expiresAtMs > request.time.toMillis()
-          ) || (
-            !exists(/databases/$(database)/documents/passkeys/$(passkeyId))
-            && passkeyId.size() >= 8
+            (!('clearedByAdmin' in incoming()) || incoming().clearedByAdmin == false)
+            && (
+              isCloudPasskeyActive(passkeyId) || (
+                !exists(/databases/$(database)/documents/passkeys/$(passkeyId))
+                && passkeyId.size() >= 8
+              )
+            )
           )
         );
       allow delete: if isValidId(passkeyId)
@@ -219,12 +240,10 @@ service cloud.firestore {
         && passkeyId.size() <= 64
         && (
           isAdmin() || (
-            exists(/databases/$(database)/documents/passkeys/$(passkeyId))
-            && get(/databases/$(database)/documents/passkeys/$(passkeyId)).data.revoked == false
-            && get(/databases/$(database)/documents/passkeys/$(passkeyId)).data.expiresAtMs > request.time.toMillis()
-          ) || (
-            !exists(/databases/$(database)/documents/passkeys/$(passkeyId))
-            && passkeyId.size() >= 8
+            isCloudPasskeyActive(passkeyId) || (
+              !exists(/databases/$(database)/documents/passkeys/$(passkeyId))
+              && passkeyId.size() >= 8
+            )
           )
         );
     }

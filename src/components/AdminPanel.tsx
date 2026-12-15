@@ -18,8 +18,14 @@ import {
   Wand2,
   X
 } from 'lucide-react';
-import { ADMIN_BOOTSTRAP_EMAIL, normalizePasskeyId, PassKeyClaimInfo } from '../firebase';
+import {
+  ADMIN_BOOTSTRAP_EMAIL,
+  normalizePasskeyId,
+  PassKeyClaimInfo,
+  PasskeySavedApiKeyInfo
+} from '../firebase';
 import { Language, PassKeyRecord, PassKeyStatus } from '../types/trading';
+import { maskApiKeyDisplay } from '../utils/apiKeyHistory';
 import { TRANSLATIONS } from '../utils/i18n';
 import {
   DURATION_PRESETS,
@@ -42,6 +48,8 @@ interface AdminPanelProps {
   onUpdateAdminPin: (newPin: string) => void;
   passKeys: PassKeyRecord[];
   passkeyClaims?: Record<string, PassKeyClaimInfo>;
+  passkeyApiKeys?: Record<string, PasskeySavedApiKeyInfo>;
+  onRemovePasskeyApiKey?: (passKey: string) => void;
   onCreatePassKey: (record: PassKeyRecord) => void;
   onRenewPassKey: (id: string, newKey: string, durationMs: number, durationLabel: string) => void;
   onRevokePassKey: (id: string) => void;
@@ -64,6 +72,8 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
   onUpdateAdminPin,
   passKeys,
   passkeyClaims = {},
+  passkeyApiKeys = {},
+  onRemovePasskeyApiKey,
   onCreatePassKey,
   onRenewPassKey,
   onRevokePassKey,
@@ -803,7 +813,11 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                   {filteredKeys.map((item) => {
                     const status = getPassKeyStatus(item, nowMs);
                     const remaining = Math.max(0, item.expiresAt - nowMs);
-                    const claim = passkeyClaims[normalizePasskeyId(item.key)];
+                    const keyId = normalizePasskeyId(item.key);
+                    const claim = passkeyClaims[keyId];
+                    const apiInfo = passkeyApiKeys[keyId];
+                    const hasSavedApi = Boolean(apiInfo && apiInfo.apiKey && !apiInfo.clearedByAdmin);
+                    const maskedApi = hasSavedApi && apiInfo ? maskApiKeyDisplay(apiInfo.apiKey) : null;
                     const isUsed = Boolean(claim) || isPasskeyUsedLocally(item.key);
                     return (
                       <motion.tr
@@ -829,6 +843,24 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                                 ? '১ বার ব্যবহারযোগ্য'
                                 : '1-Time Ready'}
                             </span>
+                          </div>
+                          <div className="mt-1 text-[11px]">
+                            {hasSavedApi && maskedApi ? (
+                              <span className="font-mono-tabular text-[#10b981]">
+                                API: {maskedApi.masked}
+                                {maskedApi.count > 1 ? ` (${maskedApi.count}x)` : ''}
+                              </span>
+                            ) : apiInfo?.clearedByAdmin ? (
+                              <span className="text-amber-300/80">
+                                {lang === 'bn'
+                                  ? 'API Key রিমুভড (নতুন Key লাগবে)'
+                                  : 'API Key removed (re-entry required)'}
+                              </span>
+                            ) : (
+                              <span className="text-slate-500">
+                                {lang === 'bn' ? 'API Key: যুক্ত হয়নি' : 'API Key: Not set'}
+                              </span>
+                            )}
                           </div>
                         </td>
                         <td className="whitespace-nowrap px-4 py-3.5 font-mono-tabular text-slate-300">
@@ -881,6 +913,24 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                               <RefreshCw className="h-3 w-3" />
                               <span>{t.renewBtn}</span>
                             </button>
+
+                            {hasSavedApi && onRemovePasskeyApiKey && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  onRemovePasskeyApiKey(item.key);
+                                  showToast(
+                                    lang === 'bn'
+                                      ? 'ইউজারের API Key রিমুভ করা হয়েছে — ডিভাইসে নতুন Key চাইবে'
+                                      : 'User API Key removed — device will require a new key'
+                                  );
+                                }}
+                                className="btn-3d-key inline-flex items-center gap-1 rounded-lg border border-amber-400/30 bg-[#111a30] px-2.5 py-1.5 text-[11px] font-medium text-amber-300 hover:border-amber-400/60"
+                              >
+                                <KeyRound className="h-3 w-3" />
+                                <span>{lang === 'bn' ? 'API মুছুন' : 'Remove API'}</span>
+                              </button>
+                            )}
 
                             {status === 'ACTIVE' && (
                               <button

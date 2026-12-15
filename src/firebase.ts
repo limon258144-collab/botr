@@ -173,7 +173,8 @@ function docToPassKeyRecord(id: string, data: Record<string, unknown>): PassKeyR
     durationMs,
     createdAt,
     expiresAt,
-    revoked: Boolean(data.revoked)
+    revoked: Boolean(data.revoked),
+    deletedByAdmin: Boolean(data.deletedByAdmin)
   };
 }
 
@@ -194,10 +195,12 @@ export async function savePassKeyToFirestore(record: PassKeyRecord): Promise<boo
     const existingSnap = await getDoc(docRef);
     if (existingSnap.exists()) {
       await updateDoc(docRef, {
+        label: clampString(record.label, 'Standard Trader', 80),
         durationLabel: clampString(record.durationLabel, '1 Day', 40),
         durationMs,
         expiresAtMs,
         revoked: Boolean(record.revoked),
+        deletedByAdmin: false,
         updatedAt: serverTimestamp()
       });
       return true;
@@ -212,6 +215,7 @@ export async function savePassKeyToFirestore(record: PassKeyRecord): Promise<boo
       updatedAt: serverTimestamp(),
       expiresAtMs,
       revoked: Boolean(record.revoked),
+      deletedByAdmin: false,
       createdByUid: user.uid
     });
     return true;
@@ -246,6 +250,7 @@ export async function renewPassKeyInFirestore(
         durationMs,
         expiresAtMs,
         revoked: false,
+        deletedByAdmin: false,
         updatedAt: serverTimestamp()
       });
       await deleteDoc(doc(db, 'passkey_claims', nextId)).catch(() => {});
@@ -258,10 +263,17 @@ export async function renewPassKeyInFirestore(
     if (isValidPasskeyId(oldId)) {
       const oldPath = `passkeys/${oldId}`;
       try {
-        await deleteDoc(doc(db, 'passkeys', oldId));
+        const oldSnap = await getDoc(doc(db, 'passkeys', oldId));
+        if (oldSnap.exists()) {
+          await updateDoc(doc(db, 'passkeys', oldId), {
+            revoked: true,
+            deletedByAdmin: true,
+            updatedAt: serverTimestamp()
+          });
+        }
         await deleteDoc(doc(db, 'passkey_claims', oldId)).catch(() => {});
       } catch (error) {
-        handleFirestoreError(error, OperationType.DELETE, oldPath);
+        handleFirestoreError(error, OperationType.UPDATE, oldPath);
       }
     }
     return true;
@@ -302,38 +314,59 @@ export async function deletePassKeyFromFirestore(keyStr: string): Promise<boolea
   const path = `passkeys/${keyId}`;
 
   try {
-    await deleteDoc(doc(db, 'passkeys', keyId));
+    const snap = await getDoc(doc(db, 'passkeys', keyId));
+    if (snap.exists()) {
+      await updateDoc(doc(db, 'passkeys', keyId), {
+        revoked: true,
+        deletedByAdmin: true,
+        updatedAt: serverTimestamp()
+      });
+    } else {
+      await setDoc(doc(db, 'passkeys', keyId), {
+        key: keyId,
+        label: 'Removed Key',
+        durationLabel: 'Removed',
+        durationMs: 60_000,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+        expiresAtMs: Date.now() + 60_000,
+        revoked: true,
+        deletedByAdmin: false,
+        createdByUid: user.uid
+      }).catch(() => {});
+    }
     await deleteDoc(doc(db, 'passkey_claims', keyId)).catch(() => {});
-    await deleteDoc(doc(db, 'passkey_api_keys', keyId)).catch(() => {});
+    await adminClearPasskeyApiKeyInFirestore(keyId, true).catch(() => {});
     return true;
   } catch (error) {
-    handleFirestoreError(error, OperationType.DELETE, path);
+    handleFirestoreError(error, OperationType.WRITE, path);
   }
+}
+
+export interface PassKeyVerificationResult {
+  status: 'FOUND' | 'NOT_FOUND' | 'ERROR';
+  record?: PassKeyRecord;
 }
 
 export async function verifyPassKeyInFirestore(
   rawKey: string
-): Promise<PassKeyRecord | null> {
+): Promise<PassKeyVerificationResult> {
   const keyId = normalizePasskeyId(rawKey);
-  if (!isValidPasskeyId(keyId)) return null;
+  if (!isValidPasskeyId(keyId)) return { status: 'NOT_FOUND' };
   const path = `passkeys/${keyId}`;
 
   try {
     const snap = await getDocFromServer(doc(db, 'passkeys', keyId));
-    if (!snap.exists()) return null;
-    return docToPassKeyRecord(snap.id, snap.data() as Record<string, unknown>);
+    if (!snap.exists()) return { status: 'NOT_FOUND' };
+    return {
+      status: 'FOUND',
+      record: docToPassKeyRecord(snap.id, snap.data() as Record<string, unknown>)
+    };
   } catch (error) {
-    if (
-      error instanceof Error &&
-      (error.message.includes('the client is offline') ||
-        error.message.includes('Failed to get document because the client is offline'))
-    ) {
-      return null;
-    }
     if (error instanceof Error && error.message.toLowerCase().includes('permission')) {
       handleFirestoreError(error, OperationType.GET, path);
     }
-    return null;
+    return { status: 'ERROR' };
   }
 }
 
@@ -401,17 +434,25 @@ export async function claimPassKeyInFirestore(
 
 export function subscribeAdminPassKeys(
   userUid: string,
-  onKeys: (records: PassKeyRecord[]) => void
+  onKeys: (records: PassKeyRecord[], deletedIds?: Set<string>) => void
 ): () => void {
   const path = 'passkeys';
   const q = query(collection(db, path), where('createdByUid', '==', userUid));
   return onSnapshot(
     q,
     (snapshot) => {
-      const items: PassKeyRecord[] = snapshot.docs
-        .map((d) => docToPassKeyRecord(d.id, d.data() as Record<string, unknown>))
-        .sort((a, b) => b.createdAt - a.createdAt);
-      onKeys(items);
+      const deletedIds = new Set<string>();
+      const items: PassKeyRecord[] = [];
+      for (const d of snapshot.docs) {
+        const rec = docToPassKeyRecord(d.id, d.data() as Record<string, unknown>);
+        if (rec.deletedByAdmin) {
+          deletedIds.add(normalizePasskeyId(rec.key));
+        } else {
+          items.push(rec);
+        }
+      }
+      items.sort((a, b) => b.createdAt - a.createdAt);
+      onKeys(items, deletedIds);
     },
     (error) => {
       handleFirestoreError(error, OperationType.LIST, path);
@@ -463,6 +504,48 @@ export function subscribePasskeyClaimsByIds(
 export interface PasskeySavedApiKeyInfo {
   apiKey: string;
   updatedAtMs: number;
+  clearedByAdmin: boolean;
+}
+
+export function subscribePasskeyApiKeysByIds(
+  rawKeyIds: string[],
+  onApiKeys: (apiKeys: Record<string, PasskeySavedApiKeyInfo>) => void
+): () => void {
+  const validIds = Array.from(
+    new Set(rawKeyIds.map((k) => normalizePasskeyId(k)).filter((id) => isValidPasskeyId(id)))
+  );
+  if (validIds.length === 0) {
+    onApiKeys({});
+    return () => {};
+  }
+
+  const currentMap: Record<string, PasskeySavedApiKeyInfo> = {};
+  const unsubs = validIds.map((keyId) => {
+    const path = `passkey_api_keys/${keyId}`;
+    return onSnapshot(
+      doc(db, 'passkey_api_keys', keyId),
+      (snap) => {
+        if (snap.exists()) {
+          const data = snap.data() as Record<string, unknown>;
+          currentMap[keyId] = {
+            apiKey: typeof data.apiKey === 'string' ? data.apiKey.trim() : '',
+            updatedAtMs: typeof data.updatedAtMs === 'number' ? data.updatedAtMs : 0,
+            clearedByAdmin: Boolean(data.clearedByAdmin)
+          };
+        } else {
+          delete currentMap[keyId];
+        }
+        onApiKeys({ ...currentMap });
+      },
+      (error) => {
+        handleFirestoreError(error, OperationType.GET, path);
+      }
+    );
+  });
+
+  return () => {
+    unsubs.forEach((unsub) => unsub());
+  };
 }
 
 export async function fetchPasskeyApiKeyFromFirestore(
@@ -477,9 +560,10 @@ export async function fetchPasskeyApiKeyFromFirestore(
     if (!snap.exists()) return null;
     const data = snap.data() as Record<string, unknown>;
     const apiKey = typeof data.apiKey === 'string' ? data.apiKey.trim() : '';
-    if (apiKey.length < 16) return null;
+    const clearedByAdmin = Boolean(data.clearedByAdmin);
+    if (!clearedByAdmin && apiKey.length < 16) return null;
     const updatedAtMs = typeof data.updatedAtMs === 'number' ? data.updatedAtMs : 0;
-    return { apiKey, updatedAtMs };
+    return { apiKey, updatedAtMs, clearedByAdmin };
   } catch (error) {
     if (
       error instanceof Error &&
@@ -510,21 +594,31 @@ export async function savePasskeyApiKeyToFirestore(
     if (passkeySnap.exists()) {
       const pkData = passkeySnap.data() as Record<string, unknown>;
       const expiresAtMs = typeof pkData.expiresAtMs === 'number' ? pkData.expiresAtMs : 0;
-      if (Boolean(pkData.revoked) || Date.now() >= expiresAtMs) return false;
+      if (Boolean(pkData.revoked) || Boolean(pkData.deletedByAdmin) || Date.now() >= expiresAtMs) {
+        return false;
+      }
     } else if (keyId.length < 8) {
       return false;
     }
 
     const apiDocRef = doc(db, 'passkey_api_keys', keyId);
     const existingSnap = await getDocFromServer(apiDocRef);
+    const existingUpdatedAtMs =
+      existingSnap.exists() && typeof existingSnap.data()?.updatedAtMs === 'number'
+        ? (existingSnap.data().updatedAtMs as number)
+        : 0;
     const nowMs = Math.max(
       1_700_000_000_001,
-      Math.min(4_102_444_800_000, Math.round(updatedAtMs || Date.now()))
+      Math.min(
+        4_102_444_800_000,
+        Math.max(Math.round(updatedAtMs || Date.now()), existingUpdatedAtMs + 1)
+      )
     );
 
     if (existingSnap.exists()) {
       await updateDoc(apiDocRef, {
         apiKey: cleanApiKey,
+        clearedByAdmin: false,
         updatedAt: serverTimestamp(),
         updatedAtMs: nowMs
       });
@@ -532,6 +626,7 @@ export async function savePasskeyApiKeyToFirestore(
       await setDoc(apiDocRef, {
         passkeyId: keyId,
         apiKey: cleanApiKey,
+        clearedByAdmin: false,
         updatedAt: serverTimestamp(),
         updatedAtMs: nowMs
       });
@@ -552,6 +647,52 @@ export async function savePasskeyApiKeyToFirestore(
   }
 }
 
+export async function adminClearPasskeyApiKeyInFirestore(
+  rawPasskey: string,
+  onlyIfExists: boolean = false
+): Promise<boolean> {
+  const user = auth.currentUser;
+  if (!isAuthorizedAdminUser(user) || !user) return false;
+
+  const keyId = normalizePasskeyId(rawPasskey);
+  if (!isValidPasskeyId(keyId)) return false;
+  const path = `passkey_api_keys/${keyId}`;
+  const apiDocRef = doc(db, 'passkey_api_keys', keyId);
+
+  try {
+    const existingSnap = await getDocFromServer(apiDocRef);
+    if (onlyIfExists && !existingSnap.exists()) return true;
+    const existingUpdatedAtMs =
+      existingSnap.exists() && typeof existingSnap.data()?.updatedAtMs === 'number'
+        ? (existingSnap.data().updatedAtMs as number)
+        : 0;
+    const clearedAtMs = Math.max(
+      1_700_000_000_001,
+      Math.min(4_102_444_800_000, Math.max(Date.now(), existingUpdatedAtMs + 1000))
+    );
+
+    if (existingSnap.exists()) {
+      await updateDoc(apiDocRef, {
+        apiKey: '',
+        clearedByAdmin: true,
+        updatedAt: serverTimestamp(),
+        updatedAtMs: clearedAtMs
+      });
+    } else {
+      await setDoc(apiDocRef, {
+        passkeyId: keyId,
+        apiKey: '',
+        clearedByAdmin: true,
+        updatedAt: serverTimestamp(),
+        updatedAtMs: clearedAtMs
+      });
+    }
+    return true;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
 export async function deletePasskeyApiKeyFromFirestore(
   rawPasskey: string
 ): Promise<boolean> {
@@ -565,7 +706,9 @@ export async function deletePasskeyApiKeyFromFirestore(
       if (passkeySnap.exists()) {
         const pkData = passkeySnap.data() as Record<string, unknown>;
         const expiresAtMs = typeof pkData.expiresAtMs === 'number' ? pkData.expiresAtMs : 0;
-        if (Boolean(pkData.revoked) || Date.now() >= expiresAtMs) return false;
+        if (Boolean(pkData.revoked) || Boolean(pkData.deletedByAdmin) || Date.now() >= expiresAtMs) {
+          return false;
+        }
       } else if (keyId.length < 8) {
         return false;
       }

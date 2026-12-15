@@ -6,8 +6,8 @@
 3. **Strict Temporal Integrity**: `createdAt` and `updatedAt` must equal `request.time` on create; `createdAt` is immutable on update and `updatedAt == request.time`.
 4. **Zero-Enumeration Privacy**: `allow list` on `/passkeys` is restricted exclusively to verified administrators (`isAdmin()`), and `allow list` on `/passkey_claims` is strictly disabled (`allow list: if false;`). Clients and admins only inspect claims via exact known `passkeyId` `get` lookups.
 5. **No Client Admin Escalation**: `/admins/{uid}` cannot be created, updated, or deleted from any client SDK.
-6. **Single-Device One-Time Passkey Claim**: `/passkey_claims/{passkeyId}` enforces strict create-once semantics (`!exists(/passkey_claims/$(passkeyId))`, `allow update: if false;`), requires an active non-revoked unexpired parent passkey, and locks `claimedAt == request.time`. Only admins may delete a claim (e.g., on renewal or deletion).
-7. **Per-PassKey User API Key Storage**: `/passkey_api_keys/{passkeyId}` stores each user's own Gemini API key(s) strictly scoped to their PassKey (requiring an active non-revoked unexpired cloud passkey if present in `/passkeys`, or a >=8 char valid PassKey ID for signed/offline keys), with `allow list: if false` (no scraping), strict field/size checks (`16 <= apiKey.size() <= 512`), and server-verified `updatedAt == request.time`.
+6. **Single-Device One-Time Passkey Claim**: `/passkey_claims/{passkeyId}` enforces strict create-once semantics (`!exists(/passkey_claims/$(passkeyId))`, `allow update: if false;`), requires an active non-revoked non-deleted unexpired parent passkey, and locks `claimedAt == request.time`. Only admins may delete a claim (e.g., on renewal or deletion).
+7. **Per-PassKey User API Key Storage & Admin Revocation**: `/passkey_api_keys/{passkeyId}` stores each user's own Gemini API key(s) strictly scoped to their PassKey (requiring an active non-revoked non-deleted unexpired cloud passkey if present in `/passkeys`, or a >=8 char valid PassKey ID for offline keys), with `allow list: if false` (no scraping), strict field/size checks (`16 <= apiKey.size() <= 512` when active, or `clearedByAdmin == true && apiKey == ''` strictly limited to `isAdmin()`), and server-verified `updatedAt == request.time`.
 
 ## 2. The "Dirty Dozen" Attack Payloads (Expected: PERMISSION_DENIED)
 1. **Unauthenticated Create**: Unauthenticated user calls `setDoc(doc(db, 'passkeys', 'HACK-1234'), validPayload)`.
@@ -21,4 +21,5 @@
 9. **Value / Type Poisoning**: Admin updates `expiresAtMs` to a string `"never"` or `durationMs` to `10` (below 60000ms minimum).
 10. **ID Poisoning / DoW String**: Anyone performs `get` or `create` with a 200-char ID or invalid characters `../admin`.
 11. **Collection Enumeration / Scraping**: Unauthenticated user or non-admin calls `getDocs(collection(db, 'passkeys'))` (`list`).
-12. **Privilege Escalation**: Verified user creates `/admins/{uid}` with `{ uid, role: 'admin', createdAt: serverTimestamp() }`.
+12. **Privilege Escalation**: Verified user creates `/admins/{uid}` with `{ uid, role: 'admin', createdAt: serverTimestamp() }`, or a non-admin attempts to write `clearedByAdmin: true` on `/passkey_api_keys/{passkeyId}`.
+

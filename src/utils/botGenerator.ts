@@ -33,6 +33,7 @@ export function generateStandaloneBotCode(
   if (window.__TRADE_LENS_LOADED__) {
     var existing = document.getElementById('tl-root-host');
     if (existing) existing.style.display = 'block';
+    if (typeof window.__TRADE_LENS_SYNC__ === 'function') window.__TRADE_LENS_SYNC__();
     if (typeof window.__TRADE_LENS_OPEN__ === 'function') window.__TRADE_LENS_OPEN__();
     return;
   }
@@ -47,6 +48,7 @@ export function generateStandaloneBotCode(
   var USED_KEYS_KEY = 'tradelens_used_keys_v1';
   var API_KEY_STORAGE = 'tradelens_gemini_api_key_v1';
   var API_KEY_UPDATED_AT_STORAGE = 'tradelens_gemini_api_key_updated_at_v1';
+  var API_KEY_CLEARED_AT_STORAGE = 'tradelens_gemini_api_key_cleared_at_v1';
   var API_KEY_HISTORY_STORAGE = 'tradelens_gemini_api_key_history_v1';
   var TIMEFRAMES = ['5s', '10s', '15s', '20s', '30s', '1m'];
   var COUNTS = [1, 2, 3, 4, 5];
@@ -72,6 +74,7 @@ export function generateStandaloneBotCode(
     unlocked: false,
     activeKey: null,
     expiresAt: 0,
+    cloudBacked: false,
     expanded: false,
     talkMode: false,
     settingsMode: false,
@@ -295,6 +298,16 @@ export function generateStandaloneBotCode(
       localStorage.setItem(USED_KEYS_KEY, JSON.stringify(used));
     } catch (e) {}
   }
+  function unmarkKeyUsedLocally(rawKey) {
+    var docId = normalizePasskeyId(rawKey);
+    if (!docId) return;
+    try {
+      var used = loadUsedKeys();
+      delete used[docId];
+      delete used[(rawKey || '').trim().toUpperCase()];
+      localStorage.setItem(USED_KEYS_KEY, JSON.stringify(used));
+    } catch (e) {}
+  }
 
   function fetchFirestorePassKey(rawKey) {
     var docId = normalizePasskeyId(rawKey);
@@ -318,12 +331,13 @@ export function generateStandaloneBotCode(
           var f = (doc && doc.fields) || {};
           var keyStr = (f.key && f.key.stringValue) || docId;
           var revoked = Boolean(f.revoked && f.revoked.booleanValue);
+          var deletedByAdmin = Boolean(f.deletedByAdmin && f.deletedByAdmin.booleanValue);
           var expRaw = f.expiresAtMs && (f.expiresAtMs.integerValue || f.expiresAtMs.doubleValue);
           var expiresAt = expRaw ? Number(expRaw) : 0;
           if (!expiresAt) return { status: 'NOT_FOUND' };
           return {
             status: 'FOUND',
-            record: { key: keyStr, expiresAt: expiresAt, revoked: revoked }
+            record: { key: keyStr, expiresAt: expiresAt, revoked: revoked, deletedByAdmin: deletedByAdmin }
           };
         });
       })
@@ -433,14 +447,16 @@ export function generateStandaloneBotCode(
       FB_API_KEY;
     return fetch(url, { method: 'GET', cache: 'no-store' })
       .then(function (res) {
+        if (res.status === 404) return { notFound: true, apiKey: '', updatedAtMs: 0, clearedByAdmin: false };
         if (!res.ok) return null;
         return res.json().then(function (doc) {
           var f = (doc && doc.fields) || {};
           var apiKey = (f.apiKey && f.apiKey.stringValue) ? f.apiKey.stringValue.trim() : '';
-          if (!apiKey || apiKey.length < 16) return null;
+          var clearedByAdmin = Boolean(f.clearedByAdmin && f.clearedByAdmin.booleanValue);
+          if (!clearedByAdmin && (!apiKey || apiKey.length < 16)) return null;
           var updRaw = f.updatedAtMs && (f.updatedAtMs.integerValue || f.updatedAtMs.doubleValue);
           var updatedAtMs = updRaw ? Number(updRaw) : 0;
-          return { apiKey: apiKey, updatedAtMs: updatedAtMs };
+          return { notFound: false, apiKey: apiKey, updatedAtMs: updatedAtMs, clearedByAdmin: clearedByAdmin };
         });
       })
       .catch(function () {
@@ -476,6 +492,7 @@ export function generateStandaloneBotCode(
             fields: {
               passkeyId: { stringValue: docId },
               apiKey: { stringValue: cleanKey },
+              clearedByAdmin: { booleanValue: false },
               updatedAtMs: { integerValue: String(nowMs) }
             }
           },
@@ -545,11 +562,41 @@ export function generateStandaloneBotCode(
 
   function restoreSession() {
     try {
-      localStorage.removeItem(SESSION_KEY);
-    } catch (e) {}
-    state.unlocked = false;
-    state.activeKey = null;
-    state.expiresAt = 0;
+      var raw = localStorage.getItem(SESSION_KEY);
+      if (!raw) {
+        state.unlocked = false;
+        state.activeKey = null;
+        state.expiresAt = 0;
+        state.cloudBacked = false;
+        return;
+      }
+      var parsed = JSON.parse(raw);
+      if (
+        !parsed ||
+        !parsed.key ||
+        parsed.key === 'DIRECT-ACCESS' ||
+        typeof parsed.expiresAt !== 'number' ||
+        Date.now() >= parsed.expiresAt ||
+        (parsed.deviceId && parsed.deviceId !== MY_DEVICE_ID) ||
+        isKeyUsedLocally(parsed.key)
+      ) {
+        localStorage.removeItem(SESSION_KEY);
+        state.unlocked = false;
+        state.activeKey = null;
+        state.expiresAt = 0;
+        state.cloudBacked = false;
+        return;
+      }
+      state.unlocked = true;
+      state.activeKey = parsed.key;
+      state.expiresAt = parsed.expiresAt;
+      state.cloudBacked = Boolean(parsed.cloudBacked);
+    } catch (e) {
+      state.unlocked = false;
+      state.activeKey = null;
+      state.expiresAt = 0;
+      state.cloudBacked = false;
+    }
   }
 
   function isBtnVisible(el) {
@@ -910,16 +957,80 @@ export function generateStandaloneBotCode(
     }
   }
 
+  function loadLocalApiKeyClearedAt(passKey) {
+    var scope = getApiKeyStoragePrefix(passKey);
+    if (!scope) return 0;
+    try {
+      var n = Number(localStorage.getItem(API_KEY_CLEARED_AT_STORAGE + '::' + scope) || '0');
+      return isFinite(n) && n > 0 ? n : 0;
+    } catch (e) {
+      return 0;
+    }
+  }
+
+  function saveLocalApiKeyClearedAt(tsMs, passKey) {
+    var scope = getApiKeyStoragePrefix(passKey);
+    if (!scope) return;
+    try {
+      if (tsMs && tsMs > 0) {
+        localStorage.setItem(API_KEY_CLEARED_AT_STORAGE + '::' + scope, String(tsMs));
+      } else {
+        localStorage.removeItem(API_KEY_CLEARED_AT_STORAGE + '::' + scope);
+      }
+    } catch (e) {}
+  }
+
+  function clearScopedApiStorage(passKey, clearedAtMs) {
+    clearLegacyGlobalApiSlots();
+    var scope = getApiKeyStoragePrefix(passKey);
+    if (!scope) return;
+    try {
+      localStorage.removeItem(API_KEY_STORAGE + '::' + scope);
+      localStorage.removeItem(API_KEY_UPDATED_AT_STORAGE + '::' + scope);
+      localStorage.removeItem(API_KEY_HISTORY_STORAGE + '::' + scope);
+      if (clearedAtMs && clearedAtMs > 0) {
+        localStorage.setItem(API_KEY_CLEARED_AT_STORAGE + '::' + scope, String(clearedAtMs));
+      }
+    } catch (e) {}
+  }
+
   function syncUserApiKeyWithCloud(passKey) {
     var scope = getApiKeyStoragePrefix(passKey);
     if (!passKey || !scope) return;
     fetchFirestoreUserApiKey(passKey).then(function (cloudInfo) {
+      if (!cloudInfo) return;
       if (getApiKeyStoragePrefix(state.activeKey) !== scope) return;
       var localKey = '';
       try { localKey = (localStorage.getItem(API_KEY_STORAGE + '::' + scope) || '').trim(); } catch (e) {}
       var localUpdatedAt = loadLocalApiKeyUpdatedAt(scope);
-      if (cloudInfo && cloudInfo.apiKey && (!localKey || cloudInfo.updatedAtMs > localUpdatedAt)) {
+      var clearedAckAt = loadLocalApiKeyClearedAt(scope);
+
+      if (!cloudInfo.notFound && (cloudInfo.clearedByAdmin || !cloudInfo.apiKey)) {
+        var cloudTs = cloudInfo.updatedAtMs || Date.now();
+        if (cloudTs > clearedAckAt && cloudTs >= localUpdatedAt) {
+          clearScopedApiStorage(scope, cloudTs);
+          state.apiKey = '';
+          state.apiKeyInput = '';
+          state.apiKeyHistory = [];
+          state.apiKeyDone = false;
+          state.apiKeyEditing = true;
+          state.talkMode = false;
+          state.settingsMode = false;
+          state.scanning = false;
+          state.expanded = true;
+          if (typeof muteTalkSession === 'function') {
+            muteTalkSession(false);
+          }
+          state.apiKeyError = 'অ্যাডমিন প্যানেল থেকে আপনার API Key রিমুভ করা হয়েছে। নতুন Gemini API Key দিন।';
+          speakBn('অ্যাডমিন প্যানেল থেকে আপনার এপিআই কী রিমুভ করা হয়েছে। নতুন এপিআই কী দিন।');
+          renderPanel();
+        }
+        return;
+      }
+
+      if (!cloudInfo.notFound && cloudInfo.apiKey && (!localKey || cloudInfo.updatedAtMs > localUpdatedAt)) {
         saveLocalApiKeyWithTs(cloudInfo.apiKey, cloudInfo.updatedAtMs || Date.now(), scope);
+        saveLocalApiKeyClearedAt(0, scope);
         state.apiKey = cloudInfo.apiKey;
         state.apiKeyInput = cloudInfo.apiKey;
         upsertApiKeyHistoryEntry(cloudInfo.apiKey, scope);
@@ -927,8 +1038,13 @@ export function generateStandaloneBotCode(
         state.apiKeyEditing = false;
         state.apiKeyError = '';
         renderPanel();
-      } else if (localKey && (!cloudInfo || localUpdatedAt > cloudInfo.updatedAtMs)) {
-        saveFirestoreUserApiKey(passKey, localKey, localUpdatedAt || Date.now());
+      } else if (
+        localKey &&
+        (cloudInfo.notFound || (!cloudInfo.clearedByAdmin && localUpdatedAt > cloudInfo.updatedAtMs))
+      ) {
+        if (localUpdatedAt > clearedAckAt) {
+          saveFirestoreUserApiKey(passKey, localKey, localUpdatedAt || Date.now());
+        }
       }
     });
   }
@@ -936,11 +1052,10 @@ export function generateStandaloneBotCode(
   restoreSession();
   if (state.unlocked && state.activeKey) {
     restoreApiKey(state.activeKey);
-    syncUserApiKeyWithCloud(state.activeKey);
   } else {
     restoreApiKey('');
   }
-  state.expanded = !state.unlocked;
+  state.expanded = !state.unlocked || !state.apiKeyDone;
 
   var TALK_API_URL = '${appOrigin}/api/trading-talk';
   var ANALYZE_API_URL = '${appOrigin}/api/trade-analyze';
@@ -1030,8 +1145,10 @@ export function generateStandaloneBotCode(
     if (state.apiKeyVerifying) return;
 
     function commitApiKey() {
-      var savedAtMs = Date.now();
+      var prevCleared = loadLocalApiKeyClearedAt(state.activeKey);
+      var savedAtMs = Math.max(Date.now(), prevCleared + 1000);
       saveLocalApiKeyWithTs(trimmed, savedAtMs, state.activeKey);
+      saveLocalApiKeyClearedAt(0, state.activeKey);
       state.apiKey = trimmed;
       state.apiKeyInput = trimmed;
       upsertApiKeyHistoryEntry(trimmed, state.activeKey);
@@ -2930,16 +3047,22 @@ export function generateStandaloneBotCode(
     }
   }
 
-  function finishUnlock(keyStr, expiresAt) {
+  function finishUnlock(keyStr, expiresAt, isCloudBacked) {
     state.verifying = false;
     state.errorMsg = '';
     state.unlocked = true;
     state.activeKey = keyStr;
     state.expiresAt = expiresAt;
+    state.cloudBacked = Boolean(isCloudBacked);
     markKeyUsedLocally(keyStr, MY_DEVICE_ID);
     localStorage.setItem(
       SESSION_KEY,
-      JSON.stringify({ key: keyStr, expiresAt: expiresAt, deviceId: MY_DEVICE_ID })
+      JSON.stringify({
+        key: keyStr,
+        expiresAt: expiresAt,
+        deviceId: MY_DEVICE_ID,
+        cloudBacked: Boolean(isCloudBacked)
+      })
     );
     playFx(587, 1046, 0.14);
     speakBn('পাস কী সফলভাবে যাচাই হয়েছে। এই ডিভাইসের জন্য ট্রেড লেন্স আনলক করা হয়েছে।');
@@ -2982,6 +3105,13 @@ export function generateStandaloneBotCode(
 
       if (cloudRes && cloudRes.status === 'FOUND') {
         var rec = cloudRes.record;
+        if (rec.deletedByAdmin) {
+          state.verifying = false;
+          state.errorMsg = 'অ্যাডমিন প্যানেল থেকে এই পাস কী-টি রিমুভ করা হয়েছে। নতুন পাস কী দিন।';
+          playFx(240, 160, 0.12);
+          renderPanel();
+          return;
+        }
         if (rec.revoked) {
           state.verifying = false;
           state.errorMsg = 'অ্যাডমিন কর্তৃক এই পাস কী-টি বাতিল (Revoked) করা হয়েছে।';
@@ -2997,7 +3127,7 @@ export function generateStandaloneBotCode(
           return;
         }
         if (claimRes && claimRes.status === 'CLAIMED' && claimRes.deviceId === MY_DEVICE_ID) {
-          finishUnlock(rec.key, rec.expiresAt);
+          finishUnlock(rec.key, rec.expiresAt, true);
           return;
         }
         claimFirestorePassKey(rec.key).then(function (claimStatus) {
@@ -3009,7 +3139,7 @@ export function generateStandaloneBotCode(
             renderPanel();
             return;
           }
-          finishUnlock(rec.key, rec.expiresAt);
+          finishUnlock(rec.key, rec.expiresAt, true);
         });
         return;
       }
@@ -4036,65 +4166,132 @@ export function generateStandaloneBotCode(
       });
   }
 
+  function lockWidgetWithNotice(errText, voiceText, clearApiStorageToo) {
+    var oldKey = state.activeKey;
+    muteTalkSession(false);
+    state.talkMode = false;
+    state.settingsMode = false;
+    state.scanning = false;
+    state.unlocked = false;
+    state.activeKey = null;
+    state.expiresAt = 0;
+    state.cloudBacked = false;
+    if (clearApiStorageToo && oldKey) {
+      clearScopedApiStorage(oldKey, 0);
+      unmarkKeyUsedLocally(oldKey);
+    }
+    restoreApiKey('');
+    state.errorMsg = errText;
+    state.expanded = true;
+    try { localStorage.removeItem(SESSION_KEY); } catch (e) {}
+    speakBn(voiceText);
+    renderPanel();
+  }
+
+  function hasLocalFallbackKey(rawKey) {
+    if (!rawKey) return false;
+    if (verifySignedPassKey(rawKey)) return true;
+    var up = rawKey.toUpperCase();
+    for (var i = 0; i < PASSKEYS.length; i++) {
+      if (PASSKEYS[i].key === rawKey || PASSKEYS[i].key.toUpperCase() === up) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  function syncCloudStateNow() {
+    if (!state.unlocked || !state.activeKey) return;
+    var checkingKey = state.activeKey;
+    syncUserApiKeyWithCloud(checkingKey);
+    Promise.all([
+      fetchFirestorePassKey(checkingKey),
+      fetchFirestoreClaim(checkingKey)
+    ]).then(function (resArr) {
+      if (!state.unlocked || state.activeKey !== checkingKey) return;
+      var cloudRes = resArr[0];
+      var claimRes = resArr[1];
+      if (claimRes && claimRes.status === 'CLAIMED' && claimRes.deviceId !== MY_DEVICE_ID) {
+        lockWidgetWithNotice(
+          'এই পাস কী-টি অন্য ডিভাইসে ব্যবহৃত হওয়ায় লক করা হয়েছে।',
+          'অন্য ডিভাইসে ব্যবহৃত হওয়ায় সিস্টেম লক করা হয়েছে।',
+          false
+        );
+        return;
+      }
+      if (cloudRes && cloudRes.status === 'FOUND') {
+        if (!state.cloudBacked) {
+          state.cloudBacked = true;
+          try {
+            localStorage.setItem(
+              SESSION_KEY,
+              JSON.stringify({
+                key: state.activeKey,
+                expiresAt: state.expiresAt,
+                deviceId: MY_DEVICE_ID,
+                cloudBacked: true
+              })
+            );
+          } catch (e) {}
+        }
+        if (cloudRes.record.deletedByAdmin) {
+          lockWidgetWithNotice(
+            'অ্যাডমিন প্যানেল থেকে এই পাস কী-টি রিমুভ করা হয়েছে। নতুন পাস কী দিন।',
+            'অ্যাডমিন প্যানেল থেকে আপনার পাস কী রিমুভ করা হয়েছে। নতুন পাস কী দিন।',
+            true
+          );
+        } else if (cloudRes.record.revoked || Date.now() >= cloudRes.record.expiresAt) {
+          lockWidgetWithNotice(
+            cloudRes.record.revoked
+              ? 'অ্যাডমিন কর্তৃক পাস কী বাতিল করা হয়েছে।'
+              : 'পাস কী-এর মেয়াদ শেষ হয়ে গেছে।',
+            'আপনার পাস কী বাতিল বা মেয়াদোত্তীর্ণ হয়েছে। সিস্টেম লক করা হয়েছে।',
+            false
+          );
+        } else if (cloudRes.record.expiresAt !== state.expiresAt) {
+          state.expiresAt = cloudRes.record.expiresAt;
+          try {
+            localStorage.setItem(
+              SESSION_KEY,
+              JSON.stringify({
+                key: state.activeKey,
+                expiresAt: state.expiresAt,
+                deviceId: MY_DEVICE_ID,
+                cloudBacked: true
+              })
+            );
+          } catch (e) {}
+        }
+      } else if (cloudRes && cloudRes.status === 'NOT_FOUND') {
+        if (state.cloudBacked || !hasLocalFallbackKey(checkingKey)) {
+          lockWidgetWithNotice(
+            'অ্যাডমিন প্যানেল থেকে এই পাস কী-টি রিমুভ করা হয়েছে। নতুন পাস কী দিন।',
+            'অ্যাডমিন প্যানেল থেকে আপনার পাস কী রিমুভ করা হয়েছে। নতুন পাস কী দিন।',
+            true
+          );
+        }
+      }
+    });
+  }
+
+  window.__TRADE_LENS_SYNC__ = syncCloudStateNow;
+  if (state.unlocked && state.activeKey) {
+    syncCloudStateNow();
+  }
+
   var tickCount = 0;
   setInterval(function () {
     tickCount += 1;
     if (state.unlocked && Date.now() >= state.expiresAt) {
-      muteTalkSession(false);
-      state.talkMode = false;
-      state.unlocked = false;
-      state.activeKey = null;
-      state.expiresAt = 0;
-      restoreApiKey('');
-      state.errorMsg = 'পাস কী-এর মেয়াদ শেষ হয়ে গেছে — অটো লক হয়েছে।';
-      localStorage.removeItem(SESSION_KEY);
-      speakBn('আপনার পাস কী-এর মেয়াদ শেষ হয়ে গেছে। সিস্টেম লক করা হয়েছে।');
-      renderPanel();
+      lockWidgetWithNotice(
+        'পাস কী-এর মেয়াদ শেষ হয়ে গেছে — অটো লক হয়েছে।',
+        'আপনার পাস কী-এর মেয়াদ শেষ হয়ে গেছে। সিস্টেম লক করা হয়েছে।',
+        false
+      );
       return;
     }
     if (state.unlocked && state.activeKey && tickCount % 15 === 0) {
-      Promise.all([
-        fetchFirestorePassKey(state.activeKey),
-        fetchFirestoreClaim(state.activeKey)
-      ]).then(function (resArr) {
-        var cloudRes = resArr[0];
-        var claimRes = resArr[1];
-        if (claimRes && claimRes.status === 'CLAIMED' && claimRes.deviceId !== MY_DEVICE_ID) {
-          muteTalkSession(false);
-          state.talkMode = false;
-          state.unlocked = false;
-          state.activeKey = null;
-          state.expiresAt = 0;
-          restoreApiKey('');
-          state.errorMsg = 'এই পাস কী-টি অন্য ডিভাইসে ব্যবহৃত হওয়ায় লক করা হয়েছে।';
-          localStorage.removeItem(SESSION_KEY);
-          speakBn('অন্য ডিভাইসে ব্যবহৃত হওয়ায় সিস্টেম লক করা হয়েছে।');
-          renderPanel();
-          return;
-        }
-        if (cloudRes && cloudRes.status === 'FOUND') {
-          if (cloudRes.record.revoked || Date.now() >= cloudRes.record.expiresAt) {
-            muteTalkSession(false);
-            state.talkMode = false;
-            state.unlocked = false;
-            state.activeKey = null;
-            state.expiresAt = 0;
-            restoreApiKey('');
-            state.errorMsg = cloudRes.record.revoked
-              ? 'অ্যাডমিন কর্তৃক পাস কী বাতিল করা হয়েছে।'
-              : 'পাস কী-এর মেয়াদ শেষ হয়ে গেছে।';
-            localStorage.removeItem(SESSION_KEY);
-            speakBn('আপনার পাস কী বাতিল বা মেয়াদোত্তীর্ণ হয়েছে। সিস্টেম লক করা হয়েছে।');
-            renderPanel();
-          } else if (cloudRes.record.expiresAt !== state.expiresAt) {
-            state.expiresAt = cloudRes.record.expiresAt;
-            localStorage.setItem(
-              SESSION_KEY,
-              JSON.stringify({ key: state.activeKey, expiresAt: state.expiresAt, deviceId: MY_DEVICE_ID })
-            );
-          }
-        }
-      });
+      syncCloudStateNow();
     }
     if (state.cooldown > 0) {
       state.cooldown -= 1;
@@ -4122,6 +4319,9 @@ export function generateStandaloneBotCode(
   window.__TRADE_LENS_OPEN__ = function () {
     playStartupChime();
     state.expanded = !state.expanded;
+    if (state.unlocked && state.activeKey) {
+      syncCloudStateNow();
+    }
     renderPanel();
   };
 

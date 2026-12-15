@@ -46,6 +46,10 @@
           "type": "boolean",
           "description": "Whether the key was manually revoked by an administrator."
         },
+        "deletedByAdmin": {
+          "type": "boolean",
+          "description": "Whether the key was removed/deleted from the Admin Panel so all active or offline sessions remain locked out."
+        },
         "createdByUid": {
           "type": "string",
           "description": "Firebase UID of the verified administrator who issued the key.",
@@ -141,9 +145,13 @@
         },
         "apiKey": {
           "type": "string",
-          "description": "User-supplied Gemini API key(s) stored for this passkey.",
-          "minLength": 16,
+          "description": "User-supplied Gemini API key(s) stored for this passkey, or empty string when revoked/cleared by Admin.",
+          "minLength": 0,
           "maxLength": 512
+        },
+        "clearedByAdmin": {
+          "type": "boolean",
+          "description": "True when an administrator removed this API key so connected devices clear local copies and re-prompt."
         },
         "updatedAt": {
           "type": "string",
@@ -152,7 +160,7 @@
         },
         "updatedAtMs": {
           "type": "integer",
-          "description": "Client epoch millisecond timestamp when saved."
+          "description": "Client epoch millisecond timestamp when saved or cleared."
         }
       },
       "required": ["passkeyId", "apiKey", "updatedAt", "updatedAtMs"]

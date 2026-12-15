@@ -22,18 +22,22 @@ import {
   TradeExecutionRecord
 } from './types/trading';
 import {
+  clearScopedApiKeyStorage,
   formatClientErrorMessage,
   formatKeyTails,
   loadActiveApiKey,
+  loadActiveApiKeyClearedAt,
   loadActiveApiKeyUpdatedAt,
   loadApiKeyHistory,
   removeApiKeyFromHistory,
   saveActiveApiKey,
+  saveActiveApiKeyClearedAt,
   upsertApiKeyHistory
 } from './utils/apiKeyHistory';
 import { User } from 'firebase/auth';
 import {
   ADMIN_BOOTSTRAP_EMAIL,
+  adminClearPasskeyApiKeyInFirestore,
   checkPassKeyClaimInFirestore,
   claimPassKeyInFirestore,
   deletePasskeyApiKeyFromFirestore,
@@ -43,6 +47,7 @@ import {
   isValidPasskeyId,
   normalizePasskeyId,
   PassKeyClaimInfo,
+  PasskeySavedApiKeyInfo,
   renewPassKeyInFirestore,
   revokePassKeyInFirestore,
   savePasskeyApiKeyToFirestore,
@@ -51,6 +56,7 @@ import {
   signOutAdminGoogle,
   subscribeAdminPassKeys,
   subscribeAuthState,
+  subscribePasskeyApiKeysByIds,
   subscribePasskeyClaimsByIds,
   verifyPassKeyInFirestore
 } from './firebase';
@@ -59,6 +65,7 @@ import {
   getOrCreateDeviceId,
   getPassKeyStatus,
   isPasskeyUsedLocally,
+  loadActiveSession,
   loadAdminSettings,
   loadPassKeys,
   loadTradeHistory,
@@ -175,10 +182,27 @@ export default function App() {
   const [nowMs, setNowMs] = useState<number>(() => Date.now());
 
   // Persisted PassKeys, Session, Admin Settings, Trades
+  const [deviceId] = useState<string>(() => getOrCreateDeviceId());
   const [passKeys, setPassKeys] = useState<PassKeyRecord[]>(() => loadPassKeys());
   const [session, setSession] = useState<ActiveSession | null>(() => {
-    saveActiveSession(null);
-    return null;
+    const saved = loadActiveSession();
+    if (!saved || saved.passKey === 'DIRECT-ACCESS' || Date.now() >= saved.expiresAt) {
+      saveActiveSession(null);
+      return null;
+    }
+    const devId = getOrCreateDeviceId();
+    if (isPasskeyUsedLocally(saved.passKey, devId)) {
+      saveActiveSession(null);
+      return null;
+    }
+    const matched = loadPassKeys().find(
+      (k) => k.key === saved.passKey || k.key.toUpperCase() === saved.passKey.toUpperCase()
+    );
+    if (matched && getPassKeyStatus(matched, Date.now()) !== 'ACTIVE') {
+      saveActiveSession(null);
+      return null;
+    }
+    return saved;
   });
   const [adminSettings, setAdminSettings] = useState<AdminSettings>(() => loadAdminSettings());
   const [trades, setTrades] = useState<TradeExecutionRecord[]>(() => loadTradeHistory());
@@ -189,7 +213,7 @@ export default function App() {
   const [cloudAuthLoading, setCloudAuthLoading] = useState(false);
   const [cloudAuthError, setCloudAuthError] = useState<string | null>(null);
   const [passkeyClaims, setPasskeyClaims] = useState<Record<string, PassKeyClaimInfo>>({});
-  const [deviceId] = useState<string>(() => getOrCreateDeviceId());
+  const [passkeyApiKeys, setPasskeyApiKeys] = useState<Record<string, PasskeySavedApiKeyInfo>>({});
   const cloudSyncActive = isAuthorizedAdminUser(cloudUser);
 
   // Lock & Error Feedback
@@ -289,14 +313,17 @@ export default function App() {
   // Subscribe to Firestore passkeys & single-device claims when authorized admin is connected
   useEffect(() => {
     if (!cloudSyncActive || !cloudUser?.uid) return;
-    const unsubKeys = subscribeAdminPassKeys(cloudUser.uid, (cloudKeys) => {
+    const unsubKeys = subscribeAdminPassKeys(cloudUser.uid, (cloudKeys, deletedIds) => {
       setPassKeys((prev) => {
         const cloudKeySet = new Set(cloudKeys.map((k) => normalizePasskeyId(k.key)));
-        const localOnly = prev.filter(
-          (k) =>
-            (k.id.startsWith('seed-') || !cloudKeySet.has(normalizePasskeyId(k.key))) &&
+        const localOnly = prev.filter((k) => {
+          const nid = normalizePasskeyId(k.key);
+          if (deletedIds && deletedIds.has(nid)) return false;
+          return (
+            (k.id.startsWith('seed-') || !cloudKeySet.has(nid)) &&
             !cloudKeys.some((c) => c.key.toUpperCase() === k.key.toUpperCase())
-        );
+          );
+        });
         return [...cloudKeys, ...localOnly];
       });
     });
@@ -314,26 +341,33 @@ export default function App() {
     return Array.from(unique).sort().join(',');
   }, [passKeys]);
 
-  // Subscribe to per-key single-device claims via exact-ID document get listeners (zero collection list queries)
+  // Subscribe to per-key single-device claims & saved user API keys via exact-ID document listeners
   useEffect(() => {
     if (!cloudSyncActive || !cloudUser?.uid) return;
     const keyIds = validPassKeySignature ? validPassKeySignature.split(',').slice(0, 40) : [];
     const unsubClaims = subscribePasskeyClaimsByIds(keyIds, (claims) => {
       setPasskeyClaims(claims);
     });
+    const unsubApiKeys = subscribePasskeyApiKeysByIds(keyIds, (apiKeysMap) => {
+      setPasskeyApiKeys(apiKeysMap);
+    });
     return () => {
       unsubClaims();
+      unsubApiKeys();
     };
   }, [cloudSyncActive, cloudUser?.uid, validPassKeySignature]);
 
-  // Periodic 15s cloud revocation/expiry/device-claim check for active passkey session
+  // Periodic 15s + startup cloud revocation/deletion/expiry/device-claim check for active passkey session
   useEffect(() => {
     if (!session) return;
+    let cancelled = false;
     const checkCloud = async () => {
-      const [cloudRec, claimInfo] = await Promise.all([
+      const [cloudRes, claimInfo] = await Promise.all([
         verifyPassKeyInFirestore(session.passKey),
         checkPassKeyClaimInFirestore(session.passKey)
       ]);
+      if (cancelled) return;
+
       if (claimInfo && claimInfo.deviceId !== deviceId) {
         saveActiveSession(null);
         setSession(null);
@@ -344,38 +378,87 @@ export default function App() {
         speakBengali(BN_VOICE_MESSAGES.expiredLock, adminSettings.voiceEnabled);
         return;
       }
-      if (!cloudRec) return;
-      if (cloudRec.revoked || Date.now() >= cloudRec.expiresAt) {
-        saveActiveSession(null);
-        setSession(null);
-        setIsScanning(false);
-        setActiveSignal(null);
-        setSelectedTradeCount(null);
-        setExpiredReason(true);
-        speakBengali(BN_VOICE_MESSAGES.expiredLock, adminSettings.voiceEnabled);
-      } else if (cloudRec.expiresAt !== session.expiresAt) {
-        const synced: ActiveSession = {
-          passKey: cloudRec.key,
-          unlockedAt: session.unlockedAt,
-          expiresAt: cloudRec.expiresAt
-        };
-        saveActiveSession(synced);
-        setSession(synced);
+
+      if (cloudRes.status === 'FOUND' && cloudRes.record) {
+        const rec = cloudRes.record;
+        if (rec.deletedByAdmin || rec.revoked || Date.now() >= rec.expiresAt) {
+          saveActiveSession(null);
+          if (rec.deletedByAdmin) {
+            clearScopedApiKeyStorage(session.passKey);
+            unmarkPasskeyUsedLocally(session.passKey);
+            setConfirmedApiKey('');
+            setApiKeyHistory([]);
+            setExpiredReason(false);
+            setLockError(
+              lang === 'bn'
+                ? 'অ্যাডমিন প্যানেল থেকে এই পাস কী-টি রিমুভ করা হয়েছে। নতুন পাস কী দিন।'
+                : 'This pass key was removed by Admin. Enter a new pass key.'
+            );
+          } else {
+            setExpiredReason(true);
+          }
+          setSession(null);
+          setIsScanning(false);
+          setActiveSignal(null);
+          setSelectedTradeCount(null);
+          speakBengali(BN_VOICE_MESSAGES.expiredLock, adminSettings.voiceEnabled);
+        } else if (rec.expiresAt !== session.expiresAt || !session.cloudBacked) {
+          const synced: ActiveSession = {
+            passKey: rec.key,
+            unlockedAt: session.unlockedAt,
+            expiresAt: rec.expiresAt,
+            cloudBacked: true
+          };
+          saveActiveSession(synced);
+          setSession(synced);
+        }
+      } else if (cloudRes.status === 'NOT_FOUND') {
+        const hasLocalSigned = Boolean(verifySignedPassKey(session.passKey));
+        const hasLocalRecord = passKeys.some(
+          (k) =>
+            (k.key === session.passKey || k.key.toUpperCase() === session.passKey.toUpperCase()) &&
+            !k.deletedByAdmin &&
+            !k.revoked
+        );
+        if (session.cloudBacked || (!hasLocalSigned && !hasLocalRecord)) {
+          saveActiveSession(null);
+          clearScopedApiKeyStorage(session.passKey);
+          unmarkPasskeyUsedLocally(session.passKey);
+          setConfirmedApiKey('');
+          setApiKeyHistory([]);
+          setSession(null);
+          setIsScanning(false);
+          setActiveSignal(null);
+          setSelectedTradeCount(null);
+          setExpiredReason(false);
+          setLockError(
+            lang === 'bn'
+              ? 'অ্যাডমিন প্যানেল থেকে এই পাস কী-টি রিমুভ করা হয়েছে। নতুন পাস কী দিন।'
+              : 'This pass key was removed by Admin. Enter a new pass key.'
+          );
+          speakBengali(BN_VOICE_MESSAGES.expiredLock, adminSettings.voiceEnabled);
+        }
       }
     };
     void checkCloud();
     const timer = window.setInterval(checkCloud, 15000);
-    return () => window.clearInterval(timer);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
   }, [
     session?.passKey,
     session?.unlockedAt,
     session?.expiresAt,
+    session?.cloudBacked,
+    passKeys,
     deviceId,
+    lang,
     t.alreadyUsedPasskeyErr,
     adminSettings.voiceEnabled
   ]);
 
-  // Sync user's own Gemini API key strictly with their active PassKey (never share across PassKeys)
+  // Sync user's own Gemini API key strictly with their active PassKey (startup + live 15s check for Admin removals)
   useEffect(() => {
     const passKey = session?.passKey;
     if (!passKey) {
@@ -386,30 +469,65 @@ export default function App() {
     }
     let cancelled = false;
 
-    const localKey = loadActiveApiKey(passKey);
-    const localUpdatedAt = loadActiveApiKeyUpdatedAt(passKey);
-    setConfirmedApiKey(localKey);
-    setApiKeyHistory(loadApiKeyHistory(localKey, passKey));
+    const initialLocalKey = loadActiveApiKey(passKey);
+    setConfirmedApiKey(initialLocalKey);
+    setApiKeyHistory(loadApiKeyHistory(initialLocalKey, passKey));
     setApiKeyError(null);
 
     const syncApiKeyWithCloud = async () => {
       const cloudInfo = await fetchPasskeyApiKeyFromFirestore(passKey).catch(() => null);
       if (cancelled) return;
 
-      if (cloudInfo?.apiKey && (!localKey || cloudInfo.updatedAtMs > localUpdatedAt)) {
+      const currentLocalKey = loadActiveApiKey(passKey);
+      const currentLocalUpdatedAt = loadActiveApiKeyUpdatedAt(passKey);
+      const clearedAckAt = loadActiveApiKeyClearedAt(passKey);
+
+      if (cloudInfo && (cloudInfo.clearedByAdmin || !cloudInfo.apiKey)) {
+        const cloudTs = cloudInfo.updatedAtMs || Date.now();
+        if (cloudTs > clearedAckAt && cloudTs >= currentLocalUpdatedAt) {
+          clearScopedApiKeyStorage(passKey, cloudTs);
+          setConfirmedApiKey('');
+          setApiKeyHistory([]);
+          setIsScanning(false);
+          setActiveSignal(null);
+          talkMutedRef.current = true;
+          setTalkActive(false);
+          setTalkMuted(true);
+          setTalkSecondsLeft(0);
+          setMicArmSeq(0);
+          stopSpeaking();
+          setApiKeyError(
+            lang === 'bn'
+              ? 'অ্যাডমিন প্যানেল থেকে আপনার API Key রিমুভ করা হয়েছে। নতুন Gemini API Key দিন।'
+              : 'Your Gemini API Key was removed by Admin. Enter a new API Key.'
+          );
+        }
+        return;
+      }
+
+      if (cloudInfo?.apiKey && (!currentLocalKey || cloudInfo.updatedAtMs > currentLocalUpdatedAt)) {
         saveActiveApiKey(cloudInfo.apiKey, cloudInfo.updatedAtMs || Date.now(), passKey);
+        saveActiveApiKeyClearedAt(0, passKey);
         setConfirmedApiKey(cloudInfo.apiKey);
         setApiKeyHistory((prev) => upsertApiKeyHistory(prev, cloudInfo.apiKey, passKey));
-      } else if (localKey && (!cloudInfo || localUpdatedAt > cloudInfo.updatedAtMs)) {
-        void savePasskeyApiKeyToFirestore(passKey, localKey, localUpdatedAt || Date.now()).catch(() => {});
+        setApiKeyError(null);
+      } else if (
+        currentLocalKey &&
+        (!cloudInfo || (!cloudInfo.clearedByAdmin && currentLocalUpdatedAt > cloudInfo.updatedAtMs))
+      ) {
+        if (currentLocalUpdatedAt > clearedAckAt) {
+          void savePasskeyApiKeyToFirestore(passKey, currentLocalKey, currentLocalUpdatedAt || Date.now()).catch(() => {});
+        }
       }
     };
 
     void syncApiKeyWithCloud();
+    const apiSyncTimer = window.setInterval(syncApiKeyWithCloud, 15000);
     return () => {
       cancelled = true;
+      window.clearInterval(apiSyncTimer);
     };
-  }, [session?.passKey]);
+  }, [session?.passKey, lang]);
 
   // Continuous 1-Second Interval: Passkey Expiry Auto-Lock + 5s Cooldown Countdown
   useEffect(() => {
@@ -475,8 +593,9 @@ export default function App() {
       try {
         let unlockedKey = '';
         let unlockedExpiresAt = 0;
+        let isCloudBacked = false;
 
-        const [cloudRec, existingClaim] = await Promise.all([
+        const [cloudRes, existingClaim] = await Promise.all([
           verifyPassKeyInFirestore(trimmed),
           checkPassKeyClaimInFirestore(trimmed)
         ]);
@@ -487,7 +606,16 @@ export default function App() {
           return;
         }
 
-        if (cloudRec) {
+        if (cloudRes.status === 'FOUND' && cloudRes.record) {
+          const cloudRec = cloudRes.record;
+          if (cloudRec.deletedByAdmin) {
+            setLockError(
+              lang === 'bn'
+                ? 'অ্যাডমিন প্যানেল থেকে এই পাস কী-টি রিমুভ করা হয়েছে। নতুন পাস কী দিন।'
+                : 'This pass key was removed by Admin.'
+            );
+            return;
+          }
           if (cloudRec.revoked) {
             setLockError(t.revokedPasskeyErr);
             return;
@@ -506,6 +634,7 @@ export default function App() {
           }
           unlockedKey = cloudRec.key;
           unlockedExpiresAt = cloudRec.expiresAt;
+          isCloudBacked = true;
         } else {
           const match = passKeys.find(
             (k) => k.key === trimmed || k.key.toUpperCase() === trimmed.toUpperCase()
@@ -542,7 +671,8 @@ export default function App() {
         const nextSession: ActiveSession = {
           passKey: unlockedKey,
           unlockedAt: Date.now(),
-          expiresAt: unlockedExpiresAt
+          expiresAt: unlockedExpiresAt,
+          cloudBacked: isCloudBacked
         };
         saveActiveSession(nextSession);
         setSession(nextSession);
@@ -554,7 +684,7 @@ export default function App() {
         setIsVerifyingKey(false);
       }
     },
-    [passKeys, deviceId, t, adminSettings.voiceEnabled, soundEnabled]
+    [passKeys, deviceId, lang, t, adminSettings.voiceEnabled, soundEnabled]
   );
 
   const handleLockSession = useCallback(() => {
@@ -692,8 +822,10 @@ export default function App() {
           throw new Error(data.error || `[HTTP ${res.status}] Gemini API Key verification failed.`);
         }
 
-        const savedAtMs = Date.now();
+        const prevClearedAt = loadActiveApiKeyClearedAt(session?.passKey);
+        const savedAtMs = Math.max(Date.now(), prevClearedAt + 1000);
         saveActiveApiKey(trimmed, savedAtMs, session?.passKey);
+        saveActiveApiKeyClearedAt(0, session?.passKey);
         setConfirmedApiKey(trimmed);
         setApiKeyHistory((prev) => upsertApiKeyHistory(prev, trimmed, session?.passKey));
         if (session?.passKey) {
@@ -1943,10 +2075,61 @@ export default function App() {
 
   const handleDeletePassKey = (id: string) => {
     const target = passKeys.find((k) => k.id === id);
-    if (target) unmarkPasskeyUsedLocally(target.key);
+    if (target) {
+      unmarkPasskeyUsedLocally(target.key);
+      clearScopedApiKeyStorage(target.key);
+    }
     setPassKeys((prev) => prev.filter((item) => item.id !== id));
+    if (
+      target &&
+      session &&
+      normalizePasskeyId(session.passKey) === normalizePasskeyId(target.key)
+    ) {
+      saveActiveSession(null);
+      setSession(null);
+      setConfirmedApiKey('');
+      setApiKeyHistory([]);
+      setIsScanning(false);
+      setActiveSignal(null);
+      setSelectedTradeCount(null);
+      setExpiredReason(false);
+      setLockError(
+        lang === 'bn'
+          ? 'অ্যাডমিন প্যানেল থেকে এই পাস কী-টি রিমুভ করা হয়েছে। নতুন পাস কী দিন।'
+          : 'This pass key was removed by Admin. Enter a new pass key.'
+      );
+      muteTalkSessionInternal(false);
+    }
     if (cloudSyncActive && target) {
       void deletePassKeyFromFirestore(target.key);
+    }
+  };
+
+  const handleRemovePasskeyApiKey = (passKeyStr: string) => {
+    const keyId = normalizePasskeyId(passKeyStr);
+    if (!keyId) return;
+    const clearTs = Date.now();
+    setPasskeyApiKeys((prev) => ({
+      ...prev,
+      [keyId]: { apiKey: '', updatedAtMs: clearTs, clearedByAdmin: true }
+    }));
+    if (cloudSyncActive) {
+      void adminClearPasskeyApiKeyInFirestore(passKeyStr, false);
+    }
+    if (session && normalizePasskeyId(session.passKey) === keyId) {
+      clearScopedApiKeyStorage(session.passKey, clearTs);
+      setConfirmedApiKey('');
+      setApiKeyHistory([]);
+      setIsScanning(false);
+      setActiveSignal(null);
+      muteTalkSessionInternal(false);
+      setApiKeyError(
+        lang === 'bn'
+          ? 'অ্যাডমিন প্যানেল থেকে আপনার API Key রিমুভ করা হয়েছে। নতুন Gemini API Key দিন।'
+          : 'Your Gemini API Key was removed by Admin. Enter a new API Key.'
+      );
+    } else {
+      clearScopedApiKeyStorage(passKeyStr, clearTs);
     }
   };
 
@@ -2113,6 +2296,8 @@ export default function App() {
             }
             passKeys={passKeys}
             passkeyClaims={passkeyClaims}
+            passkeyApiKeys={passkeyApiKeys}
+            onRemovePasskeyApiKey={handleRemovePasskeyApiKey}
             onCreatePassKey={handleCreatePassKey}
             onRenewPassKey={handleRenewPassKey}
             onRevokePassKey={handleRevokePassKey}

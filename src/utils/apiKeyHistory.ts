@@ -2,6 +2,7 @@ import { ApiKeyHistoryEntry } from '../types/trading';
 
 export const GEMINI_API_STORAGE_KEY = 'tradelens_gemini_api_key_v1';
 export const GEMINI_API_UPDATED_AT_KEY = 'tradelens_gemini_api_key_updated_at_v1';
+export const GEMINI_API_CLEARED_AT_KEY = 'tradelens_gemini_api_key_cleared_at_v1';
 export const GEMINI_API_HISTORY_STORAGE_KEY = 'tradelens_gemini_api_key_history_v1';
 const MAX_KEY_HISTORY_ITEMS = 12;
 
@@ -44,6 +45,53 @@ export function loadActiveApiKeyUpdatedAt(passKey?: string | null): number {
     return Number.isFinite(raw) && raw > 0 ? raw : 0;
   } catch {
     return 0;
+  }
+}
+
+export function loadActiveApiKeyClearedAt(passKey?: string | null): number {
+  const scope = normalizePasskeyScope(passKey);
+  if (!scope) return 0;
+  try {
+    const raw = Number(localStorage.getItem(`${GEMINI_API_CLEARED_AT_KEY}::${scope}`) || '0');
+    return Number.isFinite(raw) && raw > 0 ? raw : 0;
+  } catch {
+    return 0;
+  }
+}
+
+export function saveActiveApiKeyClearedAt(
+  clearedAtMs: number,
+  passKey?: string | null
+): void {
+  const scope = normalizePasskeyScope(passKey);
+  if (!scope) return;
+  try {
+    if (clearedAtMs > 0) {
+      localStorage.setItem(`${GEMINI_API_CLEARED_AT_KEY}::${scope}`, String(clearedAtMs));
+    } else {
+      localStorage.removeItem(`${GEMINI_API_CLEARED_AT_KEY}::${scope}`);
+    }
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+export function clearScopedApiKeyStorage(
+  passKey?: string | null,
+  clearedAtMs: number = 0
+): void {
+  const scope = normalizePasskeyScope(passKey);
+  clearLegacyGlobalKeySlots();
+  if (!scope) return;
+  try {
+    localStorage.removeItem(`${GEMINI_API_STORAGE_KEY}::${scope}`);
+    localStorage.removeItem(`${GEMINI_API_UPDATED_AT_KEY}::${scope}`);
+    localStorage.removeItem(`${GEMINI_API_HISTORY_STORAGE_KEY}::${scope}`);
+    if (clearedAtMs > 0) {
+      localStorage.setItem(`${GEMINI_API_CLEARED_AT_KEY}::${scope}`, String(clearedAtMs));
+    }
+  } catch {
+    // Ignore storage errors
   }
 }
 

@@ -139,5 +139,15 @@ export const DIRTY_DOZEN_CASES = [
     path: 'passkey_api_keys/BAD123',
     payloadOverride: { passkeyId: 'BAD123', apiKey: 'AIzaSyFakeKeyForSecurityRuleTest12345', updatedAtMs: 1750000000000 },
     expected: 'PERMISSION_DENIED'
+  },
+  {
+    id: 17,
+    name: 'Non-admin forging clearedByAdmin: true on /passkey_api_keys/{id}',
+    auth: { uid: 'user-4', email: 'attacker@example.com', email_verified: true },
+    op: 'update',
+    path: 'passkey_api_keys/TEST-KEY-01',
+    payloadOverride: { passkeyId: 'TEST-KEY-01', apiKey: '', clearedByAdmin: true, updatedAtMs: 1750000000000 },
+    expected: 'PERMISSION_DENIED'
   }
 ];
+

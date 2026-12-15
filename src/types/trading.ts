@@ -17,12 +17,14 @@ export interface PassKeyRecord {
   createdAt: number;
   expiresAt: number;
   revoked: boolean;
+  deletedByAdmin?: boolean;
 }
 
 export interface ActiveSession {
   passKey: string;
   unlockedAt: number;
   expiresAt: number;
+  cloudBacked?: boolean;
 }
 
 export interface AdminSettings {
