@@ -1150,8 +1150,14 @@ export default function App() {
             };
 
             if (!res.ok || !data.signal) {
-              if ((res.status === 502 || res.status === 503) && attempt < 1) {
-                await new Promise((r) => window.setTimeout(r, 250));
+              const isTransientHttp =
+                res.status === 500 ||
+                res.status === 502 ||
+                res.status === 503 ||
+                res.status === 504;
+              if (isTransientHttp && attempt < 2) {
+                const waitMs = (attempt === 0 ? 650 : 1350) + Math.floor(Math.random() * 250);
+                await new Promise((r) => window.setTimeout(r, waitMs));
                 return fetchSignal(attempt + 1);
               }
               throw new Error(data.error || `[HTTP ${res.status}] Gemini analysis failed.`);
@@ -1159,8 +1165,9 @@ export default function App() {
             return data.signal;
           } catch (err) {
             const m = err instanceof Error ? err.message : String(err);
-            if (attempt < 1 && /failed to fetch|network|load failed/i.test(m)) {
-              await new Promise((r) => window.setTimeout(r, 250));
+            if (attempt < 2 && /failed to fetch|network|load failed/i.test(m)) {
+              const waitMs = (attempt === 0 ? 650 : 1350) + Math.floor(Math.random() * 250);
+              await new Promise((r) => window.setTimeout(r, waitMs));
               return fetchSignal(attempt + 1);
             }
             throw err;
@@ -1688,8 +1695,14 @@ export default function App() {
               error?: string;
             };
             if (!res.ok || (!data.reply && (!data.toolCalls || data.toolCalls.length === 0))) {
-              if ((res.status === 502 || res.status === 503) && attempt < 1) {
-                await new Promise((r) => window.setTimeout(r, 250));
+              const isTransientHttp =
+                res.status === 500 ||
+                res.status === 502 ||
+                res.status === 503 ||
+                res.status === 504;
+              if (isTransientHttp && attempt < 2) {
+                const waitMs = (attempt === 0 ? 650 : 1350) + Math.floor(Math.random() * 250);
+                await new Promise((r) => window.setTimeout(r, waitMs));
                 return fetchTalk(attempt + 1);
               }
               throw new Error(data.error || `Request failed (${res.status})`);
@@ -1697,8 +1710,9 @@ export default function App() {
             return data;
           } catch (err) {
             const m = err instanceof Error ? err.message : String(err);
-            if (attempt < 1 && /failed to fetch|network|load failed/i.test(m)) {
-              await new Promise((r) => window.setTimeout(r, 250));
+            if (attempt < 2 && /failed to fetch|network|load failed/i.test(m)) {
+              const waitMs = (attempt === 0 ? 650 : 1350) + Math.floor(Math.random() * 250);
+              await new Promise((r) => window.setTimeout(r, waitMs));
               return fetchTalk(attempt + 1);
             }
             throw err;
@@ -1864,8 +1878,14 @@ export default function App() {
               error?: string;
             };
             if (!res.ok) {
-              if ((res.status === 502 || res.status === 503) && attempt < 1) {
-                await new Promise((r) => window.setTimeout(r, 250));
+              const isTransientHttp =
+                res.status === 500 ||
+                res.status === 502 ||
+                res.status === 503 ||
+                res.status === 504;
+              if (isTransientHttp && attempt < 2) {
+                const waitMs = (attempt === 0 ? 650 : 1350) + Math.floor(Math.random() * 250);
+                await new Promise((r) => window.setTimeout(r, waitMs));
                 return fetchAudioTalk(attempt + 1);
               }
               throw new Error(data.error || `Request failed (${res.status})`);
@@ -1873,8 +1893,9 @@ export default function App() {
             return data;
           } catch (err) {
             const m = err instanceof Error ? err.message : String(err);
-            if (attempt < 1 && /failed to fetch|network|load failed/i.test(m)) {
-              await new Promise((r) => window.setTimeout(r, 250));
+            if (attempt < 2 && /failed to fetch|network|load failed/i.test(m)) {
+              const waitMs = (attempt === 0 ? 650 : 1350) + Math.floor(Math.random() * 250);
+              await new Promise((r) => window.setTimeout(r, waitMs));
               return fetchAudioTalk(attempt + 1);
             }
             throw err;

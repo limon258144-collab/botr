@@ -213,9 +213,9 @@ export function markKeySuccess(key: string): void {
 
 export function markKeyFailure(
   key: string,
-  kind: 'rate_limit' | 'invalid_key' | 'other'
+  kind: 'rate_limit' | 'invalid_key' | 'transient' | 'other'
 ): void {
-  if (kind === 'other') return;
+  if (kind === 'other' || kind === 'transient') return;
   const prev = keyCooldowns.get(key);
   const consecutiveFailures = (prev?.consecutiveFailures ?? 0) + 1;
   const baseMs = kind === 'invalid_key' ? 10 * 60 * 1000 : 65 * 1000;
@@ -228,17 +228,17 @@ export function markKeyFailure(
 
 export function classifyKeyError(
   err: unknown
-): 'rate_limit' | 'invalid_key' | 'other' {
+): 'rate_limit' | 'invalid_key' | 'transient' | 'other' {
   const info = extractGeminiErrorInfo(err);
   if (info.isBadKey) return 'invalid_key';
   if (info.isRateLimit) return 'rate_limit';
-  return 'other';
+  return classifyStatusFailure(info.httpStatus, info.formattedError);
 }
 
 export function classifyStatusFailure(
   status: number,
   errorMsg?: string
-): 'rate_limit' | 'invalid_key' | 'other' {
+): 'rate_limit' | 'invalid_key' | 'transient' | 'other' {
   const lower = (errorMsg || '').toLowerCase();
   if (
     status === 401 ||
@@ -247,7 +247,8 @@ export function classifyStatusFailure(
     lower.includes('unauthenticated') ||
     lower.includes('permission_denied') ||
     lower.includes('api key not valid') ||
-    lower.includes('invalid api key')
+    lower.includes('invalid api key') ||
+    lower.includes('api key expired')
   ) {
     return 'invalid_key';
   }
@@ -256,9 +257,30 @@ export function classifyStatusFailure(
     lower.includes('resource_exhausted') ||
     lower.includes('quota') ||
     lower.includes('rate limit') ||
-    lower.includes('rate-limit')
+    lower.includes('rate-limit') ||
+    lower.includes('too many requests')
   ) {
     return 'rate_limit';
+  }
+  if (
+    status === 408 ||
+    status === 500 ||
+    status === 502 ||
+    status === 503 ||
+    status === 504 ||
+    lower.includes('unavailable') ||
+    lower.includes('high demand') ||
+    lower.includes('overloaded') ||
+    lower.includes('try again later') ||
+    lower.includes('deadline_exceeded') ||
+    lower.includes('timeout') ||
+    lower.includes('timed out') ||
+    lower.includes('empty signal') ||
+    lower.includes('empty response') ||
+    lower.includes('econnreset') ||
+    lower.includes('fetch failed')
+  ) {
+    return 'transient';
   }
   return 'other';
 }

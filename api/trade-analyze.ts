@@ -258,7 +258,7 @@ export async function processTradeAnalyze(
           ? { thinkingConfig: { thinkingLevel: ThinkingLevel.LOW } }
           : {
               temperature: 0.1,
-              maxOutputTokens: 160,
+              maxOutputTokens: 360,
               thinkingConfig: { thinkingLevel: ThinkingLevel.MINIMAL }
             }),
         systemInstruction:
@@ -304,20 +304,25 @@ export async function processTradeAnalyze(
       }
     });
 
-    const rawText = cleanJsonResponseText(response.text ?? '');
+    const candidateParts = response.candidates?.[0]?.content?.parts ?? [];
+    const nonThoughtText = candidateParts
+      .map((p) => {
+        const part = p as { text?: string; thought?: boolean };
+        return typeof part.text === 'string' && !part.thought ? part.text : '';
+      })
+      .join('');
+    const rawText = cleanJsonResponseText(nonThoughtText || response.text || '');
     if (!rawText) {
       throw new Error('Empty signal response');
     }
 
     const parsed = JSON.parse(rawText) as Partial<AnalyzedSignalPayload>;
+    const rawDir = String(parsed.direction || '').toUpperCase();
     const direction: 'UP' | 'DOWN' =
-      String(parsed.direction || '').toUpperCase().includes('DOWN') ? 'DOWN' : 'UP';
+      /\b(DOWN|SELL|PUT|BEAR|LOWER)\b/.test(rawDir) ? 'DOWN' : 'UP';
+    const rawTrend = String(parsed.emaTrend || '').toUpperCase();
     const emaTrend: 'BULLISH' | 'BEARISH' =
-      String(parsed.emaTrend || '').toUpperCase().includes('BEAR') || direction === 'DOWN'
-        ? String(parsed.emaTrend || '').toUpperCase().includes('BULL')
-          ? 'BULLISH'
-          : 'BEARISH'
-        : 'BULLISH';
+      rawTrend.includes('BEAR') ? 'BEARISH' : rawTrend.includes('BULL') ? 'BULLISH' : direction === 'DOWN' ? 'BEARISH' : 'BULLISH';
     const confidenceRaw = Number(parsed.confidence);
     const confidence = Number.isFinite(confidenceRaw)
       ? Math.min(97, Math.max(75, Math.round(confidenceRaw)))
@@ -401,9 +406,9 @@ export async function processTradeAnalyze(
       finish({ status: mapped.status, body: { error: mapped.message } });
     }, budgetMs);
 
-    hedgeTimer = setTimeout(startHedge, Math.min(2000, Math.floor(budgetMs * 0.4)));
+    hedgeTimer = setTimeout(startHedge, Math.min(1100, Math.floor(budgetMs * 0.3)));
 
-    callAnalyzeModel('gemini-4-hydrogen', true, Math.min(5500, budgetMs))
+    callAnalyzeModel('gemini-4-hydrogen', true, Math.min(4800, budgetMs))
       .then(finish)
       .catch((err) => {
         lastErr = err;
@@ -425,29 +430,53 @@ export async function processTradeAnalyze(
   };
 
   const overallStart = Date.now();
+  const TOTAL_BUDGET_MS = 8700;
   let lastResult: TradeAnalyzeResult = {
     status: 500,
     body: { error: 'Gemini analysis failed.' }
   };
 
-  for (let i = 0; i < orderedKeys.length; i++) {
+  const badKeys = new Set<string>();
+  const maxAttempts = Math.max(3, orderedKeys.length * 2);
+
+  for (let attempt = 0; attempt < maxAttempts; attempt++) {
+    const candidatePool = orderedKeys.filter((k) => !badKeys.has(k));
+    if (candidatePool.length === 0) break;
+
     const elapsed = Date.now() - overallStart;
-    const remaining = 8600 - elapsed;
-    if (remaining < 1500 && i > 0) break;
-    const perKeyBudget = Math.max(2500, Math.min(8200, remaining));
-    const currentKey = orderedKeys[i];
+    const remaining = TOTAL_BUDGET_MS - elapsed;
+    if (remaining < 1800 && attempt > 0) break;
+
+    const currentKey = candidatePool[attempt % candidatePool.length];
+    const perKeyBudget = Math.max(2200, Math.min(5400, remaining));
     const result = await runAnalyzeWithKey(currentKey, perKeyBudget);
     if (result.status === 200) {
       markKeySuccess(currentKey);
       return result;
     }
+
     lastResult = result;
     const failureKind = classifyStatusFailure(result.status, result.body.error);
-    if (failureKind === 'rate_limit' || failureKind === 'invalid_key') {
-      markKeyFailure(currentKey, failureKind);
+    if (failureKind === 'invalid_key') {
+      badKeys.add(currentKey);
+      markKeyFailure(currentKey, 'invalid_key');
       continue;
     }
-    break;
+    if (failureKind === 'rate_limit') {
+      markKeyFailure(currentKey, 'rate_limit');
+      if (candidatePool.length > 1) {
+        continue;
+      }
+      if (attempt >= 1) break;
+    } else if (failureKind !== 'transient') {
+      break;
+    }
+
+    const backoffBase = attempt === 0 ? 450 : attempt === 1 ? 850 : 1200;
+    const delayMs = backoffBase + Math.floor(Math.random() * 240);
+    const remainingAfterAttempt = TOTAL_BUDGET_MS - (Date.now() - overallStart);
+    if (remainingAfterAttempt - delayMs < 1800) break;
+    await new Promise((r) => setTimeout(r, delayMs));
   }
 
   return lastResult;

@@ -259,13 +259,23 @@ export async function processTradingTalk(
 
   if (!message && strippedAudioB64) {
     const orderedTranscribeKeys = getOrderedKeyPool(keyPool);
+    const badTranscribeKeys = new Set<string>();
+    const transcribeModels = ['gemini-3.5-transcribe', 'gemini-3.5-flash-lite', 'gemini-4-hydrogen'];
     let lastTranscribeErr: unknown = null;
     let transcribedOk = false;
+    const trStart = Date.now();
 
-    for (const activeKey of orderedTranscribeKeys) {
+    for (let trAttempt = 0; trAttempt < Math.max(3, orderedTranscribeKeys.length * 2); trAttempt++) {
+      const candKeys = orderedTranscribeKeys.filter((k) => !badTranscribeKeys.has(k));
+      if (candKeys.length === 0) break;
+      if (trAttempt > 0 && Date.now() - trStart > 4800) break;
+
+      const activeKey = candKeys[trAttempt % candKeys.length];
+      const modelToUse = transcribeModels[Math.min(trAttempt, transcribeModels.length - 1)];
+
       try {
         console.log(
-          `[TRADE LENS][Server] /api/trading-talk (gemini-3.5-transcribe) transcribing voice with user key ending in: ${formatKeyTail(activeKey)}`
+          `[TRADE LENS][Server] /api/trading-talk (${modelToUse}) transcribing voice with user key ending in: ${formatKeyTail(activeKey)}`
         );
         const ai = new GoogleGenAI({
           apiKey: activeKey,
@@ -276,7 +286,7 @@ export async function processTradingTalk(
           }
         });
         const trResp = await ai.models.generateContent({
-          model: 'gemini-3.5-transcribe',
+          model: modelToUse,
           contents: [
             {
               role: 'user',
@@ -294,21 +304,39 @@ export async function processTradingTalk(
             }
           ],
           config: {
-            abortSignal: AbortSignal.timeout(5800),
+            abortSignal: AbortSignal.timeout(4600),
             temperature: 0,
-            maxOutputTokens: 200
+            maxOutputTokens: 240
           }
         });
         markKeySuccess(activeKey);
-        transcribedText = (trResp.text ?? '').trim();
+        const trParts = trResp.candidates?.[0]?.content?.parts ?? [];
+        const trNonThought = trParts
+          .map((p) => {
+            const part = p as { text?: string; thought?: boolean };
+            return typeof part.text === 'string' && !part.thought ? part.text : '';
+          })
+          .join('')
+          .trim();
+        transcribedText = (trNonThought || trResp.text || '').trim();
         transcribedOk = true;
         break;
       } catch (err) {
         lastTranscribeErr = err;
         const parsed = extractGeminiErrorInfo(err);
         const failureKind = classifyStatusFailure(parsed.httpStatus, parsed.formattedError);
-        if (failureKind === 'rate_limit' || failureKind === 'invalid_key') {
-          markKeyFailure(activeKey, failureKind);
+        if (failureKind === 'invalid_key') {
+          badTranscribeKeys.add(activeKey);
+          markKeyFailure(activeKey, 'invalid_key');
+          continue;
+        }
+        if (failureKind === 'rate_limit') {
+          markKeyFailure(activeKey, 'rate_limit');
+          if (candKeys.length > 1) continue;
+          break;
+        }
+        if (failureKind === 'transient' || parsed.httpStatus === 404) {
+          await new Promise((r) => setTimeout(r, 350 + Math.floor(Math.random() * 180)));
           continue;
         }
         return {
@@ -380,7 +408,7 @@ export async function processTradingTalk(
           ? { thinkingConfig: { thinkingLevel: ThinkingLevel.LOW } }
           : {
               temperature: 0.2,
-              maxOutputTokens: 340,
+              maxOutputTokens: 560,
               thinkingConfig: { thinkingLevel: ThinkingLevel.MINIMAL }
             }),
         systemInstruction: buildTradingSystemInstruction(
@@ -400,7 +428,18 @@ export async function processTradingTalk(
         args: (c.args && typeof c.args === 'object' ? c.args : {}) as Record<string, unknown>
       }));
 
-    const reply = (response.text ?? '').trim();
+    const talkParts = response.candidates?.[0]?.content?.parts ?? [];
+    const nonThoughtReply = talkParts
+      .map((p) => {
+        const part = p as { text?: string; thought?: boolean };
+        return typeof part.text === 'string' && !part.thought && part.text.trim()
+          ? part.text.trim()
+          : '';
+      })
+      .filter(Boolean)
+      .join(' ')
+      .trim();
+    const reply = nonThoughtReply;
     if (!reply && calls.length === 0) {
       throw new Error('Empty response received from Gemini API.');
     }
@@ -470,9 +509,9 @@ export async function processTradingTalk(
       finish(mapTalkError(lastErr || new Error('Request timeout after 8.2s')).res);
     }, budgetMs);
 
-    hedgeTimer = setTimeout(startHedge, Math.min(1400, Math.floor(budgetMs * 0.35)));
+    hedgeTimer = setTimeout(startHedge, Math.min(1100, Math.floor(budgetMs * 0.32)));
 
-    callTalkModel('gemini-3.5-flash-lite', false, Math.min(5200, budgetMs))
+    callTalkModel('gemini-3.5-flash-lite', false, Math.min(4800, budgetMs))
       .then(finish)
       .catch((err) => {
         lastErr = err;
@@ -494,29 +533,51 @@ export async function processTradingTalk(
   };
 
   const overallStart = Date.now();
+  const TOTAL_BUDGET_MS = 8700;
   let lastResult: TradingTalkResult = {
     status: 500,
     body: { error: 'Gemini সংযোগে সমস্যা হয়েছে — আবার বলুন।' }
   };
 
-  for (let i = 0; i < orderedKeys.length; i++) {
+  const badKeys = new Set<string>();
+  const maxAttempts = Math.max(3, orderedKeys.length * 2);
+
+  for (let attempt = 0; attempt < maxAttempts; attempt++) {
+    const candidatePool = orderedKeys.filter((k) => !badKeys.has(k));
+    if (candidatePool.length === 0) break;
+
     const elapsed = Date.now() - overallStart;
-    const remaining = 8600 - elapsed;
-    if (remaining < 1500 && i > 0) break;
-    const perKeyBudget = Math.max(2500, Math.min(8200, remaining));
-    const currentKey = orderedKeys[i];
+    const remaining = TOTAL_BUDGET_MS - elapsed;
+    if (remaining < 1800 && attempt > 0) break;
+
+    const currentKey = candidatePool[attempt % candidatePool.length];
+    const perKeyBudget = Math.max(2200, Math.min(5400, remaining));
     const result = await runTalkWithKey(currentKey, perKeyBudget);
     if (result.status === 200) {
       markKeySuccess(currentKey);
       return result;
     }
+
     lastResult = result;
     const failureKind = classifyStatusFailure(result.status, result.body.error);
-    if (failureKind === 'rate_limit' || failureKind === 'invalid_key') {
-      markKeyFailure(currentKey, failureKind);
+    if (failureKind === 'invalid_key') {
+      badKeys.add(currentKey);
+      markKeyFailure(currentKey, 'invalid_key');
       continue;
     }
-    break;
+    if (failureKind === 'rate_limit') {
+      markKeyFailure(currentKey, 'rate_limit');
+      if (candidatePool.length > 1) continue;
+      if (attempt >= 1) break;
+    } else if (failureKind !== 'transient') {
+      break;
+    }
+
+    const backoffBase = attempt === 0 ? 450 : attempt === 1 ? 850 : 1200;
+    const delayMs = backoffBase + Math.floor(Math.random() * 240);
+    const remainingAfterAttempt = TOTAL_BUDGET_MS - (Date.now() - overallStart);
+    if (remainingAfterAttempt - delayMs < 1800) break;
+    await new Promise((r) => setTimeout(r, delayMs));
   }
 
   return lastResult;

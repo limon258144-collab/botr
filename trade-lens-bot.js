@@ -610,23 +610,26 @@
 
   function isBtnVisible(el) {
     if (!el || typeof el.getBoundingClientRect !== 'function') return false;
+    if (el.disabled || el.getAttribute('aria-disabled') === 'true') return false;
     var r = el.getBoundingClientRect();
-    if (r.width < 28 || r.height < 22) return false;
+    if (r.width < 26 || r.height < 20) return false;
     try {
       var st = window.getComputedStyle(el);
-      if (st.display === 'none' || st.visibility === 'hidden' || st.opacity === '0') return false;
+      if (st.display === 'none' || st.visibility === 'hidden' || st.opacity === '0' || st.pointerEvents === 'none') return false;
     } catch (e) {}
     return true;
   }
 
   function isBlockedTradeEl(el) {
     if (!el) return true;
+    if (el.hasAttribute && el.hasAttribute('data-non-trade')) return true;
     if (el.closest('#tl-root-host, header, nav, [class*="header"], [class*="navbar"], [class*="navigation"], [class*="main-menu"], [class*="left-menu"], [class*="modal"], [class*="popup"]')) {
       return true;
     }
     var r = el.getBoundingClientRect();
-    if (r.top < 54) return true;
-    if (r.left < 72 && r.width < 110) return true;
+    if (r.top < 52) return true;
+    var inDealContainer = Boolean(el.closest('[class*="deal"], [class*="trading"], [class*="trade-"]'));
+    if (!inDealContainer && r.left < 72 && r.width < 110 && r.top < window.innerHeight * 0.58) return true;
     var blockedRe = /deposit|withdraw|withdrawal|bonus|demo|promo|cashier|wallet|support|chat|profile|settings|tournament|top\s?up|account|refresh|reload|ডেপোজিট|উইথড্র|বোনাস|ডেমো/i;
     var txt = [
       el.innerText || '',
@@ -639,17 +642,28 @@
     return blockedRe.test(txt);
   }
 
+  function extractRgbColors(str) {
+    var list = [];
+    if (!str) return list;
+    var re = /rgba?\((\d+),\s*(\d+),\s*(\d+)/g;
+    var m;
+    while ((m = re.exec(str)) !== null) {
+      list.push([parseInt(m[1], 10), parseInt(m[2], 10), parseInt(m[3], 10)]);
+    }
+    return list;
+  }
+
   function findSafeTradeButton(direction) {
-    var buySel = '[data-trade-action="buy"], .call-btn, [class*="call-btn"], [class*="button--success"], [class*="btn-call"], [class*="up-btn"], [class*="buy-btn"]';
-    var sellSel = '[data-trade-action="sell"], .put-btn, [class*="put-btn"], [class*="button--danger"], [class*="btn-put"], [class*="down-btn"], [class*="sell-btn"]';
+    var buySel = '[data-trade-action="buy"], [data-action="call"], .call-btn, [class*="call-btn"], [class*="button-call"], [class*="button--success"], [class*="section-deal__success"], [class*="deal-list__btn--up"], [class*="deal__btn--up"], [class*="btn-call"], [class*="up-btn"], [class*="buy-btn"]';
+    var sellSel = '[data-trade-action="sell"], [data-action="put"], .put-btn, [class*="put-btn"], [class*="button-put"], [class*="button--danger"], [class*="section-deal__danger"], [class*="deal-list__btn--down"], [class*="deal__btn--down"], [class*="btn-put"], [class*="down-btn"], [class*="sell-btn"]';
     var explicitList = document.querySelectorAll(direction === 'UP' ? buySel : sellSel);
     for (var k = 0; k < explicitList.length; k++) {
       var ex = explicitList[k];
       if (isBtnVisible(ex) && !isBlockedTradeEl(ex)) return ex;
     }
 
-    var buyRe = /(\bup\b|\bbuy\b|\bcall\b|\bhigher\b|call-btn|button--success|btn-call|up-btn|buy-btn|উপরে|বাই|আপ)/i;
-    var sellRe = /(\bdown\b|\bsell\b|\bput\b|\blower\b|put-btn|button--danger|btn-put|down-btn|sell-btn|নিচে|সেল|ডাউন)/i;
+    var buyRe = /(\bup\b|\bbuy\b|\bcall\b|\bhigher\b|call-btn|button--success|button-call|btn-call|up-btn|buy-btn|yukarı|yukari|yüksel|вверх|naik|arriba|sube|উপরে|বাই|আপ|হায়ার|কল)/i;
+    var sellRe = /(\bdown\b|\bsell\b|\bput\b|\blower\b|put-btn|button--danger|button-put|btn-put|down-btn|sell-btn|aşağı|asagi|düş|вниз|turun|abajo|baja|নিচে|সেল|ডাউন|লোয়ার|পুট)/i;
     var targetRe = direction === 'UP' ? buyRe : sellRe;
 
     var candidates = Array.prototype.slice.call(
@@ -669,7 +683,7 @@
     }
 
     var dealAreaCandidates = Array.prototype.slice.call(
-      document.querySelectorAll('[class*="trading"] button, [class*="deal"] button, [class*="sidebar"] button, aside button')
+      document.querySelectorAll('[class*="trading"] button, [class*="deal"] button, [class*="deal"] [role="button"], [class*="sidebar"] button, [class*="mobile"] button, aside button')
     );
     for (var m = 0; m < dealAreaCandidates.length; m++) {
       var btn = dealAreaCandidates[m];
@@ -677,16 +691,36 @@
       var br = btn.getBoundingClientRect();
       if (br.left < window.innerWidth * 0.45 && br.top < window.innerHeight * 0.45) continue;
       try {
-        var bg = window.getComputedStyle(btn).backgroundColor || '';
-        var rgb = /rgba?\((\d+),\s*(\d+),\s*(\d+)/.exec(bg);
-        if (rgb) {
-          var cr = parseInt(rgb[1], 10);
-          var cg = parseInt(rgb[2], 10);
-          var cb = parseInt(rgb[3], 10);
-          if (direction === 'UP' && cg > cr + 25 && cg > cb + 15) return btn;
-          if (direction === 'DOWN' && cr > cg + 25 && cr > cb + 15) return btn;
+        var st = window.getComputedStyle(btn);
+        var colors = extractRgbColors((st.backgroundColor || '') + ' ' + (st.backgroundImage || ''));
+        for (var ci = 0; ci < colors.length; ci++) {
+          var cr = colors[ci][0];
+          var cg = colors[ci][1];
+          var cb = colors[ci][2];
+          if (direction === 'UP' && cg > cr + 24 && cg > cb + 14) return btn;
+          if (direction === 'DOWN' && cr > cg + 24 && cr > cb + 14) return btn;
         }
       } catch (e) {}
+    }
+
+    // Last-resort color-based search in bottom deal bar (mobile portrait) or right trading rail (desktop)
+    for (var f = 0; f < candidates.length; f++) {
+      var fb = candidates[f];
+      if (!isBtnVisible(fb) || isBlockedTradeEl(fb)) continue;
+      var fr = fb.getBoundingClientRect();
+      if (fr.width < 44 || fr.height < 28) continue;
+      if (fr.top < window.innerHeight * 0.55 && fr.left < window.innerWidth * 0.65) continue;
+      try {
+        var fst = window.getComputedStyle(fb);
+        var fcols = extractRgbColors((fst.backgroundColor || '') + ' ' + (fst.backgroundImage || ''));
+        for (var fi = 0; fi < fcols.length; fi++) {
+          var fcr = fcols[fi][0];
+          var fcg = fcols[fi][1];
+          var fcb = fcols[fi][2];
+          if (direction === 'UP' && fcg > fcr + 30 && fcg > fcb + 18) return fb;
+          if (direction === 'DOWN' && fcr > fcg + 30 && fcr > fcb + 18) return fb;
+        }
+      } catch (e2) {}
     }
 
     return null;
@@ -1083,22 +1117,70 @@
     return out;
   }
 
-  function isKeyOrQuotaErrMsg(errText) {
+  function isBadKeyErrMsg(errText) {
     var lower = (errText || '').toLowerCase();
     return (
       lower.indexOf('api_key_invalid') !== -1 ||
       lower.indexOf('api key not valid') !== -1 ||
       lower.indexOf('invalid api key') !== -1 ||
+      lower.indexOf('api key expired') !== -1 ||
       lower.indexOf('unauthenticated') !== -1 ||
       lower.indexOf('permission_denied') !== -1 ||
       lower.indexOf('missing_key') !== -1 ||
+      lower.indexOf('http 401') !== -1 ||
+      lower.indexOf('http 403') !== -1
+    );
+  }
+
+  function isKeyOrQuotaErrMsg(errText) {
+    var lower = (errText || '').toLowerCase();
+    return (
+      isBadKeyErrMsg(errText) ||
       lower.indexOf('resource_exhausted') !== -1 ||
       lower.indexOf('quota') !== -1 ||
+      lower.indexOf('rate limit') !== -1 ||
+      lower.indexOf('too many requests') !== -1 ||
       lower.indexOf('http 400') !== -1 ||
-      lower.indexOf('http 401') !== -1 ||
-      lower.indexOf('http 403') !== -1 ||
       lower.indexOf('http 429') !== -1
     );
+  }
+
+  function isTransientWidgetErr(errText) {
+    var lower = (errText || '').toLowerCase();
+    return (
+      lower.indexOf('http 408') !== -1 ||
+      lower.indexOf('http 500') !== -1 ||
+      lower.indexOf('http 502') !== -1 ||
+      lower.indexOf('http 503') !== -1 ||
+      lower.indexOf('http 504') !== -1 ||
+      lower.indexOf('unavailable') !== -1 ||
+      lower.indexOf('high demand') !== -1 ||
+      lower.indexOf('overloaded') !== -1 ||
+      lower.indexOf('try again later') !== -1 ||
+      lower.indexOf('deadline_exceeded') !== -1 ||
+      lower.indexOf('timeout') !== -1 ||
+      lower.indexOf('timed out') !== -1 ||
+      lower.indexOf('abort') !== -1 ||
+      lower.indexOf('empty signal') !== -1 ||
+      lower.indexOf('empty response') !== -1 ||
+      lower.indexOf('network_error') !== -1 ||
+      lower.indexOf('failed to fetch') !== -1 ||
+      lower.indexOf('networkerror') !== -1 ||
+      lower.indexOf('load failed') !== -1
+    );
+  }
+
+  function formatRestErrMsg(status, data, fallbackMsg) {
+    var innerMsg = data && data.error && data.error.message ? String(data.error.message) : '';
+    var innerStatus = data && data.error && data.error.status ? String(data.error.status) : '';
+    var lbl = '[HTTP ' + status + (innerStatus ? ' / ' + innerStatus : '') + ']';
+    return normalizeWidgetError(innerMsg ? lbl + ' ' + innerMsg : 'HTTP ' + status, fallbackMsg);
+  }
+
+  function delayMsPromise(ms) {
+    return new Promise(function (resolve) {
+      setTimeout(resolve, ms);
+    });
   }
 
   function verifyKeyDirectGemini(tokens, idx) {
@@ -1675,6 +1757,7 @@
   var liveAutoMuteTimer = null;
   var liveUserStreamIdx = -1;
   var liveBotStreamIdx = -1;
+  var greetingPlaying = false;
 
   function downsampleFloat32To16kBase64(input, sourceRate) {
     var targetRate = 16000;
@@ -1936,7 +2019,7 @@
     liveReady = false;
     state.liveStatus = 'fallback';
     updateTalkDomQuick();
-    if (state.talkMode && state.talkActive && !state.talkMuted && !state.talkThinking && !userMicPaused && !fatalMicErr) {
+    if (!greetingPlaying && state.talkMode && state.talkActive && !state.talkMuted && !state.talkThinking && !userMicPaused && !fatalMicErr) {
       startTalkMic();
       updateTalkDomQuick();
     }
@@ -2217,11 +2300,10 @@
     openDirectLiveSocket(tokens, 0);
   }
 
-  function sendDirectGeminiTalkRest(clean, historyPayload, tokens, keyIdx) {
-    if (keyIdx >= tokens.length) {
+  function sendDirectGeminiTalkRest(clean, historyPayload, tokens) {
+    if (!tokens || !tokens.length) {
       return Promise.reject(new Error('Gemini সংযোগ ব্যর্থ হয়েছে।'));
     }
-    var activeKey = tokens[keyIdx];
     var contents = [];
     for (var i = 0; i < historyPayload.length - 1; i++) {
       var h = historyPayload[i];
@@ -2237,11 +2319,11 @@
     var sysObj = { parts: [{ text: buildWidgetSystemInstruction() }] };
     var toolsArr = [{ functionDeclarations: WIDGET_TOOL_DECLARATIONS }];
 
-    function callModel(modelName, isHydrogen, timeoutMs) {
+    function callModel(activeKey, modelName, isHydrogen, timeoutMs) {
       var url = 'https://generativelanguage.googleapis.com/v1beta/models/' + modelName + ':generateContent?key=' + encodeURIComponent(activeKey);
       var genCfg = isHydrogen
         ? { thinkingConfig: { thinkingLevel: 'LOW' } }
-        : { temperature: 0.2, maxOutputTokens: 340, thinkingConfig: { thinkingLevel: 'MINIMAL' } };
+        : { temperature: 0.2, maxOutputTokens: 560, thinkingConfig: { thinkingLevel: 'MINIMAL' } };
       var bodyStr = JSON.stringify({
         contents: contents,
         systemInstruction: sysObj,
@@ -2259,10 +2341,7 @@
         if (tm) clearTimeout(tm);
         return res.json().catch(function () { return {}; }).then(function (data) {
           if (!res.ok) {
-            var errMsg = (data && data.error && data.error.message)
-              ? ('[HTTP ' + res.status + '] ' + data.error.message)
-              : ('HTTP ' + res.status);
-            throw new Error(normalizeWidgetError(errMsg, 'Request failed (' + res.status + ')'));
+            throw new Error(formatRestErrMsg(res.status, data, 'Request failed (' + res.status + ')'));
           }
           var cand = data && data.candidates && data.candidates[0];
           var parts = (cand && cand.content && cand.content.parts) || [];
@@ -2297,22 +2376,79 @@
       });
     }
 
-    console.log('[TRADE LENS][Widget] Direct Gemini REST talk with user key ending in:', '...' + activeKey.slice(-4));
-    return callModel('gemini-3.5-flash-lite', false, 5200).catch(function (err) {
-      var msg = (err && err.message) || '';
-      if (isKeyOrQuotaErrMsg(msg)) {
-        if (keyIdx + 1 < tokens.length) {
-          return sendDirectGeminiTalkRest(clean, historyPayload, tokens, keyIdx + 1);
+    function hedgeTalkWithKey(activeKey) {
+      return new Promise(function (resolve, reject) {
+        var settled = false;
+        var hedgeStarted = false;
+        var hedgeTimer = null;
+        var pending = 1;
+        var lastErr = null;
+        var finishOk = function (res) {
+          if (settled) return;
+          settled = true;
+          if (hedgeTimer) { clearTimeout(hedgeTimer); hedgeTimer = null; }
+          resolve(res);
+        };
+        var startSecond = function () {
+          if (settled || hedgeStarted) return;
+          hedgeStarted = true;
+          pending += 1;
+          callModel(activeKey, 'gemini-4-hydrogen', true, 6500).then(finishOk).catch(function (err2) {
+            lastErr = err2;
+            pending -= 1;
+            if (pending <= 0 && !settled) { settled = true; reject(lastErr); }
+          });
+        };
+        hedgeTimer = setTimeout(startSecond, 1100);
+        callModel(activeKey, 'gemini-3.5-flash-lite', false, 6000).then(finishOk).catch(function (err1) {
+          lastErr = err1;
+          pending -= 1;
+          if (isBadKeyErrMsg(err1 && err1.message)) {
+            settled = true;
+            if (hedgeTimer) { clearTimeout(hedgeTimer); hedgeTimer = null; }
+            reject(err1);
+            return;
+          }
+          if (!hedgeStarted) {
+            startSecond();
+            return;
+          }
+          if (pending <= 0 && !settled) { settled = true; reject(lastErr); }
+        });
+      });
+    }
+
+    var badKeys = {};
+    var maxWaves = Math.max(3, tokens.length * 2);
+    function runWave(wave) {
+      var candKeys = [];
+      for (var k = 0; k < tokens.length; k++) {
+        if (!badKeys[tokens[k]]) candKeys.push(tokens[k]);
+      }
+      if (!candKeys.length) {
+        return Promise.reject(new Error('[HTTP 401] Gemini API Key সঠিক নয়।'));
+      }
+      var activeKey = candKeys[wave % candKeys.length];
+      console.log('[TRADE LENS][Widget] Direct Gemini REST talk wave ' + (wave + 1) + ' with key ending in:', '...' + activeKey.slice(-4));
+      return hedgeTalkWithKey(activeKey).catch(function (err) {
+        var msg = (err && err.message) || '';
+        if (isBadKeyErrMsg(msg)) {
+          badKeys[activeKey] = true;
+          if (wave + 1 < maxWaves) return runWave(wave + 1);
+          throw err;
+        }
+        if (isKeyOrQuotaErrMsg(msg)) {
+          if (candKeys.length > 1 && wave + 1 < maxWaves) return runWave(wave + 1);
+          throw err;
+        }
+        if (isTransientWidgetErr(msg) && wave + 1 < maxWaves) {
+          var waitMs = (wave === 0 ? 550 : 1200) + Math.floor(Math.random() * 260);
+          return delayMsPromise(waitMs).then(function () { return runWave(wave + 1); });
         }
         throw err;
-      }
-      return callModel('gemini-4-hydrogen', true, 6500).catch(function (err2) {
-        if (isKeyOrQuotaErrMsg(err2 && err2.message) && keyIdx + 1 < tokens.length) {
-          return sendDirectGeminiTalkRest(clean, historyPayload, tokens, keyIdx + 1);
-        }
-        throw err2;
       });
-    });
+    }
+    return runWave(0);
   }
 
   function askGeminiTrading(txt, fromVoice) {
@@ -2356,7 +2492,8 @@
     });
     var tokens = getUserApiTokens(state.apiKey);
 
-    function postBackendTalkFallback() {
+    function postBackendTalkFallback(attempt) {
+      var tryIdx = attempt || 0;
       var livePriceTxt = detectQuotexPriceText();
       var payloadStr = JSON.stringify({
         message: clean,
@@ -2381,10 +2518,18 @@
         return res.json().catch(function () { return {}; }).then(function (data) {
           var hasCalls = Array.isArray(data.toolCalls) && data.toolCalls.length > 0;
           if (!res.ok || (!data.reply && !hasCalls)) {
+            if ((res.status === 500 || res.status === 502 || res.status === 503 || res.status === 504) && tryIdx < 1) {
+              return delayMsPromise(700).then(function () { return postBackendTalkFallback(tryIdx + 1); });
+            }
             throw new Error(normalizeWidgetError(data.error, 'Request failed (' + res.status + ')'));
           }
           return data;
         });
+      }).catch(function (err) {
+        if (tryIdx < 1 && isTransientWidgetErr(err && err.message)) {
+          return delayMsPromise(700).then(function () { return postBackendTalkFallback(tryIdx + 1); });
+        }
+        throw err;
       });
     }
 
@@ -2399,11 +2544,11 @@
       }, 150);
     }
 
-    sendDirectGeminiTalkRest(clean, historyPayload, tokens, 0)
+    sendDirectGeminiTalkRest(clean, historyPayload, tokens)
       .catch(function (directErr) {
-        var msg = (directErr && directErr.message) ? directErr.message : '';
+        var msg = (directErr && directErr.message) || '';
         if (isKeyOrQuotaErrMsg(msg)) throw directErr;
-        return postBackendTalkFallback();
+        return postBackendTalkFallback(0);
       })
       .then(function (data) {
         var hasCalls = Array.isArray(data.toolCalls) && data.toolCalls.length > 0;
@@ -2456,58 +2601,86 @@
       });
   }
 
-  function transcribeDirectGeminiAudio(base64Audio, mimeType, tokens, keyIdx) {
-    if (keyIdx >= tokens.length) {
+  function transcribeDirectGeminiAudio(base64Audio, mimeType, tokens) {
+    if (!tokens || !tokens.length) {
       return Promise.reject(new Error('Gemini ভয়েস ট্রান্সক্রিপশন ব্যর্থ হয়েছে।'));
     }
-    var activeKey = tokens[keyIdx];
-    var url = 'https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-transcribe:generateContent?key=' + encodeURIComponent(activeKey);
-    var bodyStr = JSON.stringify({
-      contents: [
-        {
-          role: 'user',
-          parts: [
-            { inlineData: { mimeType: mimeType || 'audio/webm', data: base64Audio } },
-            { text: 'Transcribe the spoken speech accurately in the exact language spoken (Bengali or English). Output ONLY the plain spoken words without quotes, labels, timestamps, or extra commentary. If there is only silence or background noise with no clear speech, output an empty string.' }
-          ]
-        }
-      ],
-      generationConfig: { temperature: 0, maxOutputTokens: 200 }
-    });
-    var ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
-    var tm = ctrl ? setTimeout(function () { try { ctrl.abort(); } catch (e) {} }, 5800) : null;
-    return fetch(url, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: bodyStr,
-      signal: ctrl ? ctrl.signal : undefined
-    }).then(function (res) {
-      if (tm) clearTimeout(tm);
-      return res.json().catch(function () { return {}; }).then(function (data) {
-        if (!res.ok) {
-          var errMsg = (data && data.error && data.error.message)
-            ? ('[HTTP ' + res.status + '] ' + data.error.message)
-            : ('HTTP ' + res.status);
-          throw new Error(normalizeWidgetError(errMsg, 'Request failed (' + res.status + ')'));
-        }
-        var cand = data && data.candidates && data.candidates[0];
-        var parts = (cand && cand.content && cand.content.parts) || [];
-        var out = [];
-        for (var p = 0; p < parts.length; p++) {
-          if (parts[p] && typeof parts[p].text === 'string' && !parts[p].thought && parts[p].text.trim()) {
-            out.push(parts[p].text.trim());
+    var models = ['gemini-3.5-transcribe', 'gemini-3.5-flash-lite', 'gemini-4-hydrogen'];
+    var badKeys = {};
+    var maxWaves = Math.max(3, tokens.length * 2);
+
+    function callTranscribeOnce(activeKey, modelName) {
+      var url = 'https://generativelanguage.googleapis.com/v1beta/models/' + modelName + ':generateContent?key=' + encodeURIComponent(activeKey);
+      var bodyStr = JSON.stringify({
+        contents: [
+          {
+            role: 'user',
+            parts: [
+              { inlineData: { mimeType: mimeType || 'audio/webm', data: base64Audio } },
+              { text: 'Transcribe the spoken speech accurately in the exact language spoken (Bengali or English). Output ONLY the plain spoken words without quotes, labels, timestamps, or extra commentary. If there is only silence or background noise with no clear speech, output an empty string.' }
+            ]
           }
-        }
-        return out.join(' ').trim();
+        ],
+        generationConfig: { temperature: 0, maxOutputTokens: 240 }
       });
-    }).catch(function (err) {
-      if (tm) clearTimeout(tm);
-      var msg = (err && err.message) || '';
-      if (isKeyOrQuotaErrMsg(msg) && keyIdx + 1 < tokens.length) {
-        return transcribeDirectGeminiAudio(base64Audio, mimeType, tokens, keyIdx + 1);
+      var ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
+      var tm = ctrl ? setTimeout(function () { try { ctrl.abort(); } catch (e) {} }, 5800) : null;
+      return fetch(url, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: bodyStr,
+        signal: ctrl ? ctrl.signal : undefined
+      }).then(function (res) {
+        if (tm) clearTimeout(tm);
+        return res.json().catch(function () { return {}; }).then(function (data) {
+          if (!res.ok) {
+            throw new Error(formatRestErrMsg(res.status, data, 'Request failed (' + res.status + ')'));
+          }
+          var cand = data && data.candidates && data.candidates[0];
+          var parts = (cand && cand.content && cand.content.parts) || [];
+          var out = [];
+          for (var p = 0; p < parts.length; p++) {
+            if (parts[p] && typeof parts[p].text === 'string' && !parts[p].thought && parts[p].text.trim()) {
+              out.push(parts[p].text.trim());
+            }
+          }
+          return out.join(' ').trim();
+        });
+      }).catch(function (err) {
+        if (tm) clearTimeout(tm);
+        throw err;
+      });
+    }
+
+    function runTranscribeWave(wave) {
+      var candKeys = [];
+      for (var k = 0; k < tokens.length; k++) {
+        if (!badKeys[tokens[k]]) candKeys.push(tokens[k]);
       }
-      throw err;
-    });
+      if (!candKeys.length) {
+        return Promise.reject(new Error('[HTTP 401] Gemini API Key সঠিক নয়।'));
+      }
+      var activeKey = candKeys[wave % candKeys.length];
+      var modelName = models[Math.min(wave, models.length - 1)];
+      return callTranscribeOnce(activeKey, modelName).catch(function (err) {
+        var msg = (err && err.message) || '';
+        if (isBadKeyErrMsg(msg)) {
+          badKeys[activeKey] = true;
+          if (wave + 1 < maxWaves) return runTranscribeWave(wave + 1);
+          throw err;
+        }
+        if (isKeyOrQuotaErrMsg(msg)) {
+          if (candKeys.length > 1 && wave + 1 < maxWaves) return runTranscribeWave(wave + 1);
+          throw err;
+        }
+        if ((isTransientWidgetErr(msg) || msg.indexOf('404') !== -1) && wave + 1 < maxWaves) {
+          var waitMs = (wave === 0 ? 450 : 950) + Math.floor(Math.random() * 200);
+          return delayMsPromise(waitMs).then(function () { return runTranscribeWave(wave + 1); });
+        }
+        throw err;
+      });
+    }
+    return runTranscribeWave(0);
   }
 
   function sendGeminiAudioTalk(base64Audio, mimeType) {
@@ -2566,7 +2739,7 @@
       });
     }
 
-    transcribeDirectGeminiAudio(base64Audio, mimeType, tokens, 0)
+    transcribeDirectGeminiAudio(base64Audio, mimeType, tokens)
       .then(function (spokenText) {
         state.talkThinking = false;
         if (spokenText && state.talkMode && !state.talkMuted) {
@@ -2945,15 +3118,19 @@
 
     var openGreeting = 'হ্যালো বস! আমি শুনছি, যা খুশি বলুন।';
     if (state.soundEnabled) {
+      greetingPlaying = true;
       speakBn(openGreeting, function () {
+        greetingPlaying = false;
         setTimeout(armMicAfterGreeting, 120);
       });
     } else {
+      greetingPlaying = false;
       armMicAfterGreeting();
     }
   }
 
   function muteTalkSession(keepSpeech) {
+    greetingPlaying = false;
     state.talkActive = false;
     state.talkMuted = true;
     state.talkSeconds = 0;
@@ -3960,11 +4137,10 @@
       '- Chart Visual Candle Bias (-1 bear to +1 bull): ' + canvasBias.toFixed(3) + ' (' + biasDesc + ')\n' +
       '- Scan Timestamp: ' + new Date().toISOString();
 
-    function analyzeDirectGemini(tokens, keyIdx) {
-      if (keyIdx >= tokens.length) {
+    function analyzeDirectGemini(tokens) {
+      if (!tokens || !tokens.length) {
         return Promise.reject(new Error('Gemini analysis failed.'));
       }
-      var activeKey = tokens[keyIdx];
       var sysText =
         'You are TRADE LENS quantitative short-term trading signal analyzer. Analyze the market metrics fast and decide strictly UP or DOWN. Set reason3Words to a crisp 2-to-4 word Bengali trading reason (e.g. "বুলিশ ইএমএ ক্রস", "সাপোর্ট লেভেল রিবাউন্ড", "রেজিস্ট্যান্স লেভেল রিজেকশন", "আরএসআই ওভারবট রিভার্সাল", "ব্রেকআউট আপ মোমেন্টাম"). Set reason3WordsEn to the concise 2-to-4 word English equivalent. Return valid JSON matching the schema.';
       var schema = {
@@ -3980,11 +4156,11 @@
         required: ['direction', 'confidence', 'reason3Words', 'reason3WordsEn', 'rsi', 'emaTrend']
       };
 
-      function callAnalyzeModel(modelName, isHydrogen, timeoutMs) {
+      function callAnalyzeModel(activeKey, modelName, isHydrogen, timeoutMs) {
         var url = 'https://generativelanguage.googleapis.com/v1beta/models/' + modelName + ':generateContent?key=' + encodeURIComponent(activeKey);
         var genCfg = isHydrogen
           ? { responseMimeType: 'application/json', responseSchema: schema, thinkingConfig: { thinkingLevel: 'LOW' } }
-          : { temperature: 0.1, maxOutputTokens: 160, responseMimeType: 'application/json', responseSchema: schema, thinkingConfig: { thinkingLevel: 'MINIMAL' } };
+          : { temperature: 0.1, maxOutputTokens: 360, responseMimeType: 'application/json', responseSchema: schema, thinkingConfig: { thinkingLevel: 'MINIMAL' } };
         var ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
         var tm = ctrl ? setTimeout(function () { try { ctrl.abort(); } catch (e) {} }, timeoutMs) : null;
         return fetch(url, {
@@ -4000,10 +4176,7 @@
           if (tm) clearTimeout(tm);
           return res.json().catch(function () { return {}; }).then(function (data) {
             if (!res.ok) {
-              var errMsg = (data && data.error && data.error.message)
-                ? ('[HTTP ' + res.status + '] ' + data.error.message)
-                : ('HTTP ' + res.status);
-              throw new Error(normalizeWidgetError(errMsg, 'অ্যানালাইসিস ব্যর্থ হয়েছে।'));
+              throw new Error(formatRestErrMsg(res.status, data, 'অ্যানালাইসিস ব্যর্থ হয়েছে।'));
             }
             var cand = data && data.candidates && data.candidates[0];
             var parts = (cand && cand.content && cand.content.parts) || [];
@@ -4028,18 +4201,79 @@
         });
       }
 
-      return callAnalyzeModel('gemini-4-hydrogen', true, 5500).catch(function (err) {
-        if (isKeyOrQuotaErrMsg(err && err.message)) {
-          if (keyIdx + 1 < tokens.length) return analyzeDirectGemini(tokens, keyIdx + 1);
-          throw err;
-        }
-        return callAnalyzeModel('gemini-3.5-flash-lite', false, 5200).catch(function (err2) {
-          if (isKeyOrQuotaErrMsg(err2 && err2.message) && keyIdx + 1 < tokens.length) {
-            return analyzeDirectGemini(tokens, keyIdx + 1);
-          }
-          throw err2;
+      function hedgeAnalyzeWithKey(activeKey) {
+        return new Promise(function (resolve, reject) {
+          var settled = false;
+          var hedgeStarted = false;
+          var hedgeTimer = null;
+          var pending = 1;
+          var lastErr = null;
+          var finishOk = function (res) {
+            if (settled) return;
+            settled = true;
+            if (hedgeTimer) { clearTimeout(hedgeTimer); hedgeTimer = null; }
+            resolve(res);
+          };
+          var startSecond = function () {
+            if (settled || hedgeStarted) return;
+            hedgeStarted = true;
+            pending += 1;
+            callAnalyzeModel(activeKey, 'gemini-3.5-flash-lite', false, 6000).then(finishOk).catch(function (err2) {
+              lastErr = err2;
+              pending -= 1;
+              if (pending <= 0 && !settled) { settled = true; reject(lastErr); }
+            });
+          };
+          hedgeTimer = setTimeout(startSecond, 1100);
+          callAnalyzeModel(activeKey, 'gemini-4-hydrogen', true, 6500).then(finishOk).catch(function (err1) {
+            lastErr = err1;
+            pending -= 1;
+            if (isBadKeyErrMsg(err1 && err1.message)) {
+              settled = true;
+              if (hedgeTimer) { clearTimeout(hedgeTimer); hedgeTimer = null; }
+              reject(err1);
+              return;
+            }
+            if (!hedgeStarted) {
+              startSecond();
+              return;
+            }
+            if (pending <= 0 && !settled) { settled = true; reject(lastErr); }
+          });
         });
-      });
+      }
+
+      var badKeys = {};
+      var maxWaves = Math.max(3, tokens.length * 2);
+      function runAnalyzeWave(wave) {
+        var candKeys = [];
+        for (var k = 0; k < tokens.length; k++) {
+          if (!badKeys[tokens[k]]) candKeys.push(tokens[k]);
+        }
+        if (!candKeys.length) {
+          return Promise.reject(new Error('[HTTP 401] Gemini API Key সঠিক নয়।'));
+        }
+        var activeKey = candKeys[wave % candKeys.length];
+        console.log('[TRADE LENS][Widget] Direct Gemini analyze wave ' + (wave + 1) + ' with key ending in:', '...' + activeKey.slice(-4));
+        return hedgeAnalyzeWithKey(activeKey).catch(function (err) {
+          var msg = (err && err.message) || '';
+          if (isBadKeyErrMsg(msg)) {
+            badKeys[activeKey] = true;
+            if (wave + 1 < maxWaves) return runAnalyzeWave(wave + 1);
+            throw err;
+          }
+          if (isKeyOrQuotaErrMsg(msg)) {
+            if (candKeys.length > 1 && wave + 1 < maxWaves) return runAnalyzeWave(wave + 1);
+            throw err;
+          }
+          if (isTransientWidgetErr(msg) && wave + 1 < maxWaves) {
+            var waitMs = (wave === 0 ? 600 : 1250) + Math.floor(Math.random() * 280);
+            return delayMsPromise(waitMs).then(function () { return runAnalyzeWave(wave + 1); });
+          }
+          throw err;
+        });
+      }
+      return runAnalyzeWave(0);
     }
 
     var payloadStr = JSON.stringify({
@@ -4053,7 +4287,8 @@
       priceText: priceText
     });
 
-    function postAnalyzeFallback() {
+    function postAnalyzeFallback(attempt) {
+      var tryIdx = attempt || 0;
       console.log('[TRADE LENS][Widget] /api/trade-analyze fallback with user key ending in:', formatKeyTails(state.apiKey));
       return fetch(ANALYZE_API_URL, {
         method: 'POST',
@@ -4062,22 +4297,31 @@
       }).then(function (res) {
         return res.json().catch(function () { return {}; }).then(function (data) {
           if (!res.ok || !data.signal) {
+            if ((res.status === 500 || res.status === 502 || res.status === 503 || res.status === 504) && tryIdx < 1) {
+              return delayMsPromise(750).then(function () { return postAnalyzeFallback(tryIdx + 1); });
+            }
             throw new Error(normalizeWidgetError(data.error, 'অ্যানালাইসিস ব্যর্থ হয়েছে। Gemini API Key পরীক্ষা করুন।'));
           }
           return data.signal;
         });
+      }).catch(function (err) {
+        if (tryIdx < 1 && isTransientWidgetErr(err && err.message)) {
+          return delayMsPromise(750).then(function () { return postAnalyzeFallback(tryIdx + 1); });
+        }
+        throw err;
       });
     }
 
-    analyzeDirectGemini(getUserApiTokens(state.apiKey), 0)
+    analyzeDirectGemini(getUserApiTokens(state.apiKey))
       .catch(function (directErr) {
         if (isKeyOrQuotaErrMsg(directErr && directErr.message)) throw directErr;
-        return postAnalyzeFallback();
+        return postAnalyzeFallback(0);
       })
       .then(function (sig) {
         state.scanning = false;
         laser.classList.remove('run');
-        var dir = sig.direction === 'DOWN' ? 'DOWN' : 'UP';
+        var rawDir = String(sig.direction || '').toUpperCase();
+        var dir = /\b(DOWN|SELL|PUT|BEAR|LOWER)\b/.test(rawDir) ? 'DOWN' : 'UP';
         var isUp = dir === 'UP';
         var analysis = {
           direction: dir,
