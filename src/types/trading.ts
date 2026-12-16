@@ -58,6 +58,8 @@ export interface TradeExecutionRecord {
 
 export interface ActiveSignal {
   direction: SignalDirection;
+  tradable?: boolean;
+  riskStatus?: 'SAFE' | 'RISKY';
   timeframe: Timeframe;
   tradeCount: TradeCount;
   confidence: number;

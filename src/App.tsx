@@ -1058,6 +1058,8 @@ export default function App() {
     ): Promise<{
       ok: boolean;
       direction?: SignalDirection;
+      tradable?: boolean;
+      riskStatus?: 'SAFE' | 'RISKY';
       asset?: string;
       timeframe?: Timeframe;
       tradeCount?: TradeCount;
@@ -1121,6 +1123,8 @@ export default function App() {
 
         const fetchSignal = async (attempt = 0): Promise<{
           direction: SignalDirection;
+          tradable?: boolean;
+          riskStatus?: 'SAFE' | 'RISKY';
           confidence: number;
           reason3Words: string;
           reason3WordsEn: string;
@@ -1140,6 +1144,8 @@ export default function App() {
             const data = (await res.json().catch(() => ({}))) as {
               signal?: {
                 direction: SignalDirection;
+                tradable?: boolean;
+                riskStatus?: 'SAFE' | 'RISKY';
                 confidence: number;
                 reason3Words: string;
                 reason3WordsEn: string;
@@ -1176,13 +1182,22 @@ export default function App() {
 
         const aiSignal = await fetchSignal(0);
         const direction: SignalDirection = aiSignal.direction === 'DOWN' ? 'DOWN' : 'UP';
+        const isRisky =
+          aiSignal.tradable === false ||
+          aiSignal.riskStatus === 'RISKY' ||
+          aiSignal.confidence < 72;
+        const tradable = !isRisky;
+        const riskStatus: 'SAFE' | 'RISKY' = tradable ? 'SAFE' : 'RISKY';
+        const actuallyExecuted = tradable && autoSnapshot;
         const signal: TradeAnalysisContext = {
           direction,
+          tradable,
+          riskStatus,
           timeframe: tfSnapshot,
           tradeCount: count,
           confidence: aiSignal.confidence,
           timestamp: Date.now(),
-          autoExecuted: autoSnapshot,
+          autoExecuted: actuallyExecuted,
           asset: assetSnapshot,
           entryPrice: priceSnapshot,
           reason3Words: aiSignal.reason3Words,
@@ -1196,10 +1211,13 @@ export default function App() {
         setLastTradeContext(signal);
         setCooldownSeconds(2);
 
-        const autoNote =
-          langSnapshot === 'bn'
-            ? `আমরা এই ${direction === 'UP' ? 'UP (BUY)' : 'DOWN (SELL)'} ট্রেডটা "${signal.reason3Words}"-এর জন্য নিছি (${signal.asset}, ${signal.timeframe}, কনফিডেন্স ${signal.confidence}%)।`
-            : `We took this ${direction} trade for "${signal.reason3WordsEn}" (${signal.asset}, ${signal.timeframe}, ${signal.confidence}% confidence).`;
+        const autoNote = isRisky
+          ? langSnapshot === 'bn'
+            ? `⚠️ মার্কেট এখন ঝুঁকিপূর্ণ (${signal.asset}, ${signal.timeframe}) — "${signal.reason3Words}" (কনফিডেন্স ${signal.confidence}%)। তাই ট্রেড নেওয়া হয়নি।`
+            : `Market is risky (${signal.asset}, ${signal.timeframe}) — "${signal.reason3WordsEn}" (${signal.confidence}% confidence). Trade skipped for safety.`
+          : langSnapshot === 'bn'
+          ? `আমরা এই ${direction === 'UP' ? 'UP (BUY)' : 'DOWN (SELL)'} ট্রেডটা "${signal.reason3Words}"-এর জন্য নিছি (${signal.asset}, ${signal.timeframe}, কনফিডেন্স ${signal.confidence}%)।`
+          : `We took this ${direction} trade for "${signal.reason3WordsEn}" (${signal.asset}, ${signal.timeframe}, ${signal.confidence}% confidence).`;
 
         setChatMessages((prev) => [
           ...prev.slice(-24),
@@ -1211,17 +1229,21 @@ export default function App() {
           }
         ]);
 
-        playSoundFx(direction === 'UP' ? 'signalUp' : 'signalDown', soundSnapshot);
+        playSoundFx(isRisky ? 'signalDown' : direction === 'UP' ? 'signalUp' : 'signalDown', soundSnapshot);
         if (voiceSnapshot) {
-          speakBengali(
-            direction === 'UP'
-              ? BN_VOICE_MESSAGES.signalUp(count, autoSnapshot, signal.reason3Words)
-              : BN_VOICE_MESSAGES.signalDown(count, autoSnapshot, signal.reason3Words),
-            true
-          );
+          if (isRisky) {
+            speakBengali(`সতর্কতা! মার্কেট এখন ঝুঁকিপূর্ণ। ${signal.reason3Words}। তাই কোনো ট্রেড নেওয়া হয়নি।`, true);
+          } else {
+            speakBengali(
+              direction === 'UP'
+                ? BN_VOICE_MESSAGES.signalUp(count, autoSnapshot, signal.reason3Words)
+                : BN_VOICE_MESSAGES.signalDown(count, autoSnapshot, signal.reason3Words),
+              true
+            );
+          }
         }
 
-        if (autoSnapshot) {
+        if (actuallyExecuted) {
           setIsExecutingTrades(true);
           try {
             const safeBtn = findSafeTradeButton(direction);
@@ -1263,6 +1285,8 @@ export default function App() {
         return {
           ok: true,
           direction,
+          tradable,
+          riskStatus,
           asset: signal.asset,
           timeframe: tfSnapshot,
           tradeCount: count,
@@ -1271,7 +1295,7 @@ export default function App() {
           reason3WordsEn: signal.reason3WordsEn,
           rsi: signal.rsi,
           emaTrend: signal.emaTrend,
-          executed: autoSnapshot
+          executed: actuallyExecuted
         };
       } catch (err) {
         const msg = formatClientErrorMessage(err);
@@ -1412,9 +1436,26 @@ export default function App() {
         }
 
         if (call.name === 'place_manual_trade') {
-          const fallbackDir: SignalDirection = snap.lastTradeContext?.direction || 'UP';
           const rawDir =
             typeof args.direction === 'string' ? args.direction.trim().toUpperCase() : '';
+          if (
+            rawDir !== 'UP' &&
+            rawDir !== 'DOWN' &&
+            (snap.lastTradeContext?.tradable === false ||
+              snap.lastTradeContext?.riskStatus === 'RISKY')
+          ) {
+            responses.push({
+              id: call.id,
+              name: call.name,
+              response: {
+                ok: false,
+                error:
+                  'সর্বশেষ স্ক্যানে মার্কেট ঝুঁকিপূর্ণ পাওয়া গেছে—ট্রেড নিতে চাইলে আপ না ডাউন স্পষ্ট বলুন বা আবার স্ক্যান করুন।'
+              }
+            });
+            continue;
+          }
+          const fallbackDir: SignalDirection = snap.lastTradeContext?.direction || 'UP';
           const dir: SignalDirection =
             rawDir === 'DOWN' ? 'DOWN' : rawDir === 'UP' ? 'UP' : fallbackDir;
           const cntRaw = Math.round(

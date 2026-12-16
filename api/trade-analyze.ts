@@ -38,6 +38,8 @@ export interface TradeAnalyzeRequestBody {
 
 export interface AnalyzedSignalPayload {
   direction: 'UP' | 'DOWN';
+  tradable: boolean;
+  riskStatus: 'SAFE' | 'RISKY';
   confidence: number;
   reason3Words: string;
   reason3WordsEn: string;
@@ -300,7 +302,7 @@ export async function processTradeAnalyze(
               thinkingConfig: { thinkingLevel: ThinkingLevel.MINIMAL }
             }),
         systemInstruction:
-          'You are TRADE LENS quantitative short-term trading analyst. Carefully inspect the attached chart screenshot (if provided) and the market metrics. Look closely at the rightmost recent candlesticks: price direction, consecutive red vs green candles, lower highs/lower lows vs higher highs/higher lows, and wick rejections. Be strictly objective and unbiased between UP and DOWN: choose DOWN whenever recent candles/trend/momentum are bearish, falling, or rejecting resistance; choose UP whenever recent candles/trend/momentum are bullish, rising, or bouncing off support. NEVER default to UP in a downtrend. Set reason3Words to a crisp 2-to-4 word Bengali technical reason matching your chosen direction (e.g. "বেয়ারিশ ট্রেন্ড পতন", "রেজিস্ট্যান্স লেভেল রিজেকশন", "বুলিশ ইএমএ ক্রস", "সাপোর্ট লেভেল রিবাউন্ড"). Set reason3WordsEn to the concise 2-to-4 word English equivalent. Return valid JSON matching the schema.',
+          'You are TRADE LENS quantitative short-term binary trading analyst. Inspect the attached live chart screenshot (if provided) and the market metrics carefully before deciding. Evaluate BOTH UP and DOWN completely equally without any default bias, and protect the trader from choppy/uncertain markets:\n1) Set tradable: true and riskStatus: "SAFE" (confidence 74-96) when the chart shows clear directional momentum—either UP (steady bullish candles, higher lows, upward breakout, or clean support bounce) or DOWN (steady bearish candles, lower highs, downward breakdown, or clean resistance rejection).\n2) Set tradable: false and riskStatus: "RISKY" (confidence 40-69) whenever the market is risky, choppy, sideways consolidation, full of overlapping opposing wicks/dojis, erratic spikes, or unclear—so NO risky trade is forced.\nSet reason3Words to a crisp 2-to-4 word Bengali reason matching the outcome (UP: "বুলিশ ইএমএ ক্রস" / "সাপোর্ট লেভেল রিবাউন্ড"; DOWN: "বেয়ারিশ ট্রেন্ড পতন" / "রেজিস্ট্যান্স লেভেল রিজেকশন"; RISKY: "সাইডওয়েজ অস্থির মার্কেট" / "দোজি ঝুঁকিপূর্ণ ক্যান্ডেল"). Set reason3WordsEn to the concise 2-to-4 word English equivalent. Return valid JSON matching the schema.',
         responseMimeType: 'application/json',
         responseSchema: {
           type: Type.OBJECT,
@@ -308,19 +310,28 @@ export async function processTradeAnalyze(
             direction: {
               type: Type.STRING,
               enum: ['UP', 'DOWN'],
-              description: 'Strictly UP or DOWN based objectively on chart trend and candles'
+              description: 'Best directional lean UP or DOWN based objectively on chart trend and candles'
+            },
+            tradable: {
+              type: Type.BOOLEAN,
+              description: 'true ONLY if clear tradable edge exists; false if market is risky, choppy, sideways, or indecisive'
+            },
+            riskStatus: {
+              type: Type.STRING,
+              enum: ['SAFE', 'RISKY'],
+              description: 'SAFE when tradable is true, RISKY when market is dangerous/sideways/unclear'
             },
             confidence: {
               type: Type.INTEGER,
-              description: 'Confidence score integer between 78 and 97'
+              description: 'Confidence score integer: 74-96 for SAFE setups, 40-69 for RISKY setups'
             },
             reason3Words: {
               type: Type.STRING,
-              description: 'Concise 2 to 4 word Bengali technical reason matching direction'
+              description: 'Concise 2 to 4 word Bengali technical or risk reason'
             },
             reason3WordsEn: {
               type: Type.STRING,
-              description: 'Concise 2 to 4 word English technical reason matching direction'
+              description: 'Concise 2 to 4 word English technical or risk reason'
             },
             rsi: {
               type: Type.INTEGER,
@@ -334,6 +345,8 @@ export async function processTradeAnalyze(
           },
           required: [
             'direction',
+            'tradable',
+            'riskStatus',
             'confidence',
             'reason3Words',
             'reason3WordsEn',
@@ -361,9 +374,7 @@ export async function processTradeAnalyze(
     const rawTrend = String(parsed.emaTrend || '').toUpperCase();
     const hasDownCue = /\b(DOWN|SELL|PUT|BEAR|LOWER)\b/.test(rawDir);
     const hasUpCue = /\b(UP|BUY|CALL|BULL|HIGHER)\b/.test(rawDir);
-    const fallbackDown =
-      rawTrend.includes('BEAR') ||
-      (typeof payload.canvasBias === 'number' && payload.canvasBias < -0.05);
+    const fallbackDown = rawTrend.includes('BEAR');
     const direction: 'UP' | 'DOWN' = hasDownCue
       ? 'DOWN'
       : hasUpCue
@@ -375,8 +386,19 @@ export async function processTradeAnalyze(
       rawTrend.includes('BEAR') ? 'BEARISH' : rawTrend.includes('BULL') ? 'BULLISH' : direction === 'DOWN' ? 'BEARISH' : 'BULLISH';
     const confidenceRaw = Number(parsed.confidence);
     const confidence = Number.isFinite(confidenceRaw)
-      ? Math.min(97, Math.max(75, Math.round(confidenceRaw)))
-      : 88;
+      ? Math.min(97, Math.max(40, Math.round(confidenceRaw)))
+      : 82;
+    const rawRisk = String(parsed.riskStatus || '').toUpperCase();
+    const isRisky =
+      parsed.tradable === false ||
+      rawRisk.includes('RISK') ||
+      rawDir.includes('RISK') ||
+      rawDir.includes('HOLD') ||
+      rawDir.includes('WAIT') ||
+      rawDir.includes('SKIP') ||
+      confidence < 72;
+    const tradable = !isRisky;
+    const riskStatus: 'SAFE' | 'RISKY' = tradable ? 'SAFE' : 'RISKY';
     const rsiRaw = Number(parsed.rsi);
     const rsi = Number.isFinite(rsiRaw)
       ? Math.min(88, Math.max(15, Math.round(rsiRaw)))
@@ -387,12 +409,16 @@ export async function processTradeAnalyze(
     const reason3Words =
       typeof parsed.reason3Words === 'string' && parsed.reason3Words.trim()
         ? parsed.reason3Words.trim()
+        : !tradable
+        ? 'সাইডওয়েজ অস্থির মার্কেট'
         : direction === 'UP'
         ? 'বুলিশ ইএমএ ক্রস'
         : 'বেয়ারিশ ইএমএ ক্রস';
     const reason3WordsEn =
       typeof parsed.reason3WordsEn === 'string' && parsed.reason3WordsEn.trim()
         ? parsed.reason3WordsEn.trim()
+        : !tradable
+        ? 'Sideways Risky Market'
         : direction === 'UP'
         ? 'Bullish EMA Cross'
         : 'Bearish EMA Cross';
@@ -402,6 +428,8 @@ export async function processTradeAnalyze(
       body: {
         signal: {
           direction,
+          tradable,
+          riskStatus,
           confidence,
           reason3Words,
           reason3WordsEn,
@@ -439,7 +467,7 @@ export async function processTradeAnalyze(
       if (settled || hedgeStarted) return;
       hedgeStarted = true;
       pendingCount += 1;
-      callAnalyzeModel('gemini-3.5-flash-lite', false, Math.max(2500, budgetMs - 1400))
+      callAnalyzeModel('gemini-3.5-flash-lite', false, Math.max(2400, budgetMs - 2200))
         .then(finish)
         .catch((err) => {
           lastErr = err;
@@ -456,9 +484,9 @@ export async function processTradeAnalyze(
       finish({ status: mapped.status, body: { error: mapped.message } });
     }, budgetMs);
 
-    hedgeTimer = setTimeout(startHedge, Math.min(1100, Math.floor(budgetMs * 0.3)));
+    hedgeTimer = setTimeout(startHedge, Math.min(2500, Math.floor(budgetMs * 0.48)));
 
-    callAnalyzeModel('gemini-4-hydrogen', true, Math.min(4800, budgetMs))
+    callAnalyzeModel('gemini-4-hydrogen', true, Math.min(5400, budgetMs))
       .then(finish)
       .catch((err) => {
         lastErr = err;

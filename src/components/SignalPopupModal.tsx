@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
-import { ArrowDownRight, ArrowUpRight, CheckCircle2, Sparkles, X } from 'lucide-react';
+import { AlertTriangle, ArrowDownRight, ArrowUpRight, CheckCircle2, Sparkles, X } from 'lucide-react';
 import { ActiveSignal, Language } from '../types/trading';
 import { TRANSLATIONS } from '../utils/i18n';
 
@@ -13,6 +13,8 @@ interface SignalPopupModalProps {
 export const SignalPopupModal: React.FC<SignalPopupModalProps> = ({ signal, lang, onClose }) => {
   const t = TRANSLATIONS[lang];
   const [tilt, setTilt] = useState({ rx: 0, ry: 0 });
+  const isRisky = Boolean(signal && (signal.tradable === false || signal.riskStatus === 'RISKY'));
+  const isUp = Boolean(signal && !isRisky && signal.direction === 'UP');
 
   const handleMouseMove = (e: React.MouseEvent<HTMLDivElement>) => {
     const rect = e.currentTarget.getBoundingClientRect();
@@ -27,7 +29,7 @@ export const SignalPopupModal: React.FC<SignalPopupModalProps> = ({ signal, lang
     if (!signal) return;
     const timer = window.setTimeout(() => {
       onClose();
-    }, 3000);
+    }, 3400);
     return () => window.clearTimeout(timer);
   }, [signal, onClose]);
 
@@ -62,7 +64,9 @@ export const SignalPopupModal: React.FC<SignalPopupModalProps> = ({ signal, lang
             onClick={(e) => e.stopPropagation()}
             style={{ transformStyle: 'preserve-3d' }}
             className={`relative w-full max-w-md overflow-hidden rounded-2xl border bg-gradient-to-b from-[#121c36] via-[#0c1324] to-[#070b16] p-6 shadow-2xl ${
-              signal.direction === 'UP'
+              isRisky
+                ? 'border-[#f59e0b]/65 shadow-[0_28px_70px_rgba(245,158,11,0.28)]'
+                : isUp
                 ? 'border-[#10b981]/65 shadow-[0_28px_70px_rgba(16,185,129,0.28)]'
                 : 'border-[#ef4444]/65 shadow-[0_28px_70px_rgba(239,68,68,0.28)]'
             }`}
@@ -70,7 +74,7 @@ export const SignalPopupModal: React.FC<SignalPopupModalProps> = ({ signal, lang
             {/* Top 3D Accent Edge Highlight */}
             <div
               className={`pointer-events-none absolute inset-x-0 top-0 h-1 bg-gradient-to-r from-transparent ${
-                signal.direction === 'UP' ? 'via-[#10b981]' : 'via-[#ef4444]'
+                isRisky ? 'via-[#f59e0b]' : isUp ? 'via-[#10b981]' : 'via-[#ef4444]'
               } to-transparent`}
             />
 
@@ -99,21 +103,27 @@ export const SignalPopupModal: React.FC<SignalPopupModalProps> = ({ signal, lang
                   animate={{ rotate: 360 }}
                   transition={{ duration: 9, repeat: Infinity, ease: 'linear' }}
                   className={`absolute inset-0 rounded-2xl border border-dashed ${
-                    signal.direction === 'UP'
+                    isRisky
+                      ? 'border-[#f59e0b]/45'
+                      : isUp
                       ? 'border-[#10b981]/45'
                       : 'border-[#ef4444]/45'
                   }`}
                 />
                 <motion.div
-                  animate={{ y: signal.direction === 'UP' ? [-3, 3, -3] : [3, -3, 3] }}
+                  animate={{ y: isUp ? [-3, 3, -3] : [3, -3, 3] }}
                   transition={{ duration: 1.8, repeat: Infinity, ease: 'easeInOut' }}
                   className={`flex h-16 w-16 items-center justify-center rounded-2xl border shadow-lg ${
-                    signal.direction === 'UP'
+                    isRisky
+                      ? 'border-[#f59e0b]/60 bg-[#f59e0b]/20 text-[#f59e0b] shadow-[0_0_28px_rgba(245,158,11,0.4)]'
+                      : isUp
                       ? 'border-[#10b981]/60 bg-[#10b981]/20 text-[#10b981] shadow-[0_0_28px_rgba(16,185,129,0.4)]'
                       : 'border-[#ef4444]/60 bg-[#ef4444]/20 text-[#ef4444] shadow-[0_0_28px_rgba(239,68,68,0.4)]'
                   }`}
                 >
-                  {signal.direction === 'UP' ? (
+                  {isRisky ? (
+                    <AlertTriangle className="h-9 w-9" strokeWidth={2.5} />
+                  ) : isUp ? (
                     <ArrowUpRight className="h-9 w-9" strokeWidth={2.75} />
                   ) : (
                     <ArrowDownRight className="h-9 w-9" strokeWidth={2.75} />
@@ -127,19 +137,25 @@ export const SignalPopupModal: React.FC<SignalPopupModalProps> = ({ signal, lang
                 animate={{ opacity: 1, y: 0 }}
                 transition={{ delay: 0.09, duration: 0.22 }}
                 className={`mt-4 text-3xl font-extrabold tracking-tight ${
-                  signal.direction === 'UP' ? 'text-[#10b981]' : 'text-[#ef4444]'
+                  isRisky ? 'text-[#f59e0b]' : isUp ? 'text-[#10b981]' : 'text-[#ef4444]'
                 }`}
               >
-                {signal.direction === 'UP' ? t.signalUpTitle : t.signalDownTitle}
+                {isRisky ? t.signalRiskyTitle : isUp ? t.signalUpTitle : t.signalDownTitle}
               </motion.h2>
 
               <p className="mt-2 text-sm text-slate-300">
-                {signal.direction === 'UP' ? t.signalUpSub : t.signalDownSub}
+                {isRisky ? t.signalRiskySub : isUp ? t.signalUpSub : t.signalDownSub}
               </p>
 
               <div className="mt-4 rounded-xl border border-[#22d3ee]/40 bg-[#081529] px-4 py-2.5 shadow-inner">
                 <p className="text-[11px] font-semibold text-slate-400">
-                  {lang === 'bn' ? 'আমরা এই ট্রেডটা এইজন্য নিছি:' : 'Reason for this trade:'}
+                  {isRisky
+                    ? lang === 'bn'
+                      ? 'ঝুঁকির কারণ:'
+                      : 'Risk Reason:'
+                    : lang === 'bn'
+                    ? 'আমরা এই ট্রেডটা এইজন্য নিছি:'
+                    : 'Reason for this trade:'}
                 </p>
                 <p className="mt-0.5 text-base font-extrabold text-[#22d3ee]">
                   {lang === 'bn' ? signal.reason3Words : signal.reason3WordsEn}
@@ -148,13 +164,19 @@ export const SignalPopupModal: React.FC<SignalPopupModalProps> = ({ signal, lang
 
               <div className="mt-3 rounded-xl border border-white/10 bg-[#060a14]/90 px-4 py-3 text-xs text-slate-300 shadow-inner">
                 <div className="flex items-center justify-center gap-2">
-                  {signal.autoExecuted ? (
+                  {isRisky ? (
+                    <AlertTriangle className="h-4 w-4 shrink-0 text-[#f59e0b]" />
+                  ) : signal.autoExecuted ? (
                     <CheckCircle2 className="h-4 w-4 shrink-0 text-[#00e5ff]" />
                   ) : (
                     <Sparkles className="h-4 w-4 shrink-0 text-[#a855f7]" />
                   )}
                   <span>
-                    {signal.autoExecuted ? t.autoExecutedInfo : t.manualSignalInfo}
+                    {isRisky
+                      ? t.riskySkippedInfo
+                      : signal.autoExecuted
+                      ? t.autoExecutedInfo
+                      : t.manualSignalInfo}
                   </span>
                 </div>
               </div>
@@ -163,7 +185,9 @@ export const SignalPopupModal: React.FC<SignalPopupModalProps> = ({ signal, lang
                 type="button"
                 onClick={onClose}
                 className={`mt-5 w-full rounded-xl px-5 py-3 text-sm font-bold transition-transform active:translate-y-[2px] focus-visible:outline-2 focus-visible:outline-[#00e5ff] ${
-                  signal.direction === 'UP'
+                  isRisky
+                    ? 'bg-[#f59e0b] text-slate-950 shadow-[0_4px_0_#92400e,0_12px_24px_rgba(245,158,11,0.28)] hover:bg-[#fbbf24]'
+                    : isUp
                     ? 'bg-[#10b981] text-slate-950 shadow-[0_4px_0_#097552,0_12px_24px_rgba(16,185,129,0.28)] hover:bg-[#14c98d]'
                     : 'bg-[#ef4444] text-white shadow-[0_4px_0_#991b1b,0_12px_24px_rgba(239,68,68,0.28)] hover:bg-[#f05252]'
                 }`}
@@ -176,8 +200,14 @@ export const SignalPopupModal: React.FC<SignalPopupModalProps> = ({ signal, lang
                   key={`pop-bar-${signal.timestamp}`}
                   initial={{ width: '100%' }}
                   animate={{ width: '0%' }}
-                  transition={{ duration: 3, ease: 'linear' }}
-                  className={signal.direction === 'UP' ? 'h-full bg-[#10b981]' : 'h-full bg-[#ef4444]'}
+                  transition={{ duration: 3.4, ease: 'linear' }}
+                  className={
+                    isRisky
+                      ? 'h-full bg-[#f59e0b]'
+                      : isUp
+                      ? 'h-full bg-[#10b981]'
+                      : 'h-full bg-[#ef4444]'
+                  }
                 />
               </div>
             </div>

@@ -42,10 +42,13 @@ export const TRANSLATIONS: Record<Language, {
   signalDetected: string;
   signalUpTitle: string;
   signalDownTitle: string;
+  signalRiskyTitle: string;
   signalUpSub: string;
   signalDownSub: string;
+  signalRiskySub: string;
   autoExecutedInfo: string;
   manualSignalInfo: string;
+  riskySkippedInfo: string;
   closeSignalBtn: string;
   // Trading Terminal
   marketPairLabel: string;
@@ -167,10 +170,13 @@ export const TRANSLATIONS: Record<Language, {
     signalDetected: 'ট্রেড লেন্স সিগন্যাল প্রস্তুত',
     signalUpTitle: 'UP (BUY / CALL)',
     signalDownTitle: 'DOWN (SELL / PUT)',
+    signalRiskyTitle: 'মার্কেট ঝুঁকিপূর্ণ (RISKY)',
     signalUpSub: 'বুলিশ মোমেন্টাম শনাক্ত হয়েছে — ক্রয় (CALL) সিগন্যাল',
     signalDownSub: 'বেয়ারিশ চাপ শনাক্ত হয়েছে — বিক্রয় (PUT) সিগন্যাল',
+    signalRiskySub: 'অস্থির বা সাইডওয়েজ মার্কেট — এখন ট্রেড নেওয়া নিরাপদ নয়',
     autoExecutedInfo: 'অটো ট্রেড সক্রিয়: নির্ধারিত সংখ্যক ট্রেড স্বয়ংক্রিয়ভাবে সম্পন্ন হয়েছে।',
     manualSignalInfo: 'অটো ট্রেড বন্ধ আছে: ম্যানুয়ালি ট্রেড বাটনে ক্লিক করুন।',
+    riskySkippedInfo: 'সুরক্ষা গার্ড: মার্কেট ঝুঁকিপূর্ণ হওয়ায় কোনো ট্রেড নেওয়া হয়নি।',
     closeSignalBtn: 'ঠিক আছে',
     marketPairLabel: 'মার্কেট পেয়ার',
     payoutLabel: 'পেআউট',
@@ -292,10 +298,13 @@ export const TRANSLATIONS: Record<Language, {
     signalDetected: 'Trade Lens Signal Ready',
     signalUpTitle: 'UP (BUY / CALL)',
     signalDownTitle: 'DOWN (SELL / PUT)',
+    signalRiskyTitle: 'MARKET RISKY (SKIP)',
     signalUpSub: 'Bullish momentum confirmed — CALL entry signal',
     signalDownSub: 'Bearish pressure confirmed — PUT entry signal',
+    signalRiskySub: 'Choppy or sideways market — not safe for trade entry',
     autoExecutedInfo: 'Auto Trade ON: Selected trade count executed automatically.',
     manualSignalInfo: 'Auto Trade OFF: Click UP / BUY or DOWN / SELL manually.',
+    riskySkippedInfo: 'Safety Guard: Market is risky so no trade was placed.',
     closeSignalBtn: 'Dismiss',
     marketPairLabel: 'Asset Pair',
     payoutLabel: 'Payout',
