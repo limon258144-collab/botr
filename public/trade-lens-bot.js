@@ -778,8 +778,69 @@
     return 'Quotex Pair';
   }
 
+  var priceTickBuffer = [];
+
+  function detectQuotexPriceText() {
+    try {
+      var sels = document.querySelectorAll('[class*="price"], [class*="quote"], [class*="rate"], [class*="strike"], [class*="ticker"], [class*="current"], [data-test*="price"]');
+      for (var i = 0; i < sels.length; i++) {
+        var el = sels[i];
+        if (!el || (el.closest && (el.closest('#tl-root') || el.closest('#tl-root-host')))) continue;
+        var txt = (el.innerText || el.textContent || '').replace(/,/g, '').replace(/\s+/g, ' ').trim();
+        if (!txt || txt.length > 26) continue;
+        var m = /(?:^|\s)(\d+\.\d{1,6})(?:\s|$)/.exec(txt);
+        if (m) return m[1];
+      }
+      if (document.title) {
+        var tm = /(\d+\.\d{2,6})/.exec(String(document.title).replace(/,/g, ''));
+        if (tm) return tm[1];
+      }
+    } catch (e) {}
+    return '';
+  }
+
+  function sampleLivePriceTick(rawText) {
+    try {
+      var str = rawText || detectQuotexPriceText();
+      if (!str) return;
+      var num = parseFloat(String(str).replace(/[^0-9.]/g, ''));
+      if (!isFinite(num) || num <= 0) return;
+      var last = priceTickBuffer.length ? priceTickBuffer[priceTickBuffer.length - 1] : null;
+      if (!last || Math.abs(last.price - num) > 1e-9 || Date.now() - last.ts > 2000) {
+        priceTickBuffer.push({ price: num, raw: str, ts: Date.now() });
+        if (priceTickBuffer.length > 16) {
+          priceTickBuffer = priceTickBuffer.slice(-16);
+        }
+      }
+    } catch (e) {}
+  }
+
+  function getPriceTickSummary() {
+    sampleLivePriceTick();
+    if (!priceTickBuffer.length) return '';
+    var items = priceTickBuffer.slice(-10);
+    var vals = [];
+    for (var i = 0; i < items.length; i++) {
+      vals.push(items[i].raw || String(items[i].price));
+    }
+    if (items.length >= 2) {
+      var first = items[0].price;
+      var last = items[items.length - 1].price;
+      var diff = last - first;
+      var upMoves = 0;
+      var downMoves = 0;
+      for (var k = 1; k < items.length; k++) {
+        if (items[k].price > items[k - 1].price) upMoves += 1;
+        else if (items[k].price < items[k - 1].price) downMoves += 1;
+      }
+      var dirLabel = diff > 0 ? 'RISING' : diff < 0 ? 'FALLING' : 'FLAT';
+      return vals.join(' -> ') + ' (' + dirLabel + ', net ' + (diff >= 0 ? '+' : '') + diff.toFixed(5) + ', ticks +' + upMoves + '/-' + downMoves + ')';
+    }
+    return vals[0];
+  }
+
   function captureQuotexChartSnapshot(includeImage) {
-    var empty = { bias: 0, slope: 0, greenPx: 0, redPx: 0, imageBase64: '', mimeType: 'image/jpeg', hasVisualContent: false };
+    var empty = { bias: 0, slope: 0, greenPx: 0, redPx: 0, sliceSummary: 'N/A', rangePct: 0, imageBase64: '', mimeType: 'image/jpeg', hasVisualContent: false };
     try {
       var canvases = document.querySelectorAll('canvas');
       var list = [];
@@ -787,7 +848,7 @@
       var bestArea = 0;
       for (var i = 0; i < canvases.length; i++) {
         var cv = canvases[i];
-        if (!cv || (cv.closest && cv.closest('#tl-root'))) continue;
+        if (!cv || (cv.closest && (cv.closest('#tl-root') || cv.closest('#tl-root-host')))) continue;
         var cs = window.getComputedStyle(cv);
         if (!cs || cs.display === 'none' || cs.visibility === 'hidden' || parseFloat(cs.opacity || '1') < 0.05) continue;
         var rect = cv.getBoundingClientRect();
@@ -845,19 +906,22 @@
       }
       if (!drewAny) return empty;
 
-      var scanX = Math.max(0, Math.floor(outW * 0.44));
-      var scanW = Math.max(20, Math.floor(outW * 0.44));
-      var scanY = Math.floor(outH * 0.14);
-      var scanH = Math.max(20, Math.floor(outH * 0.72));
+      var scanX = Math.max(0, Math.floor(outW * 0.16));
+      var scanW = Math.max(40, Math.floor(outW * 0.72));
+      var scanY = Math.floor(outH * 0.10);
+      var scanH = Math.max(24, Math.floor(outH * 0.80));
       var img = octx.getImageData(scanX, scanY, scanW, scanH).data;
       var greenPx = 0;
       var redPx = 0;
       var brightPx = 0;
-      var earlyYSum = 0;
-      var earlyCount = 0;
-      var recentYSum = 0;
-      var recentCount = 0;
-      var halfScanW = Math.floor(scanW * 0.5);
+      var sliceGreen = [0, 0, 0, 0];
+      var sliceRed = [0, 0, 0, 0];
+      var sliceYSum = [0, 0, 0, 0];
+      var sliceCount = [0, 0, 0, 0];
+      var inkYSum = [0, 0, 0, 0];
+      var inkCount = [0, 0, 0, 0];
+      var minY = scanH;
+      var maxY = 0;
 
       for (var py = 0; py < scanH; py += 2) {
         for (var px = 0; px < scanW; px += 2) {
@@ -865,45 +929,87 @@
           var r = img[offIdx];
           var g = img[offIdx + 1];
           var b = img[offIdx + 2];
-          var isGreen = g > r + 24 && g > b + 16 && g > 85;
-          var isRed = r > g + 24 && r > b + 16 && r > 85;
-          if (isGreen) greenPx += 1;
-          else if (isRed) redPx += 1;
-          if (r > 55 || g > 55 || b > 70) {
+          var isGreen = g > r + 16 && g >= b - 14 && g > 70;
+          var isRed = r > g + 16 && r > b + 6 && r > 72;
+          var isBlueLine = !isGreen && !isRed && b > r + 26 && b > 105;
+          var sIdx = Math.min(3, Math.floor((px * 4) / scanW));
+          if (isGreen) {
+            greenPx += 1;
+            sliceGreen[sIdx] += 1;
+          } else if (isRed) {
+            redPx += 1;
+            sliceRed[sIdx] += 1;
+          }
+          if (r > 52 || g > 52 || b > 68) {
             brightPx += 1;
-            if (isGreen || isRed) {
-              if (px < halfScanW) {
-                earlyYSum += py;
-                earlyCount += 1;
-              } else {
-                recentYSum += py;
-                recentCount += 1;
-              }
-            }
+          }
+          if (isGreen || isRed) {
+            sliceYSum[sIdx] += py;
+            sliceCount[sIdx] += 1;
+            if (py < minY) minY = py;
+            if (py > maxY) maxY = py;
+          } else if (isBlueLine) {
+            inkYSum[sIdx] += py;
+            inkCount[sIdx] += 1;
+            if (py < minY) minY = py;
+            if (py > maxY) maxY = py;
           }
         }
       }
 
-      var colorBias = (greenPx + redPx >= 6) ? ((greenPx - redPx) / (greenPx + redPx)) : 0;
-      var slope = 0;
-      if (earlyCount >= 3 && recentCount >= 3) {
-        var earlyAvgY = earlyYSum / earlyCount;
-        var recentAvgY = recentYSum / recentCount;
-        slope = Math.max(-1, Math.min(1, (earlyAvgY - recentAvgY) / Math.max(12, scanH * 0.28)));
+      var useFallbackInk = (greenPx + redPx < 6);
+      var sliceHeights = [null, null, null, null];
+      var sliceTags = [];
+      for (var si = 0; si < 4; si++) {
+        var sc = useFallbackInk ? inkCount[si] : sliceCount[si];
+        var sy = useFallbackInk ? inkYSum[si] : sliceYSum[si];
+        if (sc >= 2) {
+          var hp = Math.round(100 - ((sy / sc) / scanH) * 100);
+          sliceHeights[si] = hp;
+          var tagCol = sliceGreen[si] > sliceRed[si] * 1.15 ? 'G' : (sliceRed[si] > sliceGreen[si] * 1.15 ? 'R' : 'M');
+          sliceTags.push('S' + (si + 1) + ':' + hp + '%(' + tagCol + ')');
+        } else {
+          sliceTags.push('S' + (si + 1) + ':N/A');
+        }
       }
-      var combinedBias = (greenPx + redPx >= 6 && earlyCount >= 3 && recentCount >= 3)
-        ? Math.max(-1, Math.min(1, colorBias * 0.6 + slope * 0.4))
-        : (greenPx + redPx >= 6 ? colorBias : slope);
-      var hasVisual = (greenPx + redPx >= 6) || (brightPx >= 35);
+
+      var rangePct = maxY > minY ? Math.round(((maxY - minY) / scanH) * 100) : 0;
+      var sliceSummary = sliceTags.join(' -> ') + ' | VRange:' + rangePct + '%';
+
+      var earlyHList = [];
+      var recentHList = [];
+      if (sliceHeights[0] !== null) earlyHList.push(sliceHeights[0]);
+      if (sliceHeights[1] !== null) earlyHList.push(sliceHeights[1]);
+      if (sliceHeights[2] !== null) recentHList.push(sliceHeights[2]);
+      if (sliceHeights[3] !== null) recentHList.push(sliceHeights[3]);
+
+      var slope = 0;
+      if (earlyHList.length > 0 && recentHList.length > 0) {
+        var eSum = 0;
+        for (var ei = 0; ei < earlyHList.length; ei++) eSum += earlyHList[ei];
+        var rSum = 0;
+        for (var ri = 0; ri < recentHList.length; ri++) rSum += recentHList[ri];
+        var eAvg = eSum / earlyHList.length;
+        var rAvg = rSum / recentHList.length;
+        slope = Math.max(-1, Math.min(1, (rAvg - eAvg) / 28));
+      } else if (sliceHeights[2] !== null && sliceHeights[3] !== null) {
+        slope = Math.max(-1, Math.min(1, (sliceHeights[3] - sliceHeights[2]) / 22));
+      }
+
+      var colorBias = (greenPx + redPx >= 4) ? ((greenPx - redPx) / (greenPx + redPx)) : 0;
+      var combinedBias = (greenPx + redPx >= 4 && Math.abs(slope) > 0.01)
+        ? Math.max(-1, Math.min(1, colorBias * 0.55 + slope * 0.45))
+        : (greenPx + redPx >= 4 ? colorBias : slope);
+      var hasVisual = (greenPx + redPx >= 3) || (brightPx >= 12);
 
       var imageBase64 = '';
       if (includeImage && hasVisual) {
         try {
-          var dataUrl = off.toDataURL('image/jpeg', 0.74);
+          var dataUrl = off.toDataURL('image/jpeg', 0.76);
           var commaIdx = dataUrl.indexOf(',');
           imageBase64 = commaIdx !== -1 ? dataUrl.slice(commaIdx + 1) : '';
           if (imageBase64.length > 260000) {
-            var smallerUrl = off.toDataURL('image/jpeg', 0.52);
+            var smallerUrl = off.toDataURL('image/jpeg', 0.54);
             var c2 = smallerUrl.indexOf(',');
             imageBase64 = c2 !== -1 ? smallerUrl.slice(c2 + 1) : imageBase64;
           }
@@ -917,6 +1023,8 @@
         slope: slope,
         greenPx: greenPx,
         redPx: redPx,
+        sliceSummary: sliceSummary,
+        rangePct: rangePct,
         imageBase64: imageBase64,
         mimeType: 'image/jpeg',
         hasVisualContent: hasVisual
@@ -928,20 +1036,6 @@
 
   function sampleQuotexCanvasBias() {
     return captureQuotexChartSnapshot(false).bias;
-  }
-
-  function detectQuotexPriceText() {
-    try {
-      var sels = document.querySelectorAll('[class*="price"], [class*="quote"], [class*="rate"], [class*="strike"], [class*="ticker"]');
-      for (var i = 0; i < sels.length; i++) {
-        var el = sels[i];
-        if (el && el.closest && el.closest('#tl-root')) continue;
-        var txt = (el.innerText || '').replace(/,/g, '').trim();
-        var m = /^\d+\.\d{2,6}$/.exec(txt);
-        if (m) return m[0];
-      }
-    } catch (e) {}
-    return '';
   }
 
   function getApiKeyStoragePrefix(passKey) {
@@ -4281,15 +4375,19 @@
     var chartSnap = captureQuotexChartSnapshot(true);
     var canvasBias = chartSnap.bias;
     var canvasSlope = chartSnap.slope;
+    var sliceSummary = chartSnap.sliceSummary || 'N/A';
+    var rangePct = chartSnap.rangePct || 0;
     var priceText = detectQuotexPriceText();
-    var biasDesc = canvasBias > 0.1
+    sampleLivePriceTick(priceText);
+    var priceTicks = getPriceTickSummary();
+    var biasDesc = canvasBias > 0.08
       ? 'Bullish / Green Candle & Upward Dominance'
-      : canvasBias < -0.1
+      : canvasBias < -0.08
       ? 'Bearish / Red Candle & Downward Dominance'
       : 'Balanced / Mixed Candles';
-    var slopeDesc = canvasSlope > 0.06
+    var slopeDesc = canvasSlope > 0.04
       ? 'Rising / Uptrend Slope'
-      : canvasSlope < -0.06
+      : canvasSlope < -0.04
       ? 'Falling / Downtrend Slope'
       : 'Flat / Sideways Slope';
     var hasChartImage = !!(chartSnap && chartSnap.imageBase64);
@@ -4299,8 +4397,11 @@
       '- Timeframe: ' + tf + '\n' +
       '- Trade Count: ' + count + '\n' +
       '- Visible Price: ' + (priceText || 'N/A') + '\n' +
-      '- Chart Screenshot Attached: ' + (hasChartImage ? 'YES (PRIMARY SOURCE: visually inspect the attached live candlestick chart carefully before anything else)' : 'NO') + '\n' +
-      '- Auxiliary Pixel Ratio Hint (-1 to +1, secondary only): ' + canvasBias.toFixed(3) + ' (' + biasDesc + ', ' + slopeDesc + ')\n' +
+      '- Recent Price Ticks: ' + (priceTicks || 'N/A') + '\n' +
+      '- 4-Slice Trajectory (S1 oldest -> S4 newest, higher % = higher price, G=green/R=red/M=mixed): ' + sliceSummary + '\n' +
+      '- Detected Candle Pixels: Green=' + (chartSnap.greenPx || 0) + ', Red=' + (chartSnap.redPx || 0) + '\n' +
+      '- Chart Screenshot Attached: ' + (hasChartImage ? 'YES (PRIMARY SOURCE: inspect the attached candlestick chart visual structure carefully)' : 'NO (rely on 4-slice trajectory, candle pixels, slope, and price ticks)') + '\n' +
+      '- Combined Bias (-1 bear to +1 bull): ' + canvasBias.toFixed(3) + ' (' + biasDesc + ', ' + slopeDesc + ')\n' +
       '- Scan Timestamp: ' + new Date().toISOString();
 
     function analyzeDirectGemini(tokens) {
@@ -4308,17 +4409,19 @@
         return Promise.reject(new Error('Gemini analysis failed.'));
       }
       var sysText =
-        'You are TRADE LENS quantitative short-term binary trading analyst. Take your time to inspect the attached live chart screenshot and metrics thoroughly before deciding. Evaluate BOTH UP and DOWN completely equally without any bias toward either side, and protect the trader from risky/choppy markets:\n' +
-        '1) Set tradable: true and riskStatus: "SAFE" (confidence 74-96) when the chart shows a clear, high-probability directional move—either UP (clear bullish candles, rising trend, higher lows, upward breakout, or support bounce) or DOWN (clear bearish candles, falling trend, lower highs, downward breakdown, or resistance rejection).\n' +
-        '2) Set tradable: false and riskStatus: "RISKY" (confidence 40-69) whenever the market is risky, choppy, sideways consolidation, full of alternating red/green candles or opposing long wicks/dojis, erratic spikes, or unclear—so NO risky trade is forced.\n' +
-        'Set reason3Words to a crisp 2-to-4 word Bengali reason matching the outcome (UP: "বুলিশ ইএমএ ক্রস" / "সাপোর্ট লেভেল রিবাউন্ড"; DOWN: "বেয়ারিশ ট্রেন্ড পতন" / "রেজিস্ট্যান্স লেভেল রিজেকশন"; RISKY: "সাইডওয়েজ অস্থির মার্কেট" / "দোজি ঝুঁকিপূর্ণ ক্যান্ডেল"). Set reason3WordsEn to the concise 2-to-4 word English equivalent. Return valid JSON matching the schema.';
+        'You are TRADE LENS active short-term binary trading scalper and chart analyst. Inspect the attached live chart screenshot (if present), 4-slice price trajectory (S1->S4), green/red candle pixels, slope, and recent live price ticks.\n' +
+        'IMPORTANT DECISION RULES:\n' +
+        '1) Evaluate BOTH UP and DOWN completely equally without default bias. Always look for the strongest actionable directional edge first!\n' +
+        '2) Set tradable: true and riskStatus: "SAFE" (confidence 64-95) whenever the chart shows directional momentum, consecutive or dominant candles, rising/falling slice trajectory (S1->S4), support bounce (UP), resistance rejection (DOWN), breakout, or active swing continuation. Normal short-term pullbacks or 1-2 mixed candles inside an active move ARE tradable—do NOT mark normal active charts as RISKY!\n' +
+        '3) ONLY set tradable: false and riskStatus: "RISKY" (confidence 35-53) in GENUINELY untradable extreme conditions: (a) a dead-flat sideways chop with near-zero price range across S1->S4 and 50/50 alternating tiny dojis, OR (b) violent chaotic opposing news whipsaw spikes where both sides cancel out equally.\n' +
+        'Set reason3Words to a crisp 2-to-4 word Bengali reason (UP: "বুলিশ ইএমএ ক্রস" / "সাপোর্ট লেভেল রিবাউন্ড" / "আপওয়ার্ড মোমেন্টাম"; DOWN: "বেয়ারিশ ট্রেন্ড পতন" / "রেজিস্ট্যান্স লেভেল রিজেকশন" / "সেলার চাপ বৃদ্ধি"; RISKY: "চরম অস্থির হুইপস" / "ডেড ফ্ল্যাট সাইডওয়েজ"). Set reason3WordsEn to the concise 2-to-4 word English equivalent. Return valid JSON matching the schema.';
       var schema = {
         type: 'OBJECT',
         properties: {
-          direction: { type: 'STRING', enum: ['UP', 'DOWN'], description: 'Best directional lean UP or DOWN based objectively on chart trend and candles' },
-          tradable: { type: 'BOOLEAN', description: 'true ONLY if clear tradable edge exists; false if market is risky, choppy, sideways, or indecisive' },
-          riskStatus: { type: 'STRING', enum: ['SAFE', 'RISKY'], description: 'SAFE when tradable is true, RISKY when market is dangerous/sideways/unclear' },
-          confidence: { type: 'INTEGER', description: 'Confidence score integer: 74-96 for SAFE setups, 40-69 for RISKY setups' },
+          direction: { type: 'STRING', enum: ['UP', 'DOWN'], description: 'Best directional lean UP or DOWN based objectively on chart trend, slice trajectory, and candles' },
+          tradable: { type: 'BOOLEAN', description: 'true when actionable UP or DOWN setup exists (default for active trending/swinging markets); false ONLY for dead-flat chop or extreme violent whipsaws' },
+          riskStatus: { type: 'STRING', enum: ['SAFE', 'RISKY'], description: 'SAFE when tradable is true, RISKY only when genuinely untradable extreme chop/whipsaw' },
+          confidence: { type: 'INTEGER', description: 'Confidence integer: 64-95 for SAFE setups, 35-53 for RISKY setups' },
           reason3Words: { type: 'STRING', description: 'Concise 2 to 4 word Bengali technical or risk reason' },
           reason3WordsEn: { type: 'STRING', description: 'Concise 2 to 4 word English technical or risk reason' },
           rsi: { type: 'INTEGER', description: 'RSI integer between 15 and 85' },
@@ -4466,6 +4569,9 @@
       tradeCount: count,
       canvasBias: canvasBias,
       canvasSlope: canvasSlope,
+      sliceSummary: sliceSummary,
+      rangePct: rangePct,
+      priceTicks: priceTicks,
       priceText: priceText,
       chartImageBase64: hasChartImage ? chartSnap.imageBase64 : undefined,
       chartImageMimeType: hasChartImage ? chartSnap.mimeType : undefined
@@ -4519,7 +4625,7 @@
           rawDir.indexOf('HOLD') !== -1 ||
           rawDir.indexOf('WAIT') !== -1 ||
           rawDir.indexOf('SKIP') !== -1 ||
-          confidenceVal < 72;
+          confidenceVal < 55;
         var isTradable = !isRisky;
         var shouldExecute = isTradable && effectiveAuto;
         var analysis = {
@@ -4750,6 +4856,9 @@
   var tickCount = 0;
   setInterval(function () {
     tickCount += 1;
+    if (state.unlocked) {
+      sampleLivePriceTick();
+    }
     if (state.unlocked && Date.now() >= state.expiresAt) {
       lockWidgetWithNotice(
         'পাস কী-এর মেয়াদ শেষ হয়ে গেছে — অটো লক হয়েছে।',

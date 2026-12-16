@@ -31,6 +31,9 @@ export interface TradeAnalyzeRequestBody {
   candles?: CandleSummaryItem[];
   canvasBias?: number;
   canvasSlope?: number;
+  sliceSummary?: string;
+  rangePct?: number;
+  priceTicks?: string;
   priceText?: string;
   chartImageBase64?: string;
   chartImageMimeType?: string;
@@ -130,15 +133,15 @@ function summarizeMarketInput(payload: TradeAnalyzeRequestBody): string {
     ? payload.canvasSlope
     : 0;
   const biasDesc =
-    biasNum > 0.1
+    biasNum > 0.08
       ? 'Bullish / Green Candle & Upward Dominance'
-      : biasNum < -0.1
+      : biasNum < -0.08
       ? 'Bearish / Red Candle & Downward Dominance'
       : 'Balanced / Mixed Candles';
   const slopeDesc =
-    slopeNum > 0.06
+    slopeNum > 0.04
       ? 'Rising / Uptrend Slope'
-      : slopeNum < -0.06
+      : slopeNum < -0.04
       ? 'Falling / Downtrend Slope'
       : 'Flat / Sideways Slope';
   const hasScreenshot =
@@ -149,7 +152,9 @@ function summarizeMarketInput(payload: TradeAnalyzeRequestBody): string {
 - Timeframe: ${timeframe}
 - Trade Count: ${tradeCount}
 - Visible Price: ${payload.priceText || payload.entryPrice || 'N/A'}
-- Chart Screenshot Attached: ${hasScreenshot ? 'YES (inspect attached chart image carefully)' : 'NO'}
+- Recent Price Ticks: ${payload.priceTicks || 'N/A'}
+- 4-Slice Trajectory (S1 oldest -> S4 newest, higher % = higher price): ${payload.sliceSummary || 'N/A'} (VRange: ${payload.rangePct ?? 0}%)
+- Chart Screenshot Attached: ${hasScreenshot ? 'YES (PRIMARY SOURCE: inspect attached chart image carefully)' : 'NO (rely on 4-slice trajectory, slope, and price ticks)'}
 - Chart Visual Candle Bias (-1 bear to +1 bull): ${biasNum.toFixed(3)} (${biasDesc})
 - Visual Candle Slope (-1 downtrend to +1 uptrend): ${slopeNum.toFixed(3)} (${slopeDesc})
 - Scan Timestamp: ${new Date().toISOString()}`;
@@ -302,7 +307,7 @@ export async function processTradeAnalyze(
               thinkingConfig: { thinkingLevel: ThinkingLevel.MINIMAL }
             }),
         systemInstruction:
-          'You are TRADE LENS quantitative short-term binary trading analyst. Inspect the attached live chart screenshot (if provided) and the market metrics carefully before deciding. Evaluate BOTH UP and DOWN completely equally without any default bias, and protect the trader from choppy/uncertain markets:\n1) Set tradable: true and riskStatus: "SAFE" (confidence 74-96) when the chart shows clear directional momentum—either UP (steady bullish candles, higher lows, upward breakout, or clean support bounce) or DOWN (steady bearish candles, lower highs, downward breakdown, or clean resistance rejection).\n2) Set tradable: false and riskStatus: "RISKY" (confidence 40-69) whenever the market is risky, choppy, sideways consolidation, full of overlapping opposing wicks/dojis, erratic spikes, or unclear—so NO risky trade is forced.\nSet reason3Words to a crisp 2-to-4 word Bengali reason matching the outcome (UP: "বুলিশ ইএমএ ক্রস" / "সাপোর্ট লেভেল রিবাউন্ড"; DOWN: "বেয়ারিশ ট্রেন্ড পতন" / "রেজিস্ট্যান্স লেভেল রিজেকশন"; RISKY: "সাইডওয়েজ অস্থির মার্কেট" / "দোজি ঝুঁকিপূর্ণ ক্যান্ডেল"). Set reason3WordsEn to the concise 2-to-4 word English equivalent. Return valid JSON matching the schema.',
+          'You are TRADE LENS active short-term binary trading scalper and chart analyst. Inspect the attached live chart screenshot (if provided), OHLC / 4-slice trajectory (S1->S4), slope, and live price ticks carefully.\nIMPORTANT DECISION RULES:\n1) Evaluate BOTH UP and DOWN completely equally without default bias. Always find the strongest actionable directional edge first!\n2) Set tradable: true and riskStatus: "SAFE" (confidence 64-95) whenever the chart shows directional momentum, consecutive or dominant candles, rising/falling EMA or slice trajectory, support bounce (UP), resistance rejection (DOWN), breakout, or active swing continuation. Normal pullbacks or 1-2 mixed candles inside an active market ARE tradable—do NOT flag normal active charts as RISKY!\n3) ONLY set tradable: false and riskStatus: "RISKY" (confidence 35-53) in GENUINELY untradable extreme conditions: (a) dead-flat sideways chop with near-zero movement and 50/50 alternating tiny dojis, OR (b) violent chaotic opposing news whipsaw spikes canceling out equally.\nSet reason3Words to a crisp 2-to-4 word Bengali reason (UP: "বুলিশ ইএমএ ক্রস" / "সাপোর্ট লেভেল রিবাউন্ড" / "আপওয়ার্ড মোমেন্টাম"; DOWN: "বেয়ারিশ ট্রেন্ড পতন" / "রেজিস্ট্যান্স লেভেল রিজেকশন" / "সেলার চাপ বৃদ্ধি"; RISKY: "চরম অস্থির হুইপস" / "ডেড ফ্ল্যাট সাইডওয়েজ"). Set reason3WordsEn to the concise 2-to-4 word English equivalent. Return valid JSON matching the schema.',
         responseMimeType: 'application/json',
         responseSchema: {
           type: Type.OBJECT,
@@ -310,20 +315,20 @@ export async function processTradeAnalyze(
             direction: {
               type: Type.STRING,
               enum: ['UP', 'DOWN'],
-              description: 'Best directional lean UP or DOWN based objectively on chart trend and candles'
+              description: 'Best directional lean UP or DOWN based objectively on chart trend, slice trajectory, and candles'
             },
             tradable: {
               type: Type.BOOLEAN,
-              description: 'true ONLY if clear tradable edge exists; false if market is risky, choppy, sideways, or indecisive'
+              description: 'true when actionable UP or DOWN setup exists (default for active trending/swinging markets); false ONLY for dead-flat chop or extreme violent whipsaws'
             },
             riskStatus: {
               type: Type.STRING,
               enum: ['SAFE', 'RISKY'],
-              description: 'SAFE when tradable is true, RISKY when market is dangerous/sideways/unclear'
+              description: 'SAFE when tradable is true, RISKY only when genuinely untradable extreme chop/whipsaw'
             },
             confidence: {
               type: Type.INTEGER,
-              description: 'Confidence score integer: 74-96 for SAFE setups, 40-69 for RISKY setups'
+              description: 'Confidence score integer: 64-95 for SAFE setups, 35-53 for RISKY setups'
             },
             reason3Words: {
               type: Type.STRING,
@@ -396,7 +401,7 @@ export async function processTradeAnalyze(
       rawDir.includes('HOLD') ||
       rawDir.includes('WAIT') ||
       rawDir.includes('SKIP') ||
-      confidence < 72;
+      confidence < 55;
     const tradable = !isRisky;
     const riskStatus: 'SAFE' | 'RISKY' = tradable ? 'SAFE' : 'RISKY';
     const rsiRaw = Number(parsed.rsi);
