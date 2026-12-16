@@ -115,11 +115,18 @@ function summarizeMarketInput(payload: TradeAnalyzeRequestBody): string {
       .map((c) => `${Number(c.open).toFixed(5)}>${Number(c.close).toFixed(5)}`)
       .join(', ');
 
+    const highs = candles.map((c) => Number(c.high)).filter((n) => Number.isFinite(n));
+    const lows = candles.map((c) => Number(c.low)).filter((n) => Number.isFinite(n));
+    const maxH = highs.length ? Math.max(...highs) : lastClose;
+    const minL = lows.length ? Math.min(...lows) : lastClose;
+    const totalRange = Math.max(0, maxH - minL);
+    const trendEfficiency = totalRange > 0 ? Math.abs(netDelta) / totalRange : 0;
+
     return `Market Snapshot:
 - Asset: ${asset}
 - Timeframe: ${timeframe}
 - Trade Count: ${tradeCount}
-- Latest Price: ${latest?.close ?? payload.entryPrice ?? 'N/A'} (Prev Close: ${prev?.close ?? 'N/A'}, Window Net Change: ${netDelta >= 0 ? '+' : ''}${netDelta.toFixed(5)})
+- Latest Price: ${latest?.close ?? payload.entryPrice ?? 'N/A'} (Prev Close: ${prev?.close ?? 'N/A'}, Window Net Change: ${netDelta >= 0 ? '+' : ''}${netDelta.toFixed(5)}, Trend Efficiency: ${trendEfficiency.toFixed(2)})
 - EMA(5): ${ema5.toFixed(5)} vs EMA(13): ${ema13.toFixed(5)} (${ema5 >= ema13 ? 'BULLISH: EMA5 >= EMA13' : 'BEARISH: EMA5 < EMA13'})
 - Computed RSI(14): ${rsi14}
 - Last 3 Candles: ${bull3} Bullish / ${bear3} Bearish
@@ -307,7 +314,7 @@ export async function processTradeAnalyze(
               thinkingConfig: { thinkingLevel: ThinkingLevel.MINIMAL }
             }),
         systemInstruction:
-          'You are TRADE LENS active short-term binary trading scalper and chart analyst. Inspect the attached live chart screenshot (if provided), OHLC / 4-slice trajectory (S1->S4), slope, and live price ticks carefully.\nIMPORTANT DECISION RULES:\n1) Evaluate BOTH UP and DOWN completely equally without default bias. Always find the strongest actionable directional edge first!\n2) Set tradable: true and riskStatus: "SAFE" (confidence 64-95) whenever the chart shows directional momentum, consecutive or dominant candles, rising/falling EMA or slice trajectory, support bounce (UP), resistance rejection (DOWN), breakout, or active swing continuation. Normal pullbacks or 1-2 mixed candles inside an active market ARE tradable—do NOT flag normal active charts as RISKY!\n3) ONLY set tradable: false and riskStatus: "RISKY" (confidence 35-53) in GENUINELY untradable extreme conditions: (a) dead-flat sideways chop with near-zero movement and 50/50 alternating tiny dojis, OR (b) violent chaotic opposing news whipsaw spikes canceling out equally.\nSet reason3Words to a crisp 2-to-4 word Bengali reason (UP: "বুলিশ ইএমএ ক্রস" / "সাপোর্ট লেভেল রিবাউন্ড" / "আপওয়ার্ড মোমেন্টাম"; DOWN: "বেয়ারিশ ট্রেন্ড পতন" / "রেজিস্ট্যান্স লেভেল রিজেকশন" / "সেলার চাপ বৃদ্ধি"; RISKY: "চরম অস্থির হুইপস" / "ডেড ফ্ল্যাট সাইডওয়েজ"). Set reason3WordsEn to the concise 2-to-4 word English equivalent. Return valid JSON matching the schema.',
+          'You are TRADE LENS quantitative short-term chart pattern analyst. Inspect the attached live chart screenshot (if provided), OHLC / 4-slice trajectory (S1->S4), slope, and live price ticks carefully.\nRULES:\n1) Always determine the stronger immediate directional edge (UP or DOWN) completely objectively without bias toward either side.\n2) Classify marketCondition honestly into one of 5 chart patterns: STRONG_TREND (clear directional climb/drop), ACTIVE_SWING (support bounce or resistance rejection), PULLBACK (brief 1-2 candle pause in an ongoing move), CHOPPY_SIDEWAYS (completely flat dead horizontal range with near-zero movement and 50/50 tiny dojis), or EXTREME_WHIPSAW (violent large spikes shooting equally up and down on consecutive bars). Do NOT label normal active charts as CHOPPY_SIDEWAYS or EXTREME_WHIPSAW.\n3) Set confidence 65-95 for clear setups, 54-64 for moderate swing/pullback setups, and 40-55 only for dead-flat or extreme whipsaws.\n4) Set reason3Words to a crisp 2-to-4 word Bengali reason (UP: "বুলিশ ইএমএ ক্রস" / "সাপোর্ট লেভেল রিবাউন্ড" / "আপওয়ার্ড মোমেন্টাম"; DOWN: "বেয়ারিশ ট্রেন্ড পতন" / "রেজিস্ট্যান্স লেভেল রিজেকশন" / "সেলার চাপ বৃদ্ধি"; FLAT/WHIPSAW: "চরম অস্থির হুইপস" / "ডেড ফ্ল্যাট সাইডওয়েজ"). Set reason3WordsEn to the concise English equivalent. Return valid JSON matching the schema.',
         responseMimeType: 'application/json',
         responseSchema: {
           type: Type.OBJECT,
@@ -315,28 +322,24 @@ export async function processTradeAnalyze(
             direction: {
               type: Type.STRING,
               enum: ['UP', 'DOWN'],
-              description: 'Best directional lean UP or DOWN based objectively on chart trend, slice trajectory, and candles'
+              description: 'Stronger immediate directional call UP or DOWN based on candles, slice trajectory, and price ticks'
             },
-            tradable: {
-              type: Type.BOOLEAN,
-              description: 'true when actionable UP or DOWN setup exists (default for active trending/swinging markets); false ONLY for dead-flat chop or extreme violent whipsaws'
-            },
-            riskStatus: {
+            marketCondition: {
               type: Type.STRING,
-              enum: ['SAFE', 'RISKY'],
-              description: 'SAFE when tradable is true, RISKY only when genuinely untradable extreme chop/whipsaw'
+              enum: ['STRONG_TREND', 'ACTIVE_SWING', 'PULLBACK', 'CHOPPY_SIDEWAYS', 'EXTREME_WHIPSAW'],
+              description: 'Objective chart structure classification'
             },
             confidence: {
               type: Type.INTEGER,
-              description: 'Confidence score integer: 64-95 for SAFE setups, 35-53 for RISKY setups'
+              description: 'Confidence score integer 40-96'
             },
             reason3Words: {
               type: Type.STRING,
-              description: 'Concise 2 to 4 word Bengali technical or risk reason'
+              description: 'Concise 2 to 4 word Bengali technical reason'
             },
             reason3WordsEn: {
               type: Type.STRING,
-              description: 'Concise 2 to 4 word English technical or risk reason'
+              description: 'Concise 2 to 4 word English technical reason'
             },
             rsi: {
               type: Type.INTEGER,
@@ -350,8 +353,7 @@ export async function processTradeAnalyze(
           },
           required: [
             'direction',
-            'tradable',
-            'riskStatus',
+            'marketCondition',
             'confidence',
             'reason3Words',
             'reason3WordsEn',
@@ -374,7 +376,7 @@ export async function processTradeAnalyze(
       throw new Error('Empty signal response');
     }
 
-    const parsed = JSON.parse(rawText) as Partial<AnalyzedSignalPayload>;
+    const parsed = JSON.parse(rawText) as Partial<AnalyzedSignalPayload> & { marketCondition?: string };
     const rawDir = String(parsed.direction || '').toUpperCase();
     const rawTrend = String(parsed.emaTrend || '').toUpperCase();
     const hasDownCue = /\b(DOWN|SELL|PUT|BEAR|LOWER)\b/.test(rawDir);
@@ -394,14 +396,42 @@ export async function processTradeAnalyze(
       ? Math.min(97, Math.max(40, Math.round(confidenceRaw)))
       : 82;
     const rawRisk = String(parsed.riskStatus || '').toUpperCase();
-    const isRisky =
-      parsed.tradable === false ||
-      rawRisk.includes('RISK') ||
-      rawDir.includes('RISK') ||
-      rawDir.includes('HOLD') ||
-      rawDir.includes('WAIT') ||
-      rawDir.includes('SKIP') ||
-      confidence < 55;
+    const rawCond = String(parsed.marketCondition || '').toUpperCase();
+    const biasNumVal = typeof payload.canvasBias === 'number' && Number.isFinite(payload.canvasBias) ? payload.canvasBias : 0;
+    const slopeNumVal = typeof payload.canvasSlope === 'number' && Number.isFinite(payload.canvasSlope) ? payload.canvasSlope : 0;
+    const rangePctVal = typeof payload.rangePct === 'number' && Number.isFinite(payload.rangePct) ? payload.rangePct : 0;
+    const candleList = Array.isArray(payload.candles) ? payload.candles.slice(-18) : [];
+    let ohlcEff = 0.5;
+    if (candleList.length >= 4) {
+      const cFirst = Number(candleList[0].close) || 0;
+      const cLast = Number(candleList[candleList.length - 1].close) || 0;
+      const cHigh = Math.max(...candleList.map((c) => Number(c.high) || cLast));
+      const cLow = Math.min(...candleList.map((c) => Number(c.low) || cLast));
+      const cRange = Math.max(0, cHigh - cLow);
+      ohlcEff = cRange > 0 ? Math.abs(cLast - cFirst) / cRange : 0;
+    }
+
+    let isRisky = false;
+    if (rawCond === 'EXTREME_WHIPSAW') {
+      isRisky =
+        confidence < 62 ||
+        (candleList.length >= 4 ? ohlcEff < 0.16 : Math.abs(biasNumVal) < 0.12 && rangePctVal > 18);
+    } else if (rawCond === 'CHOPPY_SIDEWAYS') {
+      isRisky =
+        confidence < 56 &&
+        (candleList.length >= 4
+          ? ohlcEff < 0.10
+          : rangePctVal <= 6 && Math.abs(biasNumVal) < 0.08 && Math.abs(slopeNumVal) < 0.05);
+    } else if (rawRisk.includes('RISK') || parsed.tradable === false) {
+      isRisky = confidence < 56;
+    } else {
+      isRisky =
+        rawDir.includes('RISK') ||
+        rawDir.includes('HOLD') ||
+        rawDir.includes('WAIT') ||
+        rawDir.includes('SKIP') ||
+        confidence < 50;
+    }
     const tradable = !isRisky;
     const riskStatus: 'SAFE' | 'RISKY' = tradable ? 'SAFE' : 'RISKY';
     const rsiRaw = Number(parsed.rsi);

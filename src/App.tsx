@@ -1185,7 +1185,7 @@ export default function App() {
         const isRisky =
           aiSignal.tradable === false ||
           aiSignal.riskStatus === 'RISKY' ||
-          aiSignal.confidence < 55;
+          aiSignal.confidence < 50;
         const tradable = !isRisky;
         const riskStatus: 'SAFE' | 'RISKY' = tradable ? 'SAFE' : 'RISKY';
         const actuallyExecuted = tradable && autoSnapshot;

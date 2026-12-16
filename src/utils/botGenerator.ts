@@ -810,16 +810,40 @@ export function generateStandaloneBotCode(
 
   var priceTickBuffer = [];
 
+  function isIgnoredPriceEl(el) {
+    if (!el) return true;
+    if (el.closest && el.closest('#tl-root, #tl-root-host, header, nav, input, textarea, button, [class*="amount"], [class*="invest"], [class*="balance"], [class*="profit"], [class*="payout"], [class*="bonus"], [class*="timer"], [class*="time"], [class*="history"], [class*="trade-list"], [class*="deal-list"]')) {
+      return true;
+    }
+    return false;
+  }
+
   function detectQuotexPriceText() {
     try {
-      var sels = document.querySelectorAll('[class*="price"], [class*="quote"], [class*="rate"], [class*="strike"], [class*="ticker"], [class*="current"], [data-test*="price"]');
+      var sels = document.querySelectorAll('[class*="price"], [class*="quote"], [class*="rate"], [class*="strike"], [class*="ticker"], [class*="current-price"], [data-test*="price"]');
       for (var i = 0; i < sels.length; i++) {
         var el = sels[i];
-        if (!el || (el.closest && (el.closest('#tl-root') || el.closest('#tl-root-host')))) continue;
-        var txt = (el.innerText || el.textContent || '').replace(/,/g, '').replace(/\\s+/g, ' ').trim();
-        if (!txt || txt.length > 26) continue;
-        var m = /(?:^|\\s)(\\d+\\.\\d{1,6})(?:\\s|$)/.exec(txt);
+        if (isIgnoredPriceEl(el)) continue;
+        var rawTxt = (el.innerText || el.textContent || '');
+        if (!rawTxt || rawTxt.length > 28 || /[$€£₹৳%:+]/.test(rawTxt)) continue;
+        var cleaned = rawTxt.replace(/,/g, '').replace(/\\s+/g, ' ').trim();
+        var m = /(?:^|\\s)(\\d+\\.\\d{2,6})(?:\\s|$)/.exec(cleaned);
         if (m) return m[1];
+        if (/^[0-9.,\\s]+$/.test(rawTxt)) {
+          var joined = rawTxt.replace(/[,\\s]+/g, '');
+          var mJoined = /^(\\d+\\.\\d{2,6})$/.exec(joined);
+          if (mJoined) return mJoined[1];
+        }
+      }
+      var leaves = document.querySelectorAll('span, div, strong, b');
+      for (var li = 0; li < leaves.length && li < 420; li++) {
+        var lel = leaves[li];
+        if (isIgnoredPriceEl(lel)) continue;
+        if (lel.children && lel.children.length > 3) continue;
+        var lt = (lel.innerText || lel.textContent || '').trim();
+        if (!lt || lt.length > 16 || /[$€£₹৳%:+-]/.test(lt)) continue;
+        var lClean = lt.replace(/[,\\s]+/g, '');
+        if (/^\\d{1,6}\\.\\d{3,6}$/.test(lClean)) return lClean;
       }
       if (document.title) {
         var tm = /(\\d+\\.\\d{2,6})/.exec(String(document.title).replace(/,/g, ''));
@@ -836,7 +860,7 @@ export function generateStandaloneBotCode(
       var num = parseFloat(String(str).replace(/[^0-9.]/g, ''));
       if (!isFinite(num) || num <= 0) return;
       var last = priceTickBuffer.length ? priceTickBuffer[priceTickBuffer.length - 1] : null;
-      if (!last || Math.abs(last.price - num) > 1e-9 || Date.now() - last.ts > 2000) {
+      if (!last || Math.abs(last.price - num) > 1e-9 || Date.now() - last.ts > 1600) {
         priceTickBuffer.push({ price: num, raw: str, ts: Date.now() });
         if (priceTickBuffer.length > 16) {
           priceTickBuffer = priceTickBuffer.slice(-16);
@@ -869,27 +893,63 @@ export function generateStandaloneBotCode(
     return vals[0];
   }
 
-  function captureQuotexChartSnapshot(includeImage) {
-    var empty = { bias: 0, slope: 0, greenPx: 0, redPx: 0, sliceSummary: 'N/A', rangePct: 0, imageBase64: '', mimeType: 'image/jpeg', hasVisualContent: false };
-    try {
-      var canvases = document.querySelectorAll('canvas');
-      var list = [];
-      var bestItem = null;
-      var bestArea = 0;
-      for (var i = 0; i < canvases.length; i++) {
-        var cv = canvases[i];
+  function collectCandidateCanvases() {
+    var result = [];
+    function scanDoc(doc, offsetX, offsetY) {
+      if (!doc || !doc.querySelectorAll) return;
+      var cvs = doc.querySelectorAll('canvas');
+      for (var i = 0; i < cvs.length; i++) {
+        var cv = cvs[i];
         if (!cv || (cv.closest && (cv.closest('#tl-root') || cv.closest('#tl-root-host')))) continue;
-        var cs = window.getComputedStyle(cv);
+        var win = doc.defaultView || window;
+        var cs = win.getComputedStyle(cv);
         if (!cs || cs.display === 'none' || cs.visibility === 'hidden' || parseFloat(cs.opacity || '1') < 0.05) continue;
         var rect = cv.getBoundingClientRect();
         if (!rect || rect.width < 150 || rect.height < 90) continue;
-        var area = rect.width * rect.height;
-        var zRaw = parseInt(cs.zIndex || '0', 10);
-        var item = { cv: cv, rect: rect, area: area, z: isNaN(zRaw) ? 0 : zRaw, idx: i };
-        list.push(item);
-        if (area > bestArea) {
-          bestArea = area;
-          bestItem = item;
+        result.push({
+          cv: cv,
+          rect: {
+            left: rect.left + offsetX,
+            top: rect.top + offsetY,
+            right: rect.right + offsetX,
+            bottom: rect.bottom + offsetY,
+            width: rect.width,
+            height: rect.height
+          },
+          area: rect.width * rect.height,
+          z: isNaN(parseInt(cs.zIndex || '0', 10)) ? 0 : parseInt(cs.zIndex || '0', 10),
+          idx: result.length
+        });
+      }
+    }
+    scanDoc(document, 0, 0);
+    try {
+      var frames = document.querySelectorAll('iframe');
+      for (var fi = 0; fi < frames.length; fi++) {
+        var fr = frames[fi];
+        if (!fr || (fr.closest && (fr.closest('#tl-root') || fr.closest('#tl-root-host')))) continue;
+        var frRect = fr.getBoundingClientRect();
+        if (!frRect || frRect.width < 150 || frRect.height < 90) continue;
+        try {
+          if (fr.contentDocument) {
+            scanDoc(fr.contentDocument, frRect.left, frRect.top);
+          }
+        } catch (ce) {}
+      }
+    } catch (fe) {}
+    return result;
+  }
+
+  function captureQuotexChartSnapshot(includeImage) {
+    var empty = { bias: 0, slope: 0, greenPx: 0, redPx: 0, sliceSummary: 'N/A', rangePct: 0, imageBase64: '', mimeType: 'image/jpeg', hasVisualContent: false };
+    try {
+      var list = collectCandidateCanvases();
+      var bestItem = null;
+      var bestArea = 0;
+      for (var i = 0; i < list.length; i++) {
+        if (list[i].area > bestArea) {
+          bestArea = list[i].area;
+          bestItem = list[i];
         }
       }
       if (!bestItem) return empty;
@@ -944,6 +1004,7 @@ export function generateStandaloneBotCode(
       var greenPx = 0;
       var redPx = 0;
       var brightPx = 0;
+      var diffBgPx = 0;
       var sliceGreen = [0, 0, 0, 0];
       var sliceRed = [0, 0, 0, 0];
       var sliceYSum = [0, 0, 0, 0];
@@ -961,7 +1022,7 @@ export function generateStandaloneBotCode(
           var b = img[offIdx + 2];
           var isGreen = g > r + 16 && g >= b - 14 && g > 70;
           var isRed = r > g + 16 && r > b + 6 && r > 72;
-          var isBlueLine = !isGreen && !isRed && b > r + 26 && b > 105;
+          var isBlueLine = !isGreen && !isRed && b > r + 24 && b > 95;
           var sIdx = Math.min(3, Math.floor((px * 4) / scanW));
           if (isGreen) {
             greenPx += 1;
@@ -972,6 +1033,9 @@ export function generateStandaloneBotCode(
           }
           if (r > 52 || g > 52 || b > 68) {
             brightPx += 1;
+          }
+          if (Math.abs(r - 12) + Math.abs(g - 19) + Math.abs(b - 36) > 16) {
+            diffBgPx += 1;
           }
           if (isGreen || isRed) {
             sliceYSum[sIdx] += py;
@@ -1030,7 +1094,7 @@ export function generateStandaloneBotCode(
       var combinedBias = (greenPx + redPx >= 4 && Math.abs(slope) > 0.01)
         ? Math.max(-1, Math.min(1, colorBias * 0.55 + slope * 0.45))
         : (greenPx + redPx >= 4 ? colorBias : slope);
-      var hasVisual = (greenPx + redPx >= 3) || (brightPx >= 12);
+      var hasVisual = (greenPx + redPx >= 2) || (brightPx >= 6) || (diffBgPx >= 18);
 
       var imageBase64 = '';
       if (includeImage && hasVisual) {
@@ -4410,9 +4474,19 @@ export function generateStandaloneBotCode(
     var priceText = detectQuotexPriceText();
     sampleLivePriceTick(priceText);
     var priceTicks = getPriceTickSummary();
-    var biasDesc = canvasBias > 0.08
+    if (chartSnap.greenPx + chartSnap.redPx === 0 && priceTickBuffer.length >= 2) {
+      var ptFirst = priceTickBuffer[Math.max(0, priceTickBuffer.length - 8)].price;
+      var ptLast = priceTickBuffer[priceTickBuffer.length - 1].price;
+      var ptNet = ptLast - ptFirst;
+      if (ptFirst > 0 && Math.abs(ptNet) > 0) {
+        var tickDirVal = Math.max(-1, Math.min(1, (ptNet / (ptFirst * 0.0004))));
+        if (Math.abs(canvasSlope) < 0.02) canvasSlope = tickDirVal;
+        if (Math.abs(canvasBias) < 0.02) canvasBias = tickDirVal;
+      }
+    }
+    var biasDesc = canvasBias > 0.06
       ? 'Bullish / Green Candle & Upward Dominance'
-      : canvasBias < -0.08
+      : canvasBias < -0.06
       ? 'Bearish / Red Candle & Downward Dominance'
       : 'Balanced / Mixed Candles';
     var slopeDesc = canvasSlope > 0.04
@@ -4439,25 +4513,24 @@ export function generateStandaloneBotCode(
         return Promise.reject(new Error('Gemini analysis failed.'));
       }
       var sysText =
-        'You are TRADE LENS active short-term binary trading scalper and chart analyst. Inspect the attached live chart screenshot (if present), 4-slice price trajectory (S1->S4), green/red candle pixels, slope, and recent live price ticks.\\n' +
-        'IMPORTANT DECISION RULES:\\n' +
-        '1) Evaluate BOTH UP and DOWN completely equally without default bias. Always look for the strongest actionable directional edge first!\\n' +
-        '2) Set tradable: true and riskStatus: "SAFE" (confidence 64-95) whenever the chart shows directional momentum, consecutive or dominant candles, rising/falling slice trajectory (S1->S4), support bounce (UP), resistance rejection (DOWN), breakout, or active swing continuation. Normal short-term pullbacks or 1-2 mixed candles inside an active move ARE tradable—do NOT mark normal active charts as RISKY!\\n' +
-        '3) ONLY set tradable: false and riskStatus: "RISKY" (confidence 35-53) in GENUINELY untradable extreme conditions: (a) a dead-flat sideways chop with near-zero price range across S1->S4 and 50/50 alternating tiny dojis, OR (b) violent chaotic opposing news whipsaw spikes where both sides cancel out equally.\\n' +
-        'Set reason3Words to a crisp 2-to-4 word Bengali reason (UP: "বুলিশ ইএমএ ক্রস" / "সাপোর্ট লেভেল রিবাউন্ড" / "আপওয়ার্ড মোমেন্টাম"; DOWN: "বেয়ারিশ ট্রেন্ড পতন" / "রেজিস্ট্যান্স লেভেল রিজেকশন" / "সেলার চাপ বৃদ্ধি"; RISKY: "চরম অস্থির হুইপস" / "ডেড ফ্ল্যাট সাইডওয়েজ"). Set reason3WordsEn to the concise 2-to-4 word English equivalent. Return valid JSON matching the schema.';
+        'You are TRADE LENS quantitative short-term chart pattern analyst. Inspect the attached live chart screenshot (if present), 4-slice trajectory (S1->S4), green/red candle pixels, slope, and recent live price ticks.\\n' +
+        'RULES:\\n' +
+        '1) Always determine the stronger immediate directional edge (UP or DOWN) completely objectively without bias toward either side.\\n' +
+        '2) Classify marketCondition honestly into one of 5 chart patterns: STRONG_TREND (clear directional climb/drop), ACTIVE_SWING (support bounce or resistance rejection), PULLBACK (brief 1-2 candle pause in an ongoing move), CHOPPY_SIDEWAYS (completely flat dead horizontal range with near-zero movement and 50/50 tiny dojis), or EXTREME_WHIPSAW (violent large spikes shooting equally up and down on consecutive bars). Do NOT label normal active charts as CHOPPY_SIDEWAYS or EXTREME_WHIPSAW.\\n' +
+        '3) Set confidence 65-95 for clear setups, 54-64 for moderate swing/pullback setups, and 40-55 only for dead-flat or extreme whipsaws.\\n' +
+        '4) Set reason3Words to a crisp 2-to-4 word Bengali reason (UP: "বুলিশ ইএমএ ক্রস" / "সাপোর্ট লেভেল রিবাউন্ড" / "আপওয়ার্ড মোমেন্টাম"; DOWN: "বেয়ারিশ ট্রেন্ড পতন" / "রেজিস্ট্যান্স লেভেল রিজেকশন" / "সেলার চাপ বৃদ্ধি"; FLAT/WHIPSAW: "চরম অস্থির হুইপস" / "ডেড ফ্ল্যাট সাইডওয়েজ"). Set reason3WordsEn to the concise English equivalent. Return valid JSON matching the schema.';
       var schema = {
         type: 'OBJECT',
         properties: {
-          direction: { type: 'STRING', enum: ['UP', 'DOWN'], description: 'Best directional lean UP or DOWN based objectively on chart trend, slice trajectory, and candles' },
-          tradable: { type: 'BOOLEAN', description: 'true when actionable UP or DOWN setup exists (default for active trending/swinging markets); false ONLY for dead-flat chop or extreme violent whipsaws' },
-          riskStatus: { type: 'STRING', enum: ['SAFE', 'RISKY'], description: 'SAFE when tradable is true, RISKY only when genuinely untradable extreme chop/whipsaw' },
-          confidence: { type: 'INTEGER', description: 'Confidence integer: 64-95 for SAFE setups, 35-53 for RISKY setups' },
-          reason3Words: { type: 'STRING', description: 'Concise 2 to 4 word Bengali technical or risk reason' },
-          reason3WordsEn: { type: 'STRING', description: 'Concise 2 to 4 word English technical or risk reason' },
+          direction: { type: 'STRING', enum: ['UP', 'DOWN'], description: 'Stronger immediate directional call UP or DOWN based on candles, slice trajectory, and price ticks' },
+          marketCondition: { type: 'STRING', enum: ['STRONG_TREND', 'ACTIVE_SWING', 'PULLBACK', 'CHOPPY_SIDEWAYS', 'EXTREME_WHIPSAW'], description: 'Objective chart structure classification' },
+          confidence: { type: 'INTEGER', description: 'Confidence score integer 40-96' },
+          reason3Words: { type: 'STRING', description: 'Concise 2 to 4 word Bengali technical reason' },
+          reason3WordsEn: { type: 'STRING', description: 'Concise 2 to 4 word English technical reason' },
           rsi: { type: 'INTEGER', description: 'RSI integer between 15 and 85' },
           emaTrend: { type: 'STRING', enum: ['BULLISH', 'BEARISH'], description: 'Strictly BULLISH or BEARISH' }
         },
-        required: ['direction', 'tradable', 'riskStatus', 'confidence', 'reason3Words', 'reason3WordsEn', 'rsi', 'emaTrend']
+        required: ['direction', 'marketCondition', 'confidence', 'reason3Words', 'reason3WordsEn', 'rsi', 'emaTrend']
       };
 
       function callAnalyzeModel(activeKey, modelName, isHydrogen, timeoutMs) {
@@ -4649,13 +4722,27 @@ export function generateStandaloneBotCode(
         var confNum = Number(sig.confidence);
         var confidenceVal = isFinite(confNum) ? Math.min(97, Math.max(40, Math.round(confNum))) : 82;
         var rawRisk = String(sig.riskStatus || '').toUpperCase();
-        var isRisky = sig.tradable === false ||
-          rawRisk.indexOf('RISK') !== -1 ||
-          rawDir.indexOf('RISK') !== -1 ||
-          rawDir.indexOf('HOLD') !== -1 ||
-          rawDir.indexOf('WAIT') !== -1 ||
-          rawDir.indexOf('SKIP') !== -1 ||
-          confidenceVal < 55;
+        var rawCond = String(sig.marketCondition || '').toUpperCase();
+        var isRisky = false;
+        if (typeof sig.tradable === 'boolean' || rawRisk) {
+          isRisky = sig.tradable === false ||
+            rawRisk.indexOf('RISK') !== -1 ||
+            rawDir.indexOf('RISK') !== -1 ||
+            rawDir.indexOf('HOLD') !== -1 ||
+            rawDir.indexOf('WAIT') !== -1 ||
+            rawDir.indexOf('SKIP') !== -1 ||
+            confidenceVal < 50;
+        } else if (rawCond === 'EXTREME_WHIPSAW') {
+          isRisky = confidenceVal < 62 || (Math.abs(canvasBias) < 0.12 && rangePct > 18);
+        } else if (rawCond === 'CHOPPY_SIDEWAYS') {
+          isRisky = confidenceVal < 56 && rangePct <= 6 && Math.abs(canvasBias) < 0.08 && Math.abs(canvasSlope) < 0.05;
+        } else {
+          isRisky = confidenceVal < 50 ||
+            rawDir.indexOf('RISK') !== -1 ||
+            rawDir.indexOf('HOLD') !== -1 ||
+            rawDir.indexOf('WAIT') !== -1 ||
+            rawDir.indexOf('SKIP') !== -1;
+        }
         var isTradable = !isRisky;
         var shouldExecute = isTradable && effectiveAuto;
         var analysis = {
