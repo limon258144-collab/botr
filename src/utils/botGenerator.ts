@@ -795,59 +795,178 @@ export function generateStandaloneBotCode(
 
   function detectQuotexAssetName() {
     try {
-      var sels = document.querySelectorAll('[class*="asset"] [class*="name"], [class*="pair"], [class*="tab"][class*="active"], button[class*="asset"]');
+      var sels = document.querySelectorAll('[class*="asset"] [class*="name"], [class*="pair"], [class*="tab"][class*="active"], button[class*="asset"], [class*="current-asset"], [role="tab"][aria-selected="true"]');
       for (var i = 0; i < sels.length; i++) {
-        var t = (sels[i].innerText || '').trim();
-        if (t && t.length >= 3 && t.length <= 24 && t.indexOf('/') !== -1) {
-          return t.split('\\n')[0].trim();
+        var el = sels[i];
+        if (el && el.closest && el.closest('#tl-root')) continue;
+        var t = (el.innerText || '').trim().split('\\n')[0].trim();
+        if (t && t.length >= 3 && t.length <= 28 && t.indexOf('/') !== -1) {
+          return t;
         }
       }
     } catch (e) {}
     return 'Quotex Pair';
   }
 
-  function sampleQuotexCanvasBias() {
+  function captureQuotexChartSnapshot(includeImage) {
+    var empty = { bias: 0, slope: 0, greenPx: 0, redPx: 0, imageBase64: '', mimeType: 'image/jpeg', hasVisualContent: false };
     try {
       var canvases = document.querySelectorAll('canvas');
-      var best = null;
+      var list = [];
+      var bestItem = null;
       var bestArea = 0;
       for (var i = 0; i < canvases.length; i++) {
         var cv = canvases[i];
-        var area = (cv.width || 0) * (cv.height || 0);
-        if (area > bestArea && cv.width > 200 && cv.height > 120) {
-          best = cv;
+        if (!cv || (cv.closest && cv.closest('#tl-root'))) continue;
+        var cs = window.getComputedStyle(cv);
+        if (!cs || cs.display === 'none' || cs.visibility === 'hidden' || parseFloat(cs.opacity || '1') < 0.05) continue;
+        var rect = cv.getBoundingClientRect();
+        if (!rect || rect.width < 150 || rect.height < 90) continue;
+        var area = rect.width * rect.height;
+        var zRaw = parseInt(cs.zIndex || '0', 10);
+        var item = { cv: cv, rect: rect, area: area, z: isNaN(zRaw) ? 0 : zRaw, idx: i };
+        list.push(item);
+        if (area > bestArea) {
           bestArea = area;
+          bestItem = item;
         }
       }
-      if (!best) return 0;
-      var ctx2d = best.getContext('2d');
-      if (!ctx2d) return 0;
-      var xStart = Math.max(0, Math.floor(best.width * 0.52));
-      var w = Math.max(10, Math.floor(best.width * 0.35));
-      var yStart = Math.floor(best.height * 0.15);
-      var h = Math.max(10, Math.floor(best.height * 0.7));
-      var img = ctx2d.getImageData(xStart, yStart, w, h).data;
+      if (!bestItem) return empty;
+
+      var baseRect = bestItem.rect;
+      var overlapping = [];
+      for (var j = 0; j < list.length; j++) {
+        var it = list[j];
+        var interW = Math.max(0, Math.min(baseRect.right, it.rect.right) - Math.max(baseRect.left, it.rect.left));
+        var interH = Math.max(0, Math.min(baseRect.bottom, it.rect.bottom) - Math.max(baseRect.top, it.rect.top));
+        var interArea = interW * interH;
+        if (interArea > Math.min(bestArea, it.area) * 0.4) {
+          overlapping.push(it);
+        }
+      }
+      overlapping.sort(function (a, b) {
+        return a.z !== b.z ? (a.z - b.z) : (a.idx - b.idx);
+      });
+
+      var scale = Math.min(1, 768 / Math.max(1, baseRect.width));
+      var outW = Math.max(240, Math.round(baseRect.width * scale));
+      var outH = Math.max(140, Math.round(baseRect.height * scale));
+      var off = document.createElement('canvas');
+      off.width = outW;
+      off.height = outH;
+      var octx = off.getContext('2d');
+      if (!octx) return empty;
+
+      octx.fillStyle = '#0c1324';
+      octx.fillRect(0, 0, outW, outH);
+      var drewAny = false;
+      for (var m = 0; m < overlapping.length; m++) {
+        var layer = overlapping[m];
+        try {
+          octx.drawImage(
+            layer.cv,
+            (layer.rect.left - baseRect.left) * scale,
+            (layer.rect.top - baseRect.top) * scale,
+            layer.rect.width * scale,
+            layer.rect.height * scale
+          );
+          drewAny = true;
+        } catch (drawErr) {}
+      }
+      if (!drewAny) return empty;
+
+      var scanX = Math.max(0, Math.floor(outW * 0.42));
+      var scanW = Math.max(20, Math.floor(outW * 0.52));
+      var scanY = Math.floor(outH * 0.1);
+      var scanH = Math.max(20, Math.floor(outH * 0.8));
+      var img = octx.getImageData(scanX, scanY, scanW, scanH).data;
       var greenPx = 0;
       var redPx = 0;
-      for (var p = 0; p < img.length; p += 16) {
-        var r = img[p];
-        var g = img[p + 1];
-        var b = img[p + 2];
-        if (g > r + 28 && g > b + 20 && g > 90) greenPx += 1;
-        else if (r > g + 28 && r > b + 20 && r > 90) redPx += 1;
+      var brightPx = 0;
+      var earlyYSum = 0;
+      var earlyCount = 0;
+      var recentYSum = 0;
+      var recentCount = 0;
+      var halfScanW = Math.floor(scanW * 0.5);
+
+      for (var py = 0; py < scanH; py += 2) {
+        for (var px = 0; px < scanW; px += 2) {
+          var offIdx = (py * scanW + px) * 4;
+          var r = img[offIdx];
+          var g = img[offIdx + 1];
+          var b = img[offIdx + 2];
+          var isGreen = g > r + 24 && g > b + 16 && g > 85;
+          var isRed = r > g + 24 && r > b + 16 && r > 85;
+          if (isGreen) greenPx += 1;
+          else if (isRed) redPx += 1;
+          if (r > 55 || g > 55 || b > 70) {
+            brightPx += 1;
+            if (isGreen || isRed) {
+              if (px < halfScanW) {
+                earlyYSum += py;
+                earlyCount += 1;
+              } else {
+                recentYSum += py;
+                recentCount += 1;
+              }
+            }
+          }
+        }
       }
-      if (greenPx + redPx < 8) return 0;
-      return (greenPx - redPx) / (greenPx + redPx);
+
+      var colorBias = (greenPx + redPx >= 6) ? ((greenPx - redPx) / (greenPx + redPx)) : 0;
+      var slope = 0;
+      if (earlyCount >= 3 && recentCount >= 3) {
+        var earlyAvgY = earlyYSum / earlyCount;
+        var recentAvgY = recentYSum / recentCount;
+        slope = Math.max(-1, Math.min(1, (earlyAvgY - recentAvgY) / Math.max(12, scanH * 0.28)));
+      }
+      var combinedBias = (greenPx + redPx >= 6 && earlyCount >= 3 && recentCount >= 3)
+        ? Math.max(-1, Math.min(1, colorBias * 0.6 + slope * 0.4))
+        : (greenPx + redPx >= 6 ? colorBias : slope);
+      var hasVisual = (greenPx + redPx >= 6) || (brightPx >= 35);
+
+      var imageBase64 = '';
+      if (includeImage && hasVisual) {
+        try {
+          var dataUrl = off.toDataURL('image/jpeg', 0.74);
+          var commaIdx = dataUrl.indexOf(',');
+          imageBase64 = commaIdx !== -1 ? dataUrl.slice(commaIdx + 1) : '';
+          if (imageBase64.length > 260000) {
+            var smallerUrl = off.toDataURL('image/jpeg', 0.52);
+            var c2 = smallerUrl.indexOf(',');
+            imageBase64 = c2 !== -1 ? smallerUrl.slice(c2 + 1) : imageBase64;
+          }
+        } catch (imgErr) {
+          imageBase64 = '';
+        }
+      }
+
+      return {
+        bias: combinedBias,
+        slope: slope,
+        greenPx: greenPx,
+        redPx: redPx,
+        imageBase64: imageBase64,
+        mimeType: 'image/jpeg',
+        hasVisualContent: hasVisual
+      };
     } catch (e) {
-      return 0;
+      return empty;
     }
+  }
+
+  function sampleQuotexCanvasBias() {
+    return captureQuotexChartSnapshot(false).bias;
   }
 
   function detectQuotexPriceText() {
     try {
-      var sels = document.querySelectorAll('[class*="price"], [class*="quote"], [class*="rate"]');
+      var sels = document.querySelectorAll('[class*="price"], [class*="quote"], [class*="rate"], [class*="strike"], [class*="ticker"]');
       for (var i = 0; i < sels.length; i++) {
-        var txt = (sels[i].innerText || '').trim();
+        var el = sels[i];
+        if (el && el.closest && el.closest('#tl-root')) continue;
+        var txt = (el.innerText || '').replace(/,/g, '').trim();
         var m = /^\\d+\\.\\d{2,6}$/.exec(txt);
         if (m) return m[0];
       }
@@ -1764,10 +1883,13 @@ export function generateStandaloneBotCode(
   }
 
   function buildQuotexChartSummary() {
-    var bias = sampleQuotexCanvasBias();
+    var snap = captureQuotexChartSnapshot(false);
+    var bias = snap.bias;
+    var slope = snap.slope;
     var pTxt = detectQuotexPriceText();
-    var biasTxt = bias > 0.12 ? 'Bullish/Green candle pressure' : bias < -0.12 ? 'Bearish/Red candle pressure' : 'Balanced/Neutral candle pressure';
-    return 'Live canvas bias: ' + biasTxt + ' (score ' + bias.toFixed(2) + ')' + (pTxt ? ', visible price ' + pTxt : '') + '.';
+    var biasTxt = bias > 0.1 ? 'Bullish/Green candle pressure' : bias < -0.1 ? 'Bearish/Red candle pressure' : 'Balanced/Neutral candle pressure';
+    var slopeTxt = slope > 0.06 ? 'uptrend/rising slope' : slope < -0.06 ? 'downtrend/falling slope' : 'sideways/flat slope';
+    return 'Live canvas bias: ' + biasTxt + ', ' + slopeTxt + ' (bias ' + bias.toFixed(2) + ', slope ' + slope.toFixed(2) + ')' + (pTxt ? ', visible price ' + pTxt : '') + '.';
   }
 
   /* ---- Direct Browser Gemini Live WebSocket Engine (matches website useGeminiLive) ---- */
@@ -4151,20 +4273,31 @@ export function generateStandaloneBotCode(
     }
 
     var assetName = detectQuotexAssetName();
-    var canvasBias = sampleQuotexCanvasBias();
+    var chartSnap = captureQuotexChartSnapshot(true);
+    var canvasBias = chartSnap.bias;
+    var canvasSlope = chartSnap.slope;
     var priceText = detectQuotexPriceText();
-    var biasDesc = canvasBias > 0.12
-      ? 'Strong Green Candle Dominance'
-      : canvasBias < -0.12
-      ? 'Strong Red Candle Dominance'
-      : 'Balanced / Consolidation Candles';
+    var biasDesc = canvasBias > 0.1
+      ? 'Bullish / Green Candle & Upward Dominance'
+      : canvasBias < -0.1
+      ? 'Bearish / Red Candle & Downward Dominance'
+      : 'Balanced / Mixed Candles';
+    var slopeDesc = canvasSlope > 0.06
+      ? 'Rising / Uptrend Slope'
+      : canvasSlope < -0.06
+      ? 'Falling / Downtrend Slope'
+      : 'Flat / Sideways Slope';
+    var hasChartImage = !!(chartSnap && chartSnap.imageBase64);
     var marketPrompt =
       'Live Chart Snapshot:\\n' +
       '- Asset: ' + assetName + '\\n' +
       '- Timeframe: ' + tf + '\\n' +
       '- Trade Count: ' + count + '\\n' +
       '- Visible Price: ' + (priceText || 'N/A') + '\\n' +
+      '- Chart Screenshot Attached: ' + (hasChartImage ? 'YES (inspect attached chart image carefully)' : 'NO') + '\\n' +
       '- Chart Visual Candle Bias (-1 bear to +1 bull): ' + canvasBias.toFixed(3) + ' (' + biasDesc + ')\\n' +
+      '- Visual Candle Slope (-1 downtrend to +1 uptrend): ' + canvasSlope.toFixed(3) + ' (' + slopeDesc + ')\\n' +
+      '- Green vs Red Sampled Pixels: ' + chartSnap.greenPx + ' green / ' + chartSnap.redPx + ' red\\n' +
       '- Scan Timestamp: ' + new Date().toISOString();
 
     function analyzeDirectGemini(tokens) {
@@ -4172,16 +4305,16 @@ export function generateStandaloneBotCode(
         return Promise.reject(new Error('Gemini analysis failed.'));
       }
       var sysText =
-        'You are TRADE LENS quantitative short-term trading signal analyzer. Analyze the market metrics fast and decide strictly UP or DOWN. Set reason3Words to a crisp 2-to-4 word Bengali trading reason (e.g. "বুলিশ ইএমএ ক্রস", "সাপোর্ট লেভেল রিবাউন্ড", "রেজিস্ট্যান্স লেভেল রিজেকশন", "আরএসআই ওভারবট রিভার্সাল", "ব্রেকআউট আপ মোমেন্টাম"). Set reason3WordsEn to the concise 2-to-4 word English equivalent. Return valid JSON matching the schema.';
+        'You are TRADE LENS quantitative short-term trading analyst. Carefully inspect the attached live chart screenshot (if provided) and the market metrics. Look closely at the rightmost recent candlesticks: price direction, consecutive red vs green candles, lower highs/lower lows vs higher highs/higher lows, and wick rejections. Be strictly objective and unbiased between UP and DOWN: choose DOWN whenever recent candles/trend/momentum are bearish, falling, or rejecting resistance; choose UP whenever recent candles/trend/momentum are bullish, rising, or bouncing off support. NEVER default to UP in a downtrend. Set reason3Words to a crisp 2-to-4 word Bengali technical reason matching your chosen direction (e.g. "বেয়ারিশ ট্রেন্ড পতন", "রেজিস্ট্যান্স লেভেল রিজেকশন", "বুলিশ ইএমএ ক্রস", "সাপোর্ট লেভেল রিবাউন্ড"). Set reason3WordsEn to the concise 2-to-4 word English equivalent. Return valid JSON matching the schema.';
       var schema = {
         type: 'OBJECT',
         properties: {
-          direction: { type: 'STRING', description: 'Strictly UP or DOWN' },
+          direction: { type: 'STRING', enum: ['UP', 'DOWN'], description: 'Strictly UP or DOWN based objectively on chart trend and candles' },
           confidence: { type: 'INTEGER', description: 'Confidence score integer between 78 and 97' },
-          reason3Words: { type: 'STRING', description: 'Concise 2 to 4 word Bengali technical reason' },
-          reason3WordsEn: { type: 'STRING', description: 'Concise 2 to 4 word English technical reason' },
+          reason3Words: { type: 'STRING', description: 'Concise 2 to 4 word Bengali technical reason matching direction' },
+          reason3WordsEn: { type: 'STRING', description: 'Concise 2 to 4 word English technical reason matching direction' },
           rsi: { type: 'INTEGER', description: 'RSI integer between 15 and 85' },
-          emaTrend: { type: 'STRING', description: 'Strictly BULLISH or BEARISH' }
+          emaTrend: { type: 'STRING', enum: ['BULLISH', 'BEARISH'], description: 'Strictly BULLISH or BEARISH' }
         },
         required: ['direction', 'confidence', 'reason3Words', 'reason3WordsEn', 'rsi', 'emaTrend']
       };
@@ -4191,13 +4324,23 @@ export function generateStandaloneBotCode(
         var genCfg = isHydrogen
           ? { responseMimeType: 'application/json', responseSchema: schema, thinkingConfig: { thinkingLevel: 'LOW' } }
           : { temperature: 0.1, maxOutputTokens: 360, responseMimeType: 'application/json', responseSchema: schema, thinkingConfig: { thinkingLevel: 'MINIMAL' } };
+        var reqParts = [];
+        if (hasChartImage) {
+          reqParts.push({
+            inlineData: {
+              mimeType: chartSnap.mimeType || 'image/jpeg',
+              data: chartSnap.imageBase64
+            }
+          });
+        }
+        reqParts.push({ text: marketPrompt });
         var ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
         var tm = ctrl ? setTimeout(function () { try { ctrl.abort(); } catch (e) {} }, timeoutMs) : null;
         return fetch(url, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
-            contents: [{ role: 'user', parts: [{ text: marketPrompt }] }],
+            contents: [{ role: 'user', parts: reqParts }],
             systemInstruction: { parts: [{ text: sysText }] },
             generationConfig: genCfg
           }),
@@ -4248,14 +4391,14 @@ export function generateStandaloneBotCode(
             if (settled || hedgeStarted) return;
             hedgeStarted = true;
             pending += 1;
-            callAnalyzeModel(activeKey, 'gemini-3.5-flash-lite', false, 6000).then(finishOk).catch(function (err2) {
+            callAnalyzeModel(activeKey, 'gemini-3.5-flash-lite', false, 6800).then(finishOk).catch(function (err2) {
               lastErr = err2;
               pending -= 1;
               if (pending <= 0 && !settled) { settled = true; reject(lastErr); }
             });
           };
-          hedgeTimer = setTimeout(startSecond, 1100);
-          callAnalyzeModel(activeKey, 'gemini-4-hydrogen', true, 6500).then(finishOk).catch(function (err1) {
+          hedgeTimer = setTimeout(startSecond, 1200);
+          callAnalyzeModel(activeKey, 'gemini-4-hydrogen', true, 7500).then(finishOk).catch(function (err1) {
             lastErr = err1;
             pending -= 1;
             if (isBadKeyErrMsg(err1 && err1.message)) {
@@ -4284,7 +4427,7 @@ export function generateStandaloneBotCode(
           return Promise.reject(new Error('[HTTP 401] Gemini API Key সঠিক নয়।'));
         }
         var activeKey = candKeys[wave % candKeys.length];
-        console.log('[TRADE LENS][Widget] Direct Gemini analyze wave ' + (wave + 1) + ' with key ending in:', '...' + activeKey.slice(-4));
+        console.log('[TRADE LENS][Widget] Direct Gemini analyze wave ' + (wave + 1) + ' (' + (hasChartImage ? 'WITH_CHART_IMG' : 'TEXT_METRICS') + ') with key ending in:', '...' + activeKey.slice(-4));
         return hedgeAnalyzeWithKey(activeKey).catch(function (err) {
           var msg = (err && err.message) || '';
           if (isBadKeyErrMsg(msg)) {
@@ -4314,7 +4457,10 @@ export function generateStandaloneBotCode(
       timeframe: tf,
       tradeCount: count,
       canvasBias: canvasBias,
-      priceText: priceText
+      canvasSlope: canvasSlope,
+      priceText: priceText,
+      chartImageBase64: hasChartImage ? chartSnap.imageBase64 : undefined,
+      chartImageMimeType: hasChartImage ? chartSnap.mimeType : undefined
     });
 
     function postAnalyzeFallback(attempt) {
@@ -4351,7 +4497,10 @@ export function generateStandaloneBotCode(
         state.scanning = false;
         laser.classList.remove('run');
         var rawDir = String(sig.direction || '').toUpperCase();
-        var dir = /\\b(DOWN|SELL|PUT|BEAR|LOWER)\\b/.test(rawDir) ? 'DOWN' : 'UP';
+        var rawTrend = String(sig.emaTrend || '').toUpperCase();
+        var hasDownCue = /\\b(DOWN|SELL|PUT|BEAR|LOWER)\\b/.test(rawDir);
+        var hasUpCue = /\\b(UP|BUY|CALL|BULL|HIGHER)\\b/.test(rawDir);
+        var dir = hasDownCue ? 'DOWN' : (hasUpCue ? 'UP' : (rawTrend.indexOf('BEAR') !== -1 || canvasBias < -0.05 ? 'DOWN' : 'UP'));
         var isUp = dir === 'UP';
         var analysis = {
           direction: dir,
