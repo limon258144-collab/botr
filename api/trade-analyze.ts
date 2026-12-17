@@ -122,11 +122,20 @@ function summarizeMarketInput(payload: TradeAnalyzeRequestBody): string {
     const totalRange = Math.max(0, maxH - minL);
     const trendEfficiency = totalRange > 0 ? Math.abs(netDelta) / totalRange : 0;
 
+    const recent5 = candles.slice(-5);
+    const bull5 = recent5.filter((c) => c.close >= c.open).length;
+    const bear5 = recent5.length - bull5;
+    const recent5Start = recent5[0]?.open ?? firstClose;
+    const recent5Delta = lastClose - recent5Start;
+    const recent5Dir =
+      recent5Delta > 0 ? 'RISING (UPWARD)' : recent5Delta < 0 ? 'FALLING (DOWNWARD)' : 'FLAT';
+
     return `Market Snapshot:
 - Asset: ${asset}
 - Timeframe: ${timeframe}
 - Trade Count: ${tradeCount}
-- Latest Price: ${latest?.close ?? payload.entryPrice ?? 'N/A'} (Prev Close: ${prev?.close ?? 'N/A'}, Window Net Change: ${netDelta >= 0 ? '+' : ''}${netDelta.toFixed(5)}, Trend Efficiency: ${trendEfficiency.toFixed(2)})
+- Latest Price: ${latest?.close ?? payload.entryPrice ?? 'N/A'} (Prev Close: ${prev?.close ?? 'N/A'}, Full Window Delta: ${netDelta >= 0 ? '+' : ''}${netDelta.toFixed(5)}, Trend Efficiency: ${trendEfficiency.toFixed(2)})
+- Immediate Last 5 Candles: ${bull5} Bullish (Green) / ${bear5} Bearish (Red), Net Move: ${recent5Delta >= 0 ? '+' : ''}${recent5Delta.toFixed(5)} -> ${recent5Dir}
 - EMA(5): ${ema5.toFixed(5)} vs EMA(13): ${ema13.toFixed(5)} (${ema5 >= ema13 ? 'BULLISH: EMA5 >= EMA13' : 'BEARISH: EMA5 < EMA13'})
 - Computed RSI(14): ${rsi14}
 - Last 3 Candles: ${bull3} Bullish / ${bear3} Bearish
@@ -309,28 +318,34 @@ export async function processTradeAnalyze(
         ...(isHydrogen
           ? { thinkingConfig: { thinkingLevel: ThinkingLevel.LOW } }
           : {
-              temperature: 0.15,
-              maxOutputTokens: 300
+              temperature: 0.35,
+              maxOutputTokens: 320
             }),
         systemInstruction:
-          'You are TRADE LENS objective short-term chart pattern analyst. Inspect the attached live chart screenshot from left to right (focusing closely on the rightmost 5-8 candles, candle colors, upper/lower wicks, and slope), plus the numeric metrics.\nCRITICAL ANTI-BIAS RULES:\n1) NEVER default to UP. Evaluate UP vs DOWN with 50/50 neutrality:\n   - If the rightmost candles are falling, forming lower highs/lower lows, rejecting resistance with upper wicks, showing dominant red candles, or negative slope/EMA5 < EMA13 -> you MUST pick DOWN.\n   - If the rightmost candles are rising, forming higher highs/higher lows, bouncing off support with lower wicks, showing dominant green candles, or positive slope/EMA5 > EMA13 -> you MUST pick UP.\n2) First write visualObservation describing the exact rightmost candles in the screenshot/metrics, then set immediateBias, then set direction matching immediateBias.\n3) Output integer confidence between 65 and 95.\n4) Set reason3Words to a crisp 2-to-4 word Bengali reason matching the chosen direction, and reason3WordsEn in English.',
+          'You are TRADE LENS objective short-term chart analyst. Inspect the attached live chart image carefully from left to right (especially the rightmost 5 candles, their green/red colors, body direction, and slope) together with the numeric metrics.\nOBJECTIVE 50/50 DECISION RULES:\n1) Never prefer UP or DOWN by default; judge purely from the actual current chart evidence.\n2) First fill rightCandlesObservation (describe what the rightmost 5 candles are visibly doing), count rightGreenCount and rightRedCount (0-5), and set priceMove to RISING or FALLING.\n3) Set direction to UP when the rightmost candles/slope/metrics show bullish upward momentum or support bounce, OR set direction to DOWN when the rightmost candles/slope/metrics show bearish downward momentum or resistance rejection.\n4) Set confidence integer 65-95, rsi integer 15-85, emaTrend to BULLISH or BEARISH, reason3Words (2-4 word Bengali reason matching direction), and reason3WordsEn (English).',
         responseMimeType: 'application/json',
         responseSchema: {
           type: Type.OBJECT,
           properties: {
-            visualObservation: {
+            rightCandlesObservation: {
               type: Type.STRING,
-              description: '1 short sentence describing the rightmost 5 candles in the chart image (rising green or falling red/bearish slope)'
+              description: '1 short sentence describing the rightmost 5 candles in the chart image from left to right'
             },
-            immediateBias: {
+            rightGreenCount: {
+              type: Type.INTEGER,
+              description: 'Number of green/bullish candles among the rightmost 5 candles (0-5)'
+            },
+            rightRedCount: {
+              type: Type.INTEGER,
+              description: 'Number of red/bearish candles among the rightmost 5 candles (0-5)'
+            },
+            priceMove: {
               type: Type.STRING,
-              enum: ['BEARISH', 'BULLISH'],
-              description: 'Immediate short-term directional bias from visualObservation'
+              description: 'Exact word RISING if price/candles moved up, or FALLING if price/candles moved down'
             },
             direction: {
               type: Type.STRING,
-              enum: ['DOWN', 'UP'],
-              description: 'Immediate trade call: DOWN when BEARISH/falling/red-dominant, UP when BULLISH/rising/green-dominant'
+              description: 'Exact word UP or DOWN matching the actual chart momentum'
             },
             confidence: {
               type: Type.INTEGER,
@@ -350,13 +365,14 @@ export async function processTradeAnalyze(
             },
             emaTrend: {
               type: Type.STRING,
-              enum: ['BEARISH', 'BULLISH'],
-              description: 'Overall EMA/slope trend: BEARISH or BULLISH'
+              description: 'Exact word BULLISH or BEARISH'
             }
           },
           required: [
-            'visualObservation',
-            'immediateBias',
+            'rightCandlesObservation',
+            'rightGreenCount',
+            'rightRedCount',
+            'priceMove',
             'direction',
             'confidence',
             'reason3Words',
@@ -380,24 +396,46 @@ export async function processTradeAnalyze(
       throw new Error('Empty signal response');
     }
 
-    const parsed = JSON.parse(rawText) as Partial<AnalyzedSignalPayload> & { immediateBias?: string };
-    const rawDir = String(parsed.direction || '').toUpperCase();
-    const rawBias = String(parsed.immediateBias || '').toUpperCase();
-    const rawTrend = String(parsed.emaTrend || '').toUpperCase();
-    const hasDownCue = /\b(DOWN|SELL|PUT|BEAR|LOWER)\b/.test(rawDir) || rawBias.includes('BEAR');
-    const hasUpCue = /\b(UP|BUY|CALL|BULL|HIGHER)\b/.test(rawDir) || rawBias.includes('BULL');
-    const fallbackDown = rawTrend.includes('BEAR');
-    const direction: 'UP' | 'DOWN' = /\b(DOWN|SELL|PUT|BEAR|LOWER)\b/.test(rawDir)
-      ? 'DOWN'
-      : /\b(UP|BUY|CALL|BULL|HIGHER)\b/.test(rawDir)
-      ? 'UP'
-      : hasDownCue
-      ? 'DOWN'
-      : hasUpCue
-      ? 'UP'
-      : fallbackDown
-      ? 'DOWN'
-      : 'UP';
+    const parsed = JSON.parse(rawText) as Partial<AnalyzedSignalPayload> & {
+      priceMove?: string;
+      rightGreenCount?: number;
+      rightRedCount?: number;
+    };
+    const rawDir = String(parsed.direction || '').toUpperCase().trim();
+    const rawMove = String(parsed.priceMove || '').toUpperCase().trim();
+    const rawTrend = String(parsed.emaTrend || '').toUpperCase().trim();
+    const explicitUp = /\b(UP|BUY|CALL|HIGHER)\b/.test(rawDir);
+    const explicitDown = /\b(DOWN|SELL|PUT|LOWER)\b/.test(rawDir);
+    const moveUp = /\b(RISING|UP|BULLISH)\b/.test(rawMove);
+    const moveDown = /\b(FALLING|DOWN|BEARISH)\b/.test(rawMove);
+    const gCnt = Number(parsed.rightGreenCount);
+    const rCnt = Number(parsed.rightRedCount);
+    const countBiasDown = Number.isFinite(gCnt) && Number.isFinite(rCnt) && rCnt > gCnt;
+    const countBiasUp = Number.isFinite(gCnt) && Number.isFinite(rCnt) && gCnt > rCnt;
+    const metricBiasDown =
+      (typeof payload.canvasBias === 'number' && payload.canvasBias < 0) ||
+      (typeof payload.canvasSlope === 'number' && payload.canvasSlope < 0);
+
+    const direction: 'UP' | 'DOWN' =
+      explicitUp && !explicitDown
+        ? 'UP'
+        : explicitDown && !explicitUp
+        ? 'DOWN'
+        : moveUp && !moveDown
+        ? 'UP'
+        : moveDown && !moveUp
+        ? 'DOWN'
+        : countBiasUp
+        ? 'UP'
+        : countBiasDown
+        ? 'DOWN'
+        : rawTrend.includes('BEAR')
+        ? 'DOWN'
+        : rawTrend.includes('BULL')
+        ? 'UP'
+        : metricBiasDown
+        ? 'DOWN'
+        : 'UP';
     const emaTrend: 'BULLISH' | 'BEARISH' =
       rawTrend.includes('BEAR') ? 'BEARISH' : rawTrend.includes('BULL') ? 'BULLISH' : direction === 'DOWN' ? 'BEARISH' : 'BULLISH';
     const confidenceRaw = Number(parsed.confidence);
@@ -470,7 +508,7 @@ export async function processTradeAnalyze(
       if (settled || hedgeStarted) return;
       hedgeStarted = true;
       pendingCount += 1;
-      callAnalyzeModel('gemini-4-hydrogen', true, Math.max(2200, budgetMs - 1400))
+      callAnalyzeModel('gemini-3.5-flash-lite', false, Math.max(2000, budgetMs - 1400))
         .then(finish)
         .catch((err) => {
           lastErr = err;
@@ -487,9 +525,9 @@ export async function processTradeAnalyze(
       finish({ status: mapped.status, body: { error: mapped.message } });
     }, budgetMs);
 
-    hedgeTimer = setTimeout(startHedge, Math.min(1800, Math.floor(budgetMs * 0.45)));
+    hedgeTimer = setTimeout(startHedge, Math.min(2300, Math.floor(budgetMs * 0.55)));
 
-    callAnalyzeModel('gemini-3.5-flash-lite', false, Math.min(3500, budgetMs))
+    callAnalyzeModel('gemini-4-hydrogen', true, Math.min(4200, budgetMs))
       .then(finish)
       .catch((err) => {
         lastErr = err;

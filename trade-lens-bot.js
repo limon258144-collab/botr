@@ -4559,34 +4559,34 @@
           return Promise.reject(new Error('Gemini analysis failed.'));
         }
         var sysText =
-          'You are TRADE LENS objective short-term chart pattern analyst. Inspect the attached live chart screenshot from left to right (focusing closely on the rightmost 5-8 candles, candle colors, upper/lower wicks, and slope), 4-slice trajectory (S1->S4), green/red candle pixels, and recent live price ticks.\n' +
-          'CRITICAL ANTI-BIAS RULES:\n' +
-          '1) NEVER default to UP. Evaluate UP vs DOWN with 50/50 neutrality:\n' +
-          '   - If the rightmost candles are falling, forming lower highs/lower lows, rejecting resistance with upper wicks, showing dominant red candles (S4 Red > Green), or negative slope/ticks -> you MUST pick DOWN.\n' +
-          '   - If the rightmost candles are rising, forming higher highs/higher lows, bouncing off support with lower wicks, showing dominant green candles (S4 Green > Red), or positive slope/ticks -> you MUST pick UP.\n' +
-          '2) First write visualObservation describing the exact rightmost candles in the screenshot/metrics, then set immediateBias, then set direction matching immediateBias.\n' +
-          '3) Output integer confidence between 65 and 95.\n' +
-          '4) Set reason3Words to a crisp 2-to-4 word Bengali reason matching the chosen direction, and reason3WordsEn in English.';
+          'You are TRADE LENS objective short-term chart analyst. Inspect the attached live chart screenshot carefully from left to right (especially the rightmost 5 candles, green/red colors, body direction, wicks, and slope), 4-slice trajectory (S1->S4), green/red candle pixels, and recent live price ticks.\n' +
+          'OBJECTIVE 50/50 DECISION RULES:\n' +
+          '1) Never prefer UP or DOWN by default; judge purely from the actual current chart evidence.\n' +
+          '2) First fill rightCandlesObservation (describe what the rightmost 5 candles are visibly doing), count rightGreenCount and rightRedCount (0-5), and set priceMove to RISING or FALLING.\n' +
+          '3) Set direction to UP when the rightmost candles/slope/metrics show bullish upward momentum or support bounce, OR set direction to DOWN when the rightmost candles/slope/metrics show bearish downward momentum or resistance rejection.\n' +
+          '4) Output confidence integer 65-95, rsi integer 15-85, emaTrend BULLISH or BEARISH, reason3Words (2-4 word Bengali technical reason matching direction), and reason3WordsEn (English).';
         var schema = {
           type: 'OBJECT',
           properties: {
-            visualObservation: { type: 'STRING', description: '1 short sentence describing the rightmost 5 candles in the chart image (rising green or falling red/bearish slope)' },
-            immediateBias: { type: 'STRING', enum: ['BEARISH', 'BULLISH'], description: 'Immediate short-term directional bias from visualObservation' },
-            direction: { type: 'STRING', enum: ['DOWN', 'UP'], description: 'Immediate trade call: DOWN when BEARISH/falling/red-dominant, UP when BULLISH/rising/green-dominant' },
+            rightCandlesObservation: { type: 'STRING', description: '1 short sentence describing the rightmost 5 candles in the chart image from left to right' },
+            rightGreenCount: { type: 'INTEGER', description: 'Number of green/bullish candles among the rightmost 5 candles (0-5)' },
+            rightRedCount: { type: 'INTEGER', description: 'Number of red/bearish candles among the rightmost 5 candles (0-5)' },
+            priceMove: { type: 'STRING', description: 'Exact word RISING if price/candles moved up, or FALLING if price/candles moved down' },
+            direction: { type: 'STRING', description: 'Exact word UP or DOWN matching the actual chart momentum' },
             confidence: { type: 'INTEGER', description: 'Confidence score integer 65-95' },
             reason3Words: { type: 'STRING', description: 'Concise 2 to 4 word Bengali technical reason' },
             reason3WordsEn: { type: 'STRING', description: 'Concise 2 to 4 word English technical reason' },
             rsi: { type: 'INTEGER', description: 'RSI integer between 15 and 85' },
-            emaTrend: { type: 'STRING', enum: ['BEARISH', 'BULLISH'], description: 'Overall EMA/slope trend: BEARISH or BULLISH' }
+            emaTrend: { type: 'STRING', description: 'Exact word BULLISH or BEARISH' }
           },
-          required: ['visualObservation', 'immediateBias', 'direction', 'confidence', 'reason3Words', 'reason3WordsEn', 'rsi', 'emaTrend']
+          required: ['rightCandlesObservation', 'rightGreenCount', 'rightRedCount', 'priceMove', 'direction', 'confidence', 'reason3Words', 'reason3WordsEn', 'rsi', 'emaTrend']
         };
 
         function callAnalyzeModel(activeKey, modelName, isHydrogen, timeoutMs) {
           var url = 'https://generativelanguage.googleapis.com/v1beta/models/' + modelName + ':generateContent?key=' + encodeURIComponent(activeKey);
           var genCfg = isHydrogen
             ? { responseMimeType: 'application/json', responseSchema: schema, thinkingConfig: { thinkingLevel: 'LOW' } }
-            : { temperature: 0.15, maxOutputTokens: 300, responseMimeType: 'application/json', responseSchema: schema };
+            : { temperature: 0.35, maxOutputTokens: 320, responseMimeType: 'application/json', responseSchema: schema };
           var reqParts = [];
           if (hasChartImage) {
             reqParts.push({
@@ -4654,14 +4654,14 @@
               if (settled || hedgeStarted) return;
               hedgeStarted = true;
               pending += 1;
-              callAnalyzeModel(activeKey, 'gemini-4-hydrogen', true, 4200).then(finishOk).catch(function (err2) {
+              callAnalyzeModel(activeKey, 'gemini-3.5-flash-lite', false, 2800).then(finishOk).catch(function (err2) {
                 lastErr = err2;
                 pending -= 1;
                 if (pending <= 0 && !settled) { settled = true; reject(lastErr); }
               });
             };
-            hedgeTimer = setTimeout(startSecond, 1700);
-            callAnalyzeModel(activeKey, 'gemini-3.5-flash-lite', false, 3600).then(finishOk).catch(function (err1) {
+            hedgeTimer = setTimeout(startSecond, 2300);
+            callAnalyzeModel(activeKey, 'gemini-4-hydrogen', true, 4200).then(finishOk).catch(function (err1) {
               lastErr = err1;
               pending -= 1;
               if (isBadKeyErrMsg(err1 && err1.message)) {
@@ -4762,20 +4762,34 @@
         .then(function (sig) {
           state.scanning = false;
           laser.classList.remove('run');
-          var rawDir = String(sig.direction || '').toUpperCase();
-          var rawBias = String(sig.immediateBias || '').toUpperCase();
-          var rawTrend = String(sig.emaTrend || '').toUpperCase();
-          var hasExplicitDown = /\b(DOWN|SELL|PUT|BEAR|LOWER)\b/.test(rawDir);
-          var hasExplicitUp = /\b(UP|BUY|CALL|BULL|HIGHER)\b/.test(rawDir);
-          var dir = hasExplicitDown
-            ? 'DOWN'
-            : hasExplicitUp
+          var rawDir = String(sig.direction || '').toUpperCase().trim();
+          var rawMove = String(sig.priceMove || '').toUpperCase().trim();
+          var rawTrend = String(sig.emaTrend || '').toUpperCase().trim();
+          var hasExplicitUp = /\b(UP|BUY|CALL|HIGHER)\b/.test(rawDir);
+          var hasExplicitDown = /\b(DOWN|SELL|PUT|LOWER)\b/.test(rawDir);
+          var moveUp = /\b(RISING|UP|BULLISH)\b/.test(rawMove);
+          var moveDown = /\b(FALLING|DOWN|BEARISH)\b/.test(rawMove);
+          var gCnt = Number(sig.rightGreenCount);
+          var rCnt = Number(sig.rightRedCount);
+          var countUp = isFinite(gCnt) && isFinite(rCnt) && gCnt > rCnt;
+          var countDown = isFinite(gCnt) && isFinite(rCnt) && rCnt > gCnt;
+          var dir = (hasExplicitUp && !hasExplicitDown)
             ? 'UP'
-            : rawBias.indexOf('BEAR') !== -1
+            : (hasExplicitDown && !hasExplicitUp)
             ? 'DOWN'
-            : rawBias.indexOf('BULL') !== -1
+            : (moveUp && !moveDown)
             ? 'UP'
+            : (moveDown && !moveUp)
+            ? 'DOWN'
+            : countUp
+            ? 'UP'
+            : countDown
+            ? 'DOWN'
             : rawTrend.indexOf('BEAR') !== -1
+            ? 'DOWN'
+            : rawTrend.indexOf('BULL') !== -1
+            ? 'UP'
+            : (canvasBias < 0 || canvasSlope < 0)
             ? 'DOWN'
             : 'UP';
           var isUp = dir === 'UP';
