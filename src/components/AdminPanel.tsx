@@ -15,6 +15,7 @@ import {
   Settings,
   ShieldCheck,
   Trash2,
+  Unlock,
   Wand2,
   X
 } from 'lucide-react';
@@ -50,6 +51,7 @@ interface AdminPanelProps {
   passkeyClaims?: Record<string, PassKeyClaimInfo>;
   passkeyApiKeys?: Record<string, PasskeySavedApiKeyInfo>;
   onRemovePasskeyApiKey?: (passKey: string) => void;
+  onResetPasskeyClaim?: (passKey: string) => Promise<boolean> | boolean | void;
   onCreatePassKey: (record: PassKeyRecord) => void;
   onRenewPassKey: (id: string, newKey: string, durationMs: number, durationLabel: string) => void;
   onRevokePassKey: (id: string) => void;
@@ -60,7 +62,7 @@ interface AdminPanelProps {
   cloudAuthError: string | null;
   onConnectCloud: () => void;
   onDisconnectCloud: () => void;
-  onSyncLocalToCloud: () => void;
+  onSyncLocalToCloud: () => Promise<{ synced: number; failed: number } | void> | void;
 }
 
 export const AdminPanel: React.FC<AdminPanelProps> = ({
@@ -74,6 +76,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
   passkeyClaims = {},
   passkeyApiKeys = {},
   onRemovePasskeyApiKey,
+  onResetPasskeyClaim,
   onCreatePassKey,
   onRenewPassKey,
   onRevokePassKey,
@@ -115,6 +118,12 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
   const [renewTarget, setRenewTarget] = useState<PassKeyRecord | null>(null);
   const [renewKeyInput, setRenewKeyInput] = useState('');
   const [renewPresetId, setRenewPresetId] = useState('1d');
+  const [renewUseCustom, setRenewUseCustom] = useState(false);
+  const [renewCustomVal, setRenewCustomVal] = useState<number>(7);
+  const [renewCustomUnit, setRenewCustomUnit] = useState<'minutes' | 'days'>('days');
+
+  // Cloud Push Loading State
+  const [isSyncingLocal, setIsSyncingLocal] = useState(false);
 
   // Admin PIN Change State
   const [newPinValue, setNewPinValue] = useState('');
@@ -234,10 +243,11 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
     setRenewTarget(rec);
     const defaultPreset = DURATION_PRESETS[2];
     setRenewPresetId(defaultPreset.id);
+    setRenewUseCustom(false);
+    setRenewCustomVal(7);
+    setRenewCustomUnit('days');
     setRenewKeyInput(
-      rec.key === '12345678910111213141516171820' || rec.key === 'TL-5MIN-DEMO'
-        ? rec.key
-        : cloudSyncActive && !verifySignedPassKey(rec.key)
+      rec.key === '12345678910111213141516171820' || rec.key === 'TL-5MIN-DEMO' || cloudSyncActive
         ? rec.key
         : generateSignedPassKey(defaultPreset.ms).key
     );
@@ -247,22 +257,39 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
     e.preventDefault();
     if (!renewTarget) return;
     const preset = DURATION_PRESETS.find((p) => p.id === renewPresetId) || DURATION_PRESETS[2];
+    const safeCustom = Math.max(1, Number(renewCustomVal) || 1);
+    const durationMs = renewUseCustom
+      ? renewCustomUnit === 'minutes'
+        ? safeCustom * 60 * 1000
+        : safeCustom * 24 * 60 * 60 * 1000
+      : preset.ms;
+    const label = renewUseCustom
+      ? renewCustomUnit === 'minutes'
+        ? lang === 'bn'
+          ? `${safeCustom} মিনিট`
+          : `${safeCustom} Minutes`
+        : lang === 'bn'
+        ? `${safeCustom} দিন`
+        : `${safeCustom} Days`
+      : lang === 'bn'
+      ? preset.labelBn
+      : preset.labelEn;
+
     const rawInput = renewKeyInput.trim() || renewTarget.key;
     const isBuiltIn =
       rawInput === '12345678910111213141516171820' || rawInput.toUpperCase() === 'TL-5MIN-DEMO';
     const verified = verifySignedPassKey(rawInput);
     const normalizedCustom = normalizePasskeyId(rawInput);
-    const keepExactCloudKey = cloudSyncActive && !verified && normalizedCustom.length >= 4;
+    const keepExactCloudKey = cloudSyncActive && normalizedCustom.length >= 4;
 
     const finalKey = isBuiltIn
       ? rawInput
-      : verified
-      ? verified.key
       : keepExactCloudKey
       ? normalizedCustom
-      : signCustomPassKey(rawInput, preset.ms).key;
-    const label = lang === 'bn' ? preset.labelBn : preset.labelEn;
-    onRenewPassKey(renewTarget.id, finalKey, preset.ms, label);
+      : verified
+      ? verified.key
+      : signCustomPassKey(rawInput, durationMs).key;
+    onRenewPassKey(renewTarget.id, finalKey, durationMs, label);
     navigator.clipboard?.writeText(finalKey);
     showToast(lang === 'bn' ? `পাস কী রিনিউ সম্পন্ন (${label})` : `Pass Key renewed (${label})`);
     setRenewTarget(null);
@@ -423,10 +450,33 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
               <>
                 <button
                   type="button"
-                  onClick={onSyncLocalToCloud}
-                  className="btn-3d-key rounded-xl border border-[#10b981]/50 bg-[#10b981]/15 px-3 py-1.5 text-xs font-bold text-[#10b981] hover:bg-[#10b981]/25"
+                  disabled={isSyncingLocal}
+                  onClick={async () => {
+                    setIsSyncingLocal(true);
+                    try {
+                      const res = await onSyncLocalToCloud();
+                      if (res && typeof res === 'object') {
+                        showToast(
+                          lang === 'bn'
+                            ? `ক্লাউড সিঙ্ক সম্পন্ন: ${res.synced}টি সফল${res.failed ? `, ${res.failed}টি ব্যর্থ` : ''}`
+                            : `Cloud sync done: ${res.synced} synced${res.failed ? `, ${res.failed} failed` : ''}`
+                        );
+                      } else {
+                        showToast(lang === 'bn' ? 'লোকাল কী ক্লাউডে সিঙ্ক হয়েছে' : 'Local keys synced to cloud');
+                      }
+                    } finally {
+                      setIsSyncingLocal(false);
+                    }
+                  }}
+                  className="btn-3d-key rounded-xl border border-[#10b981]/50 bg-[#10b981]/15 px-3 py-1.5 text-xs font-bold text-[#10b981] hover:bg-[#10b981]/25 disabled:opacity-60"
                 >
-                  {lang === 'bn' ? 'লোকাল কী সিঙ্ক করুন' : 'Push Local Keys'}
+                  {isSyncingLocal
+                    ? lang === 'bn'
+                      ? 'সিঙ্ক হচ্ছে...'
+                      : 'Syncing...'
+                    : lang === 'bn'
+                    ? 'লোকাল কী সিঙ্ক করুন'
+                    : 'Push Local Keys'}
                 </button>
                 <button
                   type="button"
@@ -914,6 +964,28 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                               <span>{t.renewBtn}</span>
                             </button>
 
+                            {isUsed && onResetPasskeyClaim && (
+                              <button
+                                type="button"
+                                onClick={async () => {
+                                  const ok = await onResetPasskeyClaim(item.key);
+                                  showToast(
+                                    ok !== false
+                                      ? lang === 'bn'
+                                        ? 'ডিভাইস লক রিসেট হয়েছে — ইউজার নতুন ডিভাইসে ব্যবহার করতে পারবেন'
+                                        : 'Device lock reset — key is ready for reuse'
+                                      : lang === 'bn'
+                                      ? 'ডিভাইস লক রিসেট ব্যর্থ হয়েছে'
+                                      : 'Failed to reset device lock'
+                                  );
+                                }}
+                                className="btn-3d-key inline-flex items-center gap-1 rounded-lg border border-cyan-400/30 bg-[#111a30] px-2.5 py-1.5 text-[11px] font-medium text-[#22d3ee] hover:border-cyan-400/60"
+                              >
+                                <Unlock className="h-3 w-3" />
+                                <span>{lang === 'bn' ? 'ডিভাইস আনলক' : 'Unlock Device'}</span>
+                              </button>
+                            )}
+
                             {hasSavedApi && onRemovePasskeyApiKey && (
                               <button
                                 type="button"
@@ -984,8 +1056,16 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
         <form
           onSubmit={(e) => {
             e.preventDefault();
-            if (!newPinValue.trim()) return;
-            onUpdateAdminPin(newPinValue.trim());
+            const cleaned = newPinValue.trim();
+            if (cleaned.length < 4) {
+              showToast(
+                lang === 'bn'
+                  ? 'নতুন পিন কমপক্ষে ৪ অক্ষরের হতে হবে'
+                  : 'New PIN must be at least 4 characters'
+              );
+              return;
+            }
+            onUpdateAdminPin(cleaned);
             setNewPinValue('');
             setPinSavedNotice(true);
             window.setTimeout(() => setPinSavedNotice(false), 2500);
@@ -1051,12 +1131,30 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                   <label className="block text-xs font-medium text-slate-300">
                     {t.newPasskeyOptional}
                   </label>
-                  <input
-                    type="text"
-                    value={renewKeyInput}
-                    onChange={(e) => setRenewKeyInput(e.target.value)}
-                    className="mt-1.5 w-full rounded-xl border border-white/15 bg-[#060a14] px-3.5 py-2.5 font-mono-tabular text-xs text-white focus-visible:outline-2 focus-visible:outline-[#00e5ff]"
-                  />
+                  <div className="mt-1.5 flex items-center gap-2">
+                    <input
+                      type="text"
+                      value={renewKeyInput}
+                      onChange={(e) => setRenewKeyInput(e.target.value)}
+                      className="min-w-0 flex-1 rounded-xl border border-white/15 bg-[#060a14] px-3.5 py-2.5 font-mono-tabular text-xs text-white focus-visible:outline-2 focus-visible:outline-[#00e5ff]"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const preset = DURATION_PRESETS.find((p) => p.id === renewPresetId) || DURATION_PRESETS[2];
+                        const safeC = Math.max(1, Number(renewCustomVal) || 1);
+                        const ms = renewUseCustom
+                          ? renewCustomUnit === 'minutes'
+                            ? safeC * 60_000
+                            : safeC * 86_400_000
+                          : preset.ms;
+                        setRenewKeyInput(generateSignedPassKey(ms).key);
+                      }}
+                      className="btn-3d-key shrink-0 rounded-xl border border-white/15 bg-[#111a30] px-2.5 py-2.5 text-[11px] font-semibold text-[#00e5ff] hover:border-[#00e5ff]/60"
+                    >
+                      {lang === 'bn' ? 'নতুন কী' : 'New Key'}
+                    </button>
+                  </div>
                 </div>
 
                 <div>
@@ -1070,13 +1168,14 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                         type="button"
                         whileTap={{ y: 1.5, scale: 0.96 }}
                         onClick={() => {
+                          setRenewUseCustom(false);
                           setRenewPresetId(p.id);
-                          if (renewKeyInput.trim().toUpperCase().startsWith('TL-')) {
+                          if (!cloudSyncActive && renewKeyInput.trim().toUpperCase().startsWith('TL-')) {
                             setRenewKeyInput(generateSignedPassKey(p.ms).key);
                           }
                         }}
                         className={`btn-3d-key rounded-xl border py-2 text-xs font-bold ${
-                          renewPresetId === p.id
+                          !renewUseCustom && renewPresetId === p.id
                             ? 'border-[#00e5ff] bg-[#00e5ff]/20 text-[#00e5ff]'
                             : 'border-white/10 bg-[#111a30] text-slate-300 hover:border-white/25'
                         }`}
@@ -1084,6 +1183,56 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                         {lang === 'bn' ? p.labelBn : p.labelEn}
                       </motion.button>
                     ))}
+                  </div>
+
+                  <div className="mt-2">
+                    <button
+                      type="button"
+                      onClick={() => setRenewUseCustom((prev) => !prev)}
+                      className={`btn-3d-key w-full rounded-xl border py-2 text-xs font-bold ${
+                        renewUseCustom
+                          ? 'border-[#a855f7] bg-[#a855f7]/25 text-white'
+                          : 'border-white/10 bg-[#111a30] text-slate-300 hover:border-white/25'
+                      }`}
+                    >
+                      {t.customDurationLabel}
+                    </button>
+                    {renewUseCustom && (
+                      <div className="mt-2 flex items-center gap-2">
+                        <input
+                          type="number"
+                          min={1}
+                          max={3650}
+                          value={renewCustomVal}
+                          onChange={(e) => setRenewCustomVal(Math.max(1, Number(e.target.value) || 1))}
+                          className="w-24 rounded-xl border border-white/15 bg-[#060a14] px-3 py-2 font-mono-tabular text-xs text-white focus-visible:outline-2 focus-visible:outline-[#00e5ff]"
+                        />
+                        <div className="flex flex-1 rounded-xl border border-white/10 bg-[#060a14] p-1">
+                          <button
+                            type="button"
+                            onClick={() => setRenewCustomUnit('minutes')}
+                            className={`flex-1 rounded-lg py-1.5 text-xs font-semibold ${
+                              renewCustomUnit === 'minutes'
+                                ? 'bg-[#a855f7] text-white'
+                                : 'text-slate-400 hover:text-white'
+                            }`}
+                          >
+                            {t.customMinutes}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setRenewCustomUnit('days')}
+                            className={`flex-1 rounded-lg py-1.5 text-xs font-semibold ${
+                              renewCustomUnit === 'days'
+                                ? 'bg-[#a855f7] text-white'
+                                : 'text-slate-400 hover:text-white'
+                            }`}
+                          >
+                            {t.customDays}
+                          </button>
+                        </div>
+                      </div>
+                    )}
                   </div>
                 </div>
               </div>

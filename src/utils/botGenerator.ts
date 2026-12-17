@@ -984,6 +984,14 @@ export function generateStandaloneBotCode(
       for (var m = 0; m < overlapping.length; m++) {
         var layer = overlapping[m];
         try {
+          var backup = null;
+          if (drewAny) {
+            backup = document.createElement('canvas');
+            backup.width = outW;
+            backup.height = outH;
+            var bctx = backup.getContext('2d');
+            if (bctx) bctx.drawImage(off, 0, 0);
+          }
           octx.drawImage(
             layer.cv,
             (layer.rect.left - baseRect.left) * scale,
@@ -991,15 +999,26 @@ export function generateStandaloneBotCode(
             layer.rect.width * scale,
             layer.rect.height * scale
           );
+          if (includeImage) {
+            try {
+              octx.getImageData(0, 0, 2, 2);
+            } catch (taintErr) {
+              if (backup) {
+                off = backup;
+                octx = off.getContext('2d');
+              }
+              continue;
+            }
+          }
           drewAny = true;
         } catch (drawErr) {}
       }
-      if (!drewAny) return empty;
+      if (!drewAny || !octx) return empty;
 
-      var scanX = Math.max(0, Math.floor(outW * 0.16));
-      var scanW = Math.max(40, Math.floor(outW * 0.72));
-      var scanY = Math.floor(outH * 0.10);
-      var scanH = Math.max(24, Math.floor(outH * 0.80));
+      var scanX = Math.max(0, Math.floor(outW * 0.06));
+      var scanW = Math.max(40, Math.floor(outW * 0.86));
+      var scanY = Math.floor(outH * 0.08);
+      var scanH = Math.max(24, Math.floor(outH * 0.82));
       var img = octx.getImageData(scanX, scanY, scanW, scanH).data;
       var greenPx = 0;
       var redPx = 0;
@@ -1097,9 +1116,9 @@ export function generateStandaloneBotCode(
       var hasVisual = (greenPx + redPx >= 2) || (brightPx >= 6) || (diffBgPx >= 18);
 
       var imageBase64 = '';
-      if (includeImage && hasVisual) {
+      if (includeImage && (hasVisual || drewAny)) {
         try {
-          var dataUrl = off.toDataURL('image/jpeg', 0.76);
+          var dataUrl = off.toDataURL('image/jpeg', 0.78);
           var commaIdx = dataUrl.indexOf(',');
           imageBase64 = commaIdx !== -1 ? dataUrl.slice(commaIdx + 1) : '';
           if (imageBase64.length > 260000) {
@@ -1125,6 +1144,85 @@ export function generateStandaloneBotCode(
       };
     } catch (e) {
       return empty;
+    }
+  }
+
+  function captureChartScreenshotAsync(baseSnap, callback) {
+    if (baseSnap && baseSnap.imageBase64 && baseSnap.hasVisualContent) {
+      callback(baseSnap);
+      return;
+    }
+    try {
+      var svgs = document.querySelectorAll('svg');
+      var bestSvg = null;
+      var bestSvgArea = 0;
+      for (var si = 0; si < svgs.length; si++) {
+        var el = svgs[si];
+        if (!el || (el.closest && (el.closest('#tl-root') || el.closest('#tl-root-host')))) continue;
+        var rect = el.getBoundingClientRect();
+        if (!rect || rect.width < 180 || rect.height < 90) continue;
+        var area = rect.width * rect.height;
+        if (area > bestSvgArea) {
+          bestSvgArea = area;
+          bestSvg = el;
+        }
+      }
+      if (!bestSvg || typeof XMLSerializer === 'undefined') {
+        callback(baseSnap);
+        return;
+      }
+      var r = bestSvg.getBoundingClientRect();
+      var clone = bestSvg.cloneNode(true);
+      clone.setAttribute('xmlns', 'http://www.w3.org/2000/svg');
+      var xml = new XMLSerializer().serializeToString(clone);
+      var svgBlob = new Blob([xml], { type: 'image/svg+xml;charset=utf-8' });
+      var blobUrl = URL.createObjectURL(svgBlob);
+      var img = new Image();
+      var finished = false;
+      var timer = setTimeout(function () {
+        if (finished) return;
+        finished = true;
+        try { URL.revokeObjectURL(blobUrl); } catch (re) {}
+        callback(baseSnap);
+      }, 280);
+      img.onload = function () {
+        if (finished) return;
+        finished = true;
+        clearTimeout(timer);
+        try {
+          var scale = Math.min(1, 768 / Math.max(1, r.width));
+          var w = Math.max(240, Math.round(r.width * scale));
+          var h = Math.max(140, Math.round(r.height * scale));
+          var cv = document.createElement('canvas');
+          cv.width = w;
+          cv.height = h;
+          var ctx = cv.getContext('2d');
+          if (ctx) {
+            ctx.fillStyle = '#0c1324';
+            ctx.fillRect(0, 0, w, h);
+            ctx.drawImage(img, 0, 0, w, h);
+            var url = cv.toDataURL('image/jpeg', 0.78);
+            var cIdx = url.indexOf(',');
+            if (cIdx !== -1) {
+              baseSnap.imageBase64 = url.slice(cIdx + 1);
+              baseSnap.mimeType = 'image/jpeg';
+              baseSnap.hasVisualContent = true;
+            }
+          }
+        } catch (ce) {}
+        try { URL.revokeObjectURL(blobUrl); } catch (re) {}
+        callback(baseSnap);
+      };
+      img.onerror = function () {
+        if (finished) return;
+        finished = true;
+        clearTimeout(timer);
+        try { URL.revokeObjectURL(blobUrl); } catch (re) {}
+        callback(baseSnap);
+      };
+      img.src = blobUrl;
+    } catch (e) {
+      callback(baseSnap);
     }
   }
 
@@ -1882,7 +1980,9 @@ export function generateStandaloneBotCode(
             messages.push(errText);
             responses.push({ id: call.id, name: call.name, response: { ok: false, error: errText } });
           } else if (sig) {
-            var isRiskySig = sig.tradable === false || sig.riskStatus === 'RISKY';
+            var isRiskySig = typeof sig.confidence === 'number'
+              ? sig.confidence < 60
+              : (sig.tradable === false || sig.riskStatus === 'RISKY');
             if (isRiskySig) {
               willAutoMute = false;
               messages.push('বস, মার্কেট এখন ঝুঁকিপূর্ণ (' + sig.reason3Words + ', কনফিডেন্স ' + sig.confidence + '%)। তাই নিরাপত্তার জন্য ট্রেড নেওয়া হয়নি।');
@@ -4466,393 +4566,375 @@ export function generateStandaloneBotCode(
     }
 
     var assetName = detectQuotexAssetName();
-    var chartSnap = captureQuotexChartSnapshot(true);
-    var canvasBias = chartSnap.bias;
-    var canvasSlope = chartSnap.slope;
-    var sliceSummary = chartSnap.sliceSummary || 'N/A';
-    var rangePct = chartSnap.rangePct || 0;
+    var initialChartSnap = captureQuotexChartSnapshot(true);
     var priceText = detectQuotexPriceText();
     sampleLivePriceTick(priceText);
     var priceTicks = getPriceTickSummary();
-    if (chartSnap.greenPx + chartSnap.redPx === 0 && priceTickBuffer.length >= 2) {
-      var ptFirst = priceTickBuffer[Math.max(0, priceTickBuffer.length - 8)].price;
-      var ptLast = priceTickBuffer[priceTickBuffer.length - 1].price;
-      var ptNet = ptLast - ptFirst;
-      if (ptFirst > 0 && Math.abs(ptNet) > 0) {
-        var tickDirVal = Math.max(-1, Math.min(1, (ptNet / (ptFirst * 0.0004))));
-        if (Math.abs(canvasSlope) < 0.02) canvasSlope = tickDirVal;
-        if (Math.abs(canvasBias) < 0.02) canvasBias = tickDirVal;
-      }
-    }
-    var biasDesc = canvasBias > 0.06
-      ? 'Bullish / Green Candle & Upward Dominance'
-      : canvasBias < -0.06
-      ? 'Bearish / Red Candle & Downward Dominance'
-      : 'Balanced / Mixed Candles';
-    var slopeDesc = canvasSlope > 0.04
-      ? 'Rising / Uptrend Slope'
-      : canvasSlope < -0.04
-      ? 'Falling / Downtrend Slope'
-      : 'Flat / Sideways Slope';
-    var hasChartImage = !!(chartSnap && chartSnap.imageBase64);
-    var marketPrompt =
-      'Live Chart Snapshot:\\n' +
-      '- Asset: ' + assetName + '\\n' +
-      '- Timeframe: ' + tf + '\\n' +
-      '- Trade Count: ' + count + '\\n' +
-      '- Visible Price: ' + (priceText || 'N/A') + '\\n' +
-      '- Recent Price Ticks: ' + (priceTicks || 'N/A') + '\\n' +
-      '- 4-Slice Trajectory (S1 oldest -> S4 newest, higher % = higher price, G=green/R=red/M=mixed): ' + sliceSummary + '\\n' +
-      '- Detected Candle Pixels: Green=' + (chartSnap.greenPx || 0) + ', Red=' + (chartSnap.redPx || 0) + '\\n' +
-      '- Chart Screenshot Attached: ' + (hasChartImage ? 'YES (PRIMARY SOURCE: inspect the attached candlestick chart visual structure carefully)' : 'NO (rely on 4-slice trajectory, candle pixels, slope, and price ticks)') + '\\n' +
-      '- Combined Bias (-1 bear to +1 bull): ' + canvasBias.toFixed(3) + ' (' + biasDesc + ', ' + slopeDesc + ')\\n' +
-      '- Scan Timestamp: ' + new Date().toISOString();
 
-    function analyzeDirectGemini(tokens) {
-      if (!tokens || !tokens.length) {
-        return Promise.reject(new Error('Gemini analysis failed.'));
+    captureChartScreenshotAsync(initialChartSnap, function (chartSnap) {
+      var canvasBias = chartSnap.bias;
+      var canvasSlope = chartSnap.slope;
+      var sliceSummary = chartSnap.sliceSummary || 'N/A';
+      var rangePct = chartSnap.rangePct || 0;
+      if (chartSnap.greenPx + chartSnap.redPx === 0 && priceTickBuffer.length >= 2) {
+        var ptFirst = priceTickBuffer[Math.max(0, priceTickBuffer.length - 8)].price;
+        var ptLast = priceTickBuffer[priceTickBuffer.length - 1].price;
+        var ptNet = ptLast - ptFirst;
+        if (ptFirst > 0 && Math.abs(ptNet) > 0) {
+          var tickDirVal = Math.max(-1, Math.min(1, (ptNet / (ptFirst * 0.0004))));
+          if (Math.abs(canvasSlope) < 0.02) canvasSlope = tickDirVal;
+          if (Math.abs(canvasBias) < 0.02) canvasBias = tickDirVal;
+        }
       }
-      var sysText =
-        'You are TRADE LENS quantitative short-term chart pattern analyst. Inspect the attached live chart screenshot (if present), 4-slice trajectory (S1->S4), green/red candle pixels, slope, and recent live price ticks.\\n' +
-        'RULES:\\n' +
-        '1) Always determine the stronger immediate directional edge (UP or DOWN) completely objectively without bias toward either side.\\n' +
-        '2) Classify marketCondition honestly into one of 5 chart patterns: STRONG_TREND (clear directional climb/drop), ACTIVE_SWING (support bounce or resistance rejection), PULLBACK (brief 1-2 candle pause in an ongoing move), CHOPPY_SIDEWAYS (completely flat dead horizontal range with near-zero movement and 50/50 tiny dojis), or EXTREME_WHIPSAW (violent large spikes shooting equally up and down on consecutive bars). Do NOT label normal active charts as CHOPPY_SIDEWAYS or EXTREME_WHIPSAW.\\n' +
-        '3) Set confidence 65-95 for clear setups, 54-64 for moderate swing/pullback setups, and 40-55 only for dead-flat or extreme whipsaws.\\n' +
-        '4) Set reason3Words to a crisp 2-to-4 word Bengali reason (UP: "বুলিশ ইএমএ ক্রস" / "সাপোর্ট লেভেল রিবাউন্ড" / "আপওয়ার্ড মোমেন্টাম"; DOWN: "বেয়ারিশ ট্রেন্ড পতন" / "রেজিস্ট্যান্স লেভেল রিজেকশন" / "সেলার চাপ বৃদ্ধি"; FLAT/WHIPSAW: "চরম অস্থির হুইপস" / "ডেড ফ্ল্যাট সাইডওয়েজ"). Set reason3WordsEn to the concise English equivalent. Return valid JSON matching the schema.';
-      var schema = {
-        type: 'OBJECT',
-        properties: {
-          direction: { type: 'STRING', enum: ['UP', 'DOWN'], description: 'Stronger immediate directional call UP or DOWN based on candles, slice trajectory, and price ticks' },
-          marketCondition: { type: 'STRING', enum: ['STRONG_TREND', 'ACTIVE_SWING', 'PULLBACK', 'CHOPPY_SIDEWAYS', 'EXTREME_WHIPSAW'], description: 'Objective chart structure classification' },
-          confidence: { type: 'INTEGER', description: 'Confidence score integer 40-96' },
-          reason3Words: { type: 'STRING', description: 'Concise 2 to 4 word Bengali technical reason' },
-          reason3WordsEn: { type: 'STRING', description: 'Concise 2 to 4 word English technical reason' },
-          rsi: { type: 'INTEGER', description: 'RSI integer between 15 and 85' },
-          emaTrend: { type: 'STRING', enum: ['BULLISH', 'BEARISH'], description: 'Strictly BULLISH or BEARISH' }
-        },
-        required: ['direction', 'marketCondition', 'confidence', 'reason3Words', 'reason3WordsEn', 'rsi', 'emaTrend']
-      };
+      var biasDesc = canvasBias > 0.06
+        ? 'Bullish / Green Candle & Upward Dominance'
+        : canvasBias < -0.06
+        ? 'Bearish / Red Candle & Downward Dominance'
+        : 'Balanced / Mixed Candles';
+      var slopeDesc = canvasSlope > 0.04
+        ? 'Rising / Uptrend Slope'
+        : canvasSlope < -0.04
+        ? 'Falling / Downtrend Slope'
+        : 'Flat / Sideways Slope';
+      var hasChartImage = !!(chartSnap && chartSnap.imageBase64);
+      var marketPrompt =
+        'Live Chart Snapshot:\\n' +
+        '- Asset: ' + assetName + '\\n' +
+        '- Timeframe: ' + tf + '\\n' +
+        '- Trade Count: ' + count + '\\n' +
+        '- Visible Price: ' + (priceText || 'N/A') + '\\n' +
+        '- Recent Price Ticks: ' + (priceTicks || 'N/A') + '\\n' +
+        '- 4-Slice Trajectory (S1 oldest -> S4 newest, higher % = higher price, G=green/R=red/M=mixed): ' + sliceSummary + '\\n' +
+        '- Detected Candle Pixels: Green=' + (chartSnap.greenPx || 0) + ', Red=' + (chartSnap.redPx || 0) + '\\n' +
+        '- Chart Screenshot Attached: ' + (hasChartImage ? 'YES (PRIMARY SOURCE: inspect the attached candlestick chart visual structure carefully)' : 'NO (rely on 4-slice trajectory, candle pixels, slope, and price ticks)') + '\\n' +
+        '- Combined Bias (-1 bear to +1 bull): ' + canvasBias.toFixed(3) + ' (' + biasDesc + ', ' + slopeDesc + ')\\n' +
+        '- Scan Timestamp: ' + new Date().toISOString();
 
-      function callAnalyzeModel(activeKey, modelName, isHydrogen, timeoutMs) {
-        var url = 'https://generativelanguage.googleapis.com/v1beta/models/' + modelName + ':generateContent?key=' + encodeURIComponent(activeKey);
-        var genCfg = isHydrogen
-          ? { responseMimeType: 'application/json', responseSchema: schema, thinkingConfig: { thinkingLevel: 'LOW' } }
-          : { temperature: 0.1, maxOutputTokens: 380, responseMimeType: 'application/json', responseSchema: schema, thinkingConfig: { thinkingLevel: 'MINIMAL' } };
-        var reqParts = [];
-        if (hasChartImage) {
-          reqParts.push({
-            inlineData: {
-              mimeType: chartSnap.mimeType || 'image/jpeg',
-              data: chartSnap.imageBase64
-            }
+      function analyzeDirectGemini(tokens) {
+        if (!tokens || !tokens.length) {
+          return Promise.reject(new Error('Gemini analysis failed.'));
+        }
+        var sysText =
+          'You are TRADE LENS quantitative short-term chart pattern analyst. Inspect the attached live chart screenshot (PRIMARY SOURCE when attached), 4-slice trajectory (S1->S4), green/red candle pixels, slope, and recent live price ticks.\\n' +
+          'RULES:\\n' +
+          '1) Determine the stronger immediate directional call (UP or DOWN) completely objectively based on candlestick structure, support/resistance, trend slope, and momentum without bias toward either side.\\n' +
+          '2) Classify marketCondition honestly into: STRONG_TREND, ACTIVE_SWING, PULLBACK, CHOPPY_SIDEWAYS, or EXTREME_WHIPSAW.\\n' +
+          '3) Confidence Calibration (CRITICAL): Output integer confidence 60-95 whenever there is any valid UP or DOWN directional trade setup (trends, pullbacks, bounces, rejections, breakouts, or normal swings). Output confidence BELOW 60 (35-59) ONLY when the market is genuinely dead-flat sideways with tiny mixed dojis or chaotic two-way whipsaw spikes with no clear direction.\\n' +
+          '4) Set reason3Words to a crisp 2-to-4 word Bengali reason (UP: "বুলিশ ইএমএ ক্রস" / "সাপোর্ট লেভেল রিবাউন্ড" / "আপওয়ার্ড মোমেন্টাম"; DOWN: "বেয়ারিশ ট্রেন্ড পতন" / "রেজিস্ট্যান্স লেভেল রিজেকশন" / "সেলার চাপ বৃদ্ধি"; RISKY: "চরম অস্থির হুইপস" / "অনিশ্চিত সাইডওয়েজ মার্কেট"). Set reason3WordsEn to the concise English equivalent. Return valid JSON matching the schema.';
+        var schema = {
+          type: 'OBJECT',
+          properties: {
+            direction: { type: 'STRING', enum: ['UP', 'DOWN'], description: 'Stronger immediate directional call UP or DOWN based on screenshot, candles, slice trajectory, and price ticks' },
+            marketCondition: { type: 'STRING', enum: ['STRONG_TREND', 'ACTIVE_SWING', 'PULLBACK', 'CHOPPY_SIDEWAYS', 'EXTREME_WHIPSAW'], description: 'Objective chart structure classification' },
+            confidence: { type: 'INTEGER', description: 'Confidence score integer 35-96 (60+ for tradable UP/DOWN setups, <60 only for genuinely untradable risky/flat/whipsaw charts)' },
+            reason3Words: { type: 'STRING', description: 'Concise 2 to 4 word Bengali technical reason' },
+            reason3WordsEn: { type: 'STRING', description: 'Concise 2 to 4 word English technical reason' },
+            rsi: { type: 'INTEGER', description: 'RSI integer between 15 and 85' },
+            emaTrend: { type: 'STRING', enum: ['BULLISH', 'BEARISH'], description: 'Strictly BULLISH or BEARISH' }
+          },
+          required: ['direction', 'marketCondition', 'confidence', 'reason3Words', 'reason3WordsEn', 'rsi', 'emaTrend']
+        };
+
+        function callAnalyzeModel(activeKey, modelName, isHydrogen, timeoutMs) {
+          var url = 'https://generativelanguage.googleapis.com/v1beta/models/' + modelName + ':generateContent?key=' + encodeURIComponent(activeKey);
+          var genCfg = isHydrogen
+            ? { responseMimeType: 'application/json', responseSchema: schema, thinkingConfig: { thinkingLevel: 'LOW' } }
+            : { temperature: 0.1, maxOutputTokens: 380, responseMimeType: 'application/json', responseSchema: schema };
+          var reqParts = [];
+          if (hasChartImage) {
+            reqParts.push({
+              inlineData: {
+                mimeType: chartSnap.mimeType || 'image/jpeg',
+                data: chartSnap.imageBase64
+              }
+            });
+          }
+          reqParts.push({ text: marketPrompt });
+          var ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
+          var tm = ctrl ? setTimeout(function () { try { ctrl.abort(); } catch (e) {} }, timeoutMs) : null;
+          return fetch(url, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              contents: [{ role: 'user', parts: reqParts }],
+              systemInstruction: { parts: [{ text: sysText }] },
+              generationConfig: genCfg
+            }),
+            signal: ctrl ? ctrl.signal : undefined
+          }).then(function (res) {
+            if (tm) clearTimeout(tm);
+            return res.json().catch(function () { return {}; }).then(function (data) {
+              if (!res.ok) {
+                throw new Error(formatRestErrMsg(res.status, data, 'অ্যানালাইসিস ব্যর্থ হয়েছে।'));
+              }
+              var cand = data && data.candidates && data.candidates[0];
+              var parts = (cand && cand.content && cand.content.parts) || [];
+              var rawTxt = '';
+              for (var p = 0; p < parts.length; p++) {
+                if (parts[p] && typeof parts[p].text === 'string' && !parts[p].thought && parts[p].text.trim()) {
+                  rawTxt += parts[p].text;
+                }
+              }
+              rawTxt = rawTxt.trim();
+              var jStart = rawTxt.indexOf('{');
+              var jEnd = rawTxt.lastIndexOf('}');
+              if (jStart !== -1 && jEnd > jStart) {
+                rawTxt = rawTxt.slice(jStart, jEnd + 1);
+              }
+              if (!rawTxt) throw new Error('Empty signal response');
+              return JSON.parse(rawTxt);
+            });
+          }).catch(function (err) {
+            if (tm) clearTimeout(tm);
+            throw err;
           });
         }
-        reqParts.push({ text: marketPrompt });
-        var ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
-        var tm = ctrl ? setTimeout(function () { try { ctrl.abort(); } catch (e) {} }, timeoutMs) : null;
-        return fetch(url, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            contents: [{ role: 'user', parts: reqParts }],
-            systemInstruction: { parts: [{ text: sysText }] },
-            generationConfig: genCfg
-          }),
-          signal: ctrl ? ctrl.signal : undefined
-        }).then(function (res) {
-          if (tm) clearTimeout(tm);
-          return res.json().catch(function () { return {}; }).then(function (data) {
-            if (!res.ok) {
-              throw new Error(formatRestErrMsg(res.status, data, 'অ্যানালাইসিস ব্যর্থ হয়েছে।'));
-            }
-            var cand = data && data.candidates && data.candidates[0];
-            var parts = (cand && cand.content && cand.content.parts) || [];
-            var rawTxt = '';
-            for (var p = 0; p < parts.length; p++) {
-              if (parts[p] && typeof parts[p].text === 'string' && !parts[p].thought && parts[p].text.trim()) {
-                rawTxt += parts[p].text;
-              }
-            }
-            rawTxt = rawTxt.trim();
-            var jStart = rawTxt.indexOf('{');
-            var jEnd = rawTxt.lastIndexOf('}');
-            if (jStart !== -1 && jEnd > jStart) {
-              rawTxt = rawTxt.slice(jStart, jEnd + 1);
-            }
-            if (!rawTxt) throw new Error('Empty signal response');
-            return JSON.parse(rawTxt);
-          });
-        }).catch(function (err) {
-          if (tm) clearTimeout(tm);
-          throw err;
-        });
-      }
 
-      function hedgeAnalyzeWithKey(activeKey) {
-        return new Promise(function (resolve, reject) {
-          var settled = false;
-          var hedgeStarted = false;
-          var hedgeTimer = null;
-          var pending = 1;
-          var lastErr = null;
-          var finishOk = function (res) {
-            if (settled) return;
-            settled = true;
-            if (hedgeTimer) { clearTimeout(hedgeTimer); hedgeTimer = null; }
-            resolve(res);
-          };
-          var startSecond = function () {
-            if (settled || hedgeStarted) return;
-            hedgeStarted = true;
-            pending += 1;
-            callAnalyzeModel(activeKey, 'gemini-3.5-flash-lite', false, 7200).then(finishOk).catch(function (err2) {
-              lastErr = err2;
-              pending -= 1;
-              if (pending <= 0 && !settled) { settled = true; reject(lastErr); }
-            });
-          };
-          hedgeTimer = setTimeout(startSecond, 3200);
-          callAnalyzeModel(activeKey, 'gemini-4-hydrogen', true, 8800).then(finishOk).catch(function (err1) {
-            lastErr = err1;
-            pending -= 1;
-            if (isBadKeyErrMsg(err1 && err1.message)) {
+        function hedgeAnalyzeWithKey(activeKey) {
+          return new Promise(function (resolve, reject) {
+            var settled = false;
+            var hedgeStarted = false;
+            var hedgeTimer = null;
+            var pending = 1;
+            var lastErr = null;
+            var finishOk = function (res) {
+              if (settled) return;
               settled = true;
               if (hedgeTimer) { clearTimeout(hedgeTimer); hedgeTimer = null; }
-              reject(err1);
-              return;
-            }
-            if (!hedgeStarted) {
-              startSecond();
-              return;
-            }
-            if (pending <= 0 && !settled) { settled = true; reject(lastErr); }
+              resolve(res);
+            };
+            var startSecond = function () {
+              if (settled || hedgeStarted) return;
+              hedgeStarted = true;
+              pending += 1;
+              callAnalyzeModel(activeKey, 'gemini-3.5-flash-lite', false, 7200).then(finishOk).catch(function (err2) {
+                lastErr = err2;
+                pending -= 1;
+                if (pending <= 0 && !settled) { settled = true; reject(lastErr); }
+              });
+            };
+            hedgeTimer = setTimeout(startSecond, 3200);
+            callAnalyzeModel(activeKey, 'gemini-4-hydrogen', true, 8800).then(finishOk).catch(function (err1) {
+              lastErr = err1;
+              pending -= 1;
+              if (isBadKeyErrMsg(err1 && err1.message)) {
+                settled = true;
+                if (hedgeTimer) { clearTimeout(hedgeTimer); hedgeTimer = null; }
+                reject(err1);
+                return;
+              }
+              if (!hedgeStarted) {
+                startSecond();
+                return;
+              }
+              if (pending <= 0 && !settled) { settled = true; reject(lastErr); }
+            });
           });
-        });
+        }
+
+        var badKeys = {};
+        var maxWaves = Math.max(3, tokens.length * 2);
+        function runAnalyzeWave(wave) {
+          var candKeys = [];
+          for (var k = 0; k < tokens.length; k++) {
+            if (!badKeys[tokens[k]]) candKeys.push(tokens[k]);
+          }
+          if (!candKeys.length) {
+            return Promise.reject(new Error('[HTTP 401] Gemini API Key সঠিক নয়।'));
+          }
+          var activeKey = candKeys[wave % candKeys.length];
+          console.log('[TRADE LENS][Widget] Direct Gemini analyze wave ' + (wave + 1) + ' (' + (hasChartImage ? 'WITH_CHART_IMG' : 'TEXT_METRICS') + ') with key ending in:', '...' + activeKey.slice(-4));
+          return hedgeAnalyzeWithKey(activeKey).catch(function (err) {
+            var msg = (err && err.message) || '';
+            if (isBadKeyErrMsg(msg)) {
+              badKeys[activeKey] = true;
+              if (wave + 1 < maxWaves) return runAnalyzeWave(wave + 1);
+              throw err;
+            }
+            if (isKeyOrQuotaErrMsg(msg)) {
+              if (candKeys.length > 1 && wave + 1 < maxWaves) return runAnalyzeWave(wave + 1);
+              throw err;
+            }
+            if (isTransientWidgetErr(msg) && wave + 1 < maxWaves) {
+              var waitMs = (wave === 0 ? 600 : 1250) + Math.floor(Math.random() * 280);
+              return delayMsPromise(waitMs).then(function () { return runAnalyzeWave(wave + 1); });
+            }
+            throw err;
+          });
+        }
+        return runAnalyzeWave(0);
       }
 
-      var badKeys = {};
-      var maxWaves = Math.max(3, tokens.length * 2);
-      function runAnalyzeWave(wave) {
-        var candKeys = [];
-        for (var k = 0; k < tokens.length; k++) {
-          if (!badKeys[tokens[k]]) candKeys.push(tokens[k]);
-        }
-        if (!candKeys.length) {
-          return Promise.reject(new Error('[HTTP 401] Gemini API Key সঠিক নয়।'));
-        }
-        var activeKey = candKeys[wave % candKeys.length];
-        console.log('[TRADE LENS][Widget] Direct Gemini analyze wave ' + (wave + 1) + ' (' + (hasChartImage ? 'WITH_CHART_IMG' : 'TEXT_METRICS') + ') with key ending in:', '...' + activeKey.slice(-4));
-        return hedgeAnalyzeWithKey(activeKey).catch(function (err) {
-          var msg = (err && err.message) || '';
-          if (isBadKeyErrMsg(msg)) {
-            badKeys[activeKey] = true;
-            if (wave + 1 < maxWaves) return runAnalyzeWave(wave + 1);
-            throw err;
-          }
-          if (isKeyOrQuotaErrMsg(msg)) {
-            if (candKeys.length > 1 && wave + 1 < maxWaves) return runAnalyzeWave(wave + 1);
-            throw err;
-          }
-          if (isTransientWidgetErr(msg) && wave + 1 < maxWaves) {
-            var waitMs = (wave === 0 ? 600 : 1250) + Math.floor(Math.random() * 280);
-            return delayMsPromise(waitMs).then(function () { return runAnalyzeWave(wave + 1); });
+      var payloadStr = JSON.stringify({
+        mode: 'analyze',
+        apiKey: state.apiKey,
+        lang: 'bn',
+        asset: assetName,
+        timeframe: tf,
+        tradeCount: count,
+        canvasBias: canvasBias,
+        canvasSlope: canvasSlope,
+        sliceSummary: sliceSummary,
+        rangePct: rangePct,
+        priceTicks: priceTicks,
+        priceText: priceText,
+        chartImageBase64: hasChartImage ? chartSnap.imageBase64 : undefined,
+        chartImageMimeType: hasChartImage ? chartSnap.mimeType : undefined
+      });
+
+      function postAnalyzeFallback(attempt) {
+        var tryIdx = attempt || 0;
+        console.log('[TRADE LENS][Widget] /api/trade-analyze fallback with user key ending in:', formatKeyTails(state.apiKey));
+        return fetch(ANALYZE_API_URL, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: payloadStr
+        }).then(function (res) {
+          return res.json().catch(function () { return {}; }).then(function (data) {
+            if (!res.ok || !data.signal) {
+              if ((res.status === 500 || res.status === 502 || res.status === 503 || res.status === 504) && tryIdx < 1) {
+                return delayMsPromise(750).then(function () { return postAnalyzeFallback(tryIdx + 1); });
+              }
+              throw new Error(normalizeWidgetError(data.error, 'অ্যানালাইসিস ব্যর্থ হয়েছে। Gemini API Key পরীক্ষা করুন।'));
+            }
+            return data.signal;
+          });
+        }).catch(function (err) {
+          if (tryIdx < 1 && isTransientWidgetErr(err && err.message)) {
+            return delayMsPromise(750).then(function () { return postAnalyzeFallback(tryIdx + 1); });
           }
           throw err;
         });
       }
-      return runAnalyzeWave(0);
-    }
 
-    var payloadStr = JSON.stringify({
-      mode: 'analyze',
-      apiKey: state.apiKey,
-      lang: 'bn',
-      asset: assetName,
-      timeframe: tf,
-      tradeCount: count,
-      canvasBias: canvasBias,
-      canvasSlope: canvasSlope,
-      sliceSummary: sliceSummary,
-      rangePct: rangePct,
-      priceTicks: priceTicks,
-      priceText: priceText,
-      chartImageBase64: hasChartImage ? chartSnap.imageBase64 : undefined,
-      chartImageMimeType: hasChartImage ? chartSnap.mimeType : undefined
-    });
+      analyzeDirectGemini(getUserApiTokens(state.apiKey))
+        .catch(function (directErr) {
+          if (isKeyOrQuotaErrMsg(directErr && directErr.message)) throw directErr;
+          return postAnalyzeFallback(0);
+        })
+        .then(function (sig) {
+          state.scanning = false;
+          laser.classList.remove('run');
+          var rawDir = String(sig.direction || '').toUpperCase();
+          var rawTrend = String(sig.emaTrend || '').toUpperCase();
+          var hasDownCue = /\\b(DOWN|SELL|PUT|BEAR|LOWER)\\b/.test(rawDir);
+          var hasUpCue = /\\b(UP|BUY|CALL|BULL|HIGHER)\\b/.test(rawDir);
+          var dir = hasDownCue ? 'DOWN' : (hasUpCue ? 'UP' : (rawTrend.indexOf('BEAR') !== -1 ? 'DOWN' : 'UP'));
+          var isUp = dir === 'UP';
+          var confNum = Number(sig.confidence);
+          var confidenceVal = isFinite(confNum) ? Math.min(97, Math.max(35, Math.round(confNum))) : 72;
+          var isRisky = confidenceVal < 60;
+          var isTradable = !isRisky;
+          var shouldExecute = isTradable && effectiveAuto;
+          var analysis = {
+            direction: dir,
+            tradable: isTradable,
+            riskStatus: isTradable ? 'SAFE' : 'RISKY',
+            timeframe: tf,
+            tradeCount: count,
+            asset: assetName,
+            reason3Words: sig.reason3Words || (isRisky ? 'সাইডওয়েজ অস্থির মার্কেট' : (isUp ? 'বুলিশ ইএমএ ক্রস' : 'বেয়ারিশ ইএমএ ক্রস')),
+            reason3WordsEn: sig.reason3WordsEn || (isRisky ? 'Sideways Risky Market' : (isUp ? 'Bullish EMA Cross' : 'Bearish EMA Cross')),
+            rsi: sig.rsi || (isUp ? 42 : 62),
+            emaTrend: sig.emaTrend || (isUp ? 'BULLISH' : 'BEARISH'),
+            confidence: confidenceVal,
+            executed: shouldExecute,
+            timestamp: Date.now()
+          };
+          state.lastTrade = analysis;
+          state.chatMessages.push({
+            sender: 'bot',
+            text: isRisky
+              ? '⚠️ সিগন্যাল ঝুঁকিপূর্ণ (' + analysis.asset + ', ' + tf + ') — "' + analysis.reason3Words + '" (কনফিডেন্স ' + analysis.confidence + '%)। ৬০%-এর নিচে হওয়ায় ট্রেড নেওয়া হয়নি।'
+              : shouldExecute
+              ? 'আমরা এই ' + (isUp ? 'UP (BUY)' : 'DOWN (SELL)') + ' ট্রেডটা "' + analysis.reason3Words + '"-এর জন্য নিছি (' + analysis.asset + ', ' + tf + ', কনফিডেন্স ' + analysis.confidence + '%)।'
+              : 'এনালাইসিস (' + analysis.asset + ', ' + tf + '): ' + (isUp ? 'UP (BUY)' : 'DOWN (SELL)') + ' সিগন্যাল — "' + analysis.reason3Words + '" (কনফিডেন্স ' + analysis.confidence + '%)।'
+          });
+          if (state.chatMessages.length > 26) state.chatMessages = state.chatMessages.slice(-26);
 
-    function postAnalyzeFallback(attempt) {
-      var tryIdx = attempt || 0;
-      console.log('[TRADE LENS][Widget] /api/trade-analyze fallback with user key ending in:', formatKeyTails(state.apiKey));
-      return fetch(ANALYZE_API_URL, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: payloadStr
-      }).then(function (res) {
-        return res.json().catch(function () { return {}; }).then(function (data) {
-          if (!res.ok || !data.signal) {
-            if ((res.status === 500 || res.status === 502 || res.status === 503 || res.status === 504) && tryIdx < 1) {
-              return delayMsPromise(750).then(function () { return postAnalyzeFallback(tryIdx + 1); });
+          if (shouldExecute) {
+            for (var t = 0; t < count; t++) {
+              (function (idx) {
+                setTimeout(function () {
+                  playFx(980, 1480, 0.06);
+                  var targetBtn = findSafeTradeButton(dir);
+                  if (targetBtn) triggerSafeClick(targetBtn);
+                }, idx * 180);
+              })(t);
             }
-            throw new Error(normalizeWidgetError(data.error, 'অ্যানালাইসিস ব্যর্থ হয়েছে। Gemini API Key পরীক্ষা করুন।'));
           }
-          return data.signal;
-        });
-      }).catch(function (err) {
-        if (tryIdx < 1 && isTransientWidgetErr(err && err.message)) {
-          return delayMsPromise(750).then(function () { return postAnalyzeFallback(tryIdx + 1); });
-        }
-        throw err;
-      });
-    }
 
-    analyzeDirectGemini(getUserApiTokens(state.apiKey))
-      .catch(function (directErr) {
-        if (isKeyOrQuotaErrMsg(directErr && directErr.message)) throw directErr;
-        return postAnalyzeFallback(0);
-      })
-      .then(function (sig) {
-        state.scanning = false;
-        laser.classList.remove('run');
-        var rawDir = String(sig.direction || '').toUpperCase();
-        var rawTrend = String(sig.emaTrend || '').toUpperCase();
-        var hasDownCue = /\\b(DOWN|SELL|PUT|BEAR|LOWER)\\b/.test(rawDir);
-        var hasUpCue = /\\b(UP|BUY|CALL|BULL|HIGHER)\\b/.test(rawDir);
-        var dir = hasDownCue ? 'DOWN' : (hasUpCue ? 'UP' : (rawTrend.indexOf('BEAR') !== -1 ? 'DOWN' : 'UP'));
-        var isUp = dir === 'UP';
-        var confNum = Number(sig.confidence);
-        var confidenceVal = isFinite(confNum) ? Math.min(97, Math.max(40, Math.round(confNum))) : 82;
-        var rawRisk = String(sig.riskStatus || '').toUpperCase();
-        var rawCond = String(sig.marketCondition || '').toUpperCase();
-        var isRisky = false;
-        if (typeof sig.tradable === 'boolean' || rawRisk) {
-          isRisky = sig.tradable === false ||
-            rawRisk.indexOf('RISK') !== -1 ||
-            rawDir.indexOf('RISK') !== -1 ||
-            rawDir.indexOf('HOLD') !== -1 ||
-            rawDir.indexOf('WAIT') !== -1 ||
-            rawDir.indexOf('SKIP') !== -1 ||
-            confidenceVal < 50;
-        } else if (rawCond === 'EXTREME_WHIPSAW') {
-          isRisky = confidenceVal < 62 || (Math.abs(canvasBias) < 0.12 && rangePct > 18);
-        } else if (rawCond === 'CHOPPY_SIDEWAYS') {
-          isRisky = confidenceVal < 56 && rangePct <= 6 && Math.abs(canvasBias) < 0.08 && Math.abs(canvasSlope) < 0.05;
-        } else {
-          isRisky = confidenceVal < 50 ||
-            rawDir.indexOf('RISK') !== -1 ||
-            rawDir.indexOf('HOLD') !== -1 ||
-            rawDir.indexOf('WAIT') !== -1 ||
-            rawDir.indexOf('SKIP') !== -1;
-        }
-        var isTradable = !isRisky;
-        var shouldExecute = isTradable && effectiveAuto;
-        var analysis = {
-          direction: dir,
-          tradable: isTradable,
-          riskStatus: isTradable ? 'SAFE' : 'RISKY',
-          timeframe: tf,
-          tradeCount: count,
-          asset: assetName,
-          reason3Words: sig.reason3Words || (isRisky ? 'সাইডওয়েজ অস্থির মার্কেট' : (isUp ? 'বুলিশ ইএমএ ক্রস' : 'বেয়ারিশ ইএমএ ক্রস')),
-          reason3WordsEn: sig.reason3WordsEn || (isRisky ? 'Sideways Risky Market' : (isUp ? 'Bullish EMA Cross' : 'Bearish EMA Cross')),
-          rsi: sig.rsi || (isUp ? 42 : 62),
-          emaTrend: sig.emaTrend || (isUp ? 'BULLISH' : 'BEARISH'),
-          confidence: confidenceVal,
-          executed: shouldExecute,
-          timestamp: Date.now()
-        };
-        state.lastTrade = analysis;
-        state.chatMessages.push({
-          sender: 'bot',
-          text: isRisky
-            ? '⚠️ মার্কেট এখন ঝুঁকিপূর্ণ (' + analysis.asset + ', ' + tf + ') — "' + analysis.reason3Words + '" (কনফিডেন্স ' + analysis.confidence + '%)। তাই ট্রেড নেওয়া হয়নি।'
-            : shouldExecute
-            ? 'আমরা এই ' + (isUp ? 'UP (BUY)' : 'DOWN (SELL)') + ' ট্রেডটা "' + analysis.reason3Words + '"-এর জন্য নিছি (' + analysis.asset + ', ' + tf + ', কনফিডেন্স ' + analysis.confidence + '%)।'
-            : 'এনালাইসিস (' + analysis.asset + ', ' + tf + '): ' + (isUp ? 'UP (BUY)' : 'DOWN (SELL)') + ' সিগন্যাল — "' + analysis.reason3Words + '" (কনফিডেন্স ' + analysis.confidence + '%)।'
-        });
-        if (state.chatMessages.length > 26) state.chatMessages = state.chatMessages.slice(-26);
-
-        if (shouldExecute) {
-          for (var t = 0; t < count; t++) {
-            (function (idx) {
-              setTimeout(function () {
-                playFx(980, 1480, 0.06);
-                var targetBtn = findSafeTradeButton(dir);
-                if (targetBtn) triggerSafeClick(targetBtn);
-              }, idx * 180);
-            })(t);
+          if (isRisky) {
+            playFx(380, 260, 0.16);
+            if (!silentVoice) {
+              speakBn('সতর্কতা! সিগন্যাল এখন ঝুঁকিপূর্ণ, কনফিডেন্স ' + analysis.confidence + ' শতাংশ। ' + analysis.reason3Words + '। তাই কোনো ট্রেড নেওয়া হয়নি।');
+            }
+          } else {
+            playFx(isUp ? 660 : 440, isUp ? 1180 : 280, 0.16);
+            if (!silentVoice) {
+              speakBn((isUp ? 'সিগন্যাল পাওয়া গেছে: আপ বা বাই। ' : 'সিগন্যাল পাওয়া গেছে: ডাউন বা সেল। ') + 'কনফিডেন্স ' + analysis.confidence + ' শতাংশ। আমরা এই ট্রেডটা ' + analysis.reason3Words + ' এর জন্য নিছি।');
+            }
           }
-        }
 
-        if (isRisky) {
-          playFx(380, 260, 0.16);
-          if (!silentVoice) {
-            speakBn('সতর্কতা! মার্কেট এখন ঝুঁকিপূর্ণ। ' + analysis.reason3Words + '। তাই কোনো ট্রেড নেওয়া হয়নি।');
-          }
-        } else {
-          playFx(isUp ? 660 : 440, isUp ? 1180 : 280, 0.16);
-          if (!silentVoice) {
-            speakBn((isUp ? 'সিগন্যাল পাওয়া গেছে: আপ বা বাই। ' : 'সিগন্যাল পাওয়া গেছে: ডাউন বা সেল। ') + 'আমরা এই ট্রেডটা ' + analysis.reason3Words + ' এর জন্য নিছি।');
-          }
-        }
-
-        if (popupTimer) clearTimeout(popupTimer);
-        popup.style.display = 'none';
-        void popup.offsetWidth;
-        popup.style.display = 'block';
-        popup.style.borderColor = isRisky ? '#f59e0b' : (isUp ? '#10b981' : '#ef4444');
-        popup.innerHTML =
-          '<div style="font-size:12px;color:#94a3b8;margin-bottom:4px">' + tf + ' · ' + count + ' Trades</div>' +
-          '<div style="font-size:24px;font-weight:800;color:' + (isRisky ? '#f59e0b' : (isUp ? '#10b981' : '#ef4444')) + '">' +
-            (isRisky ? 'MARKET RISKY · স্কিপ' : (isUp ? 'UP (BUY / CALL)' : 'DOWN (SELL / PUT)')) +
-          '</div>' +
-          '<div style="margin:8px 0;padding:8px 12px;border-radius:11px;background:#081529;border:1px solid rgba(34,211,238,0.4)">' +
-            '<div style="font-size:10px;color:#94a3b8">' + (isRisky ? 'মার্কেট ঝুঁকিপূর্ণ — কারণ:' : 'আমরা এই ট্রেডটা এইজন্য নিছি:') + '</div>' +
-            '<div style="font-size:15px;font-weight:800;color:#22d3ee;margin-top:2px">' + analysis.reason3Words + '</div>' +
-          '</div>' +
-          '<div style="font-size:12px;color:#cbd5e1;margin:6px 0 10px">' +
-            (isRisky
-              ? 'নিরাপত্তার জন্য ট্রেড নেওয়া হয়নি — ভালো সেটআপের অপেক্ষা করুন'
-              : (shouldExecute ? 'অটো ট্রেড চালু আছে — এন্ট্রি হচ্ছে' : 'ম্যানুয়ালি এন্ট্রি নিন')) +
-          '</div>' +
-          '<button id="tl-pop-close" class="tl-cta" style="padding:8px 18px;width:auto">ঠিক আছে</button>' +
-          '<div style="margin-top:12px;height:3px;width:100%;background:rgba(255,255,255,0.1);border-radius:9999px;overflow:hidden">' +
-            '<div style="height:100%;background:' + (isRisky ? '#f59e0b' : (isUp ? '#10b981' : '#ef4444')) + ';animation:tlBarShrink 3.4s linear forwards"></div>' +
-          '</div>';
-        document.getElementById('tl-pop-close').onclick = function () {
           if (popupTimer) clearTimeout(popupTimer);
           popup.style.display = 'none';
-        };
-        popupTimer = setTimeout(function () {
-          popup.style.display = 'none';
-        }, 3400);
+          void popup.offsetWidth;
+          popup.style.display = 'block';
+          popup.style.borderColor = isRisky ? '#f59e0b' : (isUp ? '#10b981' : '#ef4444');
+          popup.innerHTML =
+            '<div style="font-size:12px;color:#94a3b8;margin-bottom:4px">' + tf + ' · ' + count + ' Trades · ' + analysis.confidence + '%</div>' +
+            '<div style="font-size:24px;font-weight:800;color:' + (isRisky ? '#f59e0b' : (isUp ? '#10b981' : '#ef4444')) + '">' +
+              (isRisky ? 'SIGNAL IS RISKY · স্কিপ' : (isUp ? 'UP (BUY / CALL)' : 'DOWN (SELL / PUT)')) +
+            '</div>' +
+            '<div style="margin:8px 0;padding:8px 12px;border-radius:11px;background:#081529;border:1px solid rgba(34,211,238,0.4)">' +
+              '<div style="font-size:10px;color:#94a3b8">' + (isRisky ? 'সিগন্যাল ঝুঁকিপূর্ণ (<60%) — কারণ:' : 'আমরা এই ট্রেডটা এইজন্য নিছি:') + '</div>' +
+              '<div style="font-size:15px;font-weight:800;color:#22d3ee;margin-top:2px">' + analysis.reason3Words + '</div>' +
+            '</div>' +
+            '<div style="font-size:12px;color:#cbd5e1;margin:6px 0 10px">' +
+              (isRisky
+                ? 'কনফিডেন্স ৬০%-এর নিচে — নিরাপত্তার জন্য ট্রেড নেওয়া হয়নি'
+                : (shouldExecute ? 'অটো ট্রেড চালু আছে — এন্ট্রি হচ্ছে' : 'ম্যানুয়ালি এন্ট্রি নিন')) +
+            '</div>' +
+            '<button id="tl-pop-close" class="tl-cta" style="padding:8px 18px;width:auto">ঠিক আছে</button>' +
+            '<div style="margin-top:12px;height:3px;width:100%;background:rgba(255,255,255,0.1);border-radius:9999px;overflow:hidden">' +
+              '<div style="height:100%;background:' + (isRisky ? '#f59e0b' : (isUp ? '#10b981' : '#ef4444')) + ';animation:tlBarShrink 3.4s linear forwards"></div>' +
+            '</div>';
+          document.getElementById('tl-pop-close').onclick = function () {
+            if (popupTimer) clearTimeout(popupTimer);
+            popup.style.display = 'none';
+          };
+          popupTimer = setTimeout(function () {
+            popup.style.display = 'none';
+          }, 3400);
 
-        state.cooldown = 2;
-        renderPanel();
-        var finishDelayMs = shouldExecute ? ((Math.max(1, count) - 1) * 180 + 450) : 350;
-        setTimeout(function () {
-          if (wasExpandedBeforeScan) {
-            state.expanded = true;
+          state.cooldown = 2;
+          renderPanel();
+          var finishDelayMs = shouldExecute ? ((Math.max(1, count) - 1) * 180 + 450) : 350;
+          setTimeout(function () {
+            if (wasExpandedBeforeScan) {
+              state.expanded = true;
+            }
+            renderPanel();
+            if (typeof onDone === 'function') onDone(null, analysis);
+          }, finishDelayMs);
+        })
+        .catch(function (err) {
+          state.scanning = false;
+          laser.classList.remove('run');
+          state.scanError = normalizeWidgetError(err && err.message, 'অ্যানালাইসিস ব্যর্থ হয়েছে।');
+          state.expanded = wasExpandedBeforeScan ? true : state.expanded;
+          playFx(240, 160, 0.12);
+          if (!silentVoice) {
+            speakBn(state.scanError);
           }
           renderPanel();
-          if (typeof onDone === 'function') onDone(null, analysis);
-        }, finishDelayMs);
-      })
-      .catch(function (err) {
-        state.scanning = false;
-        laser.classList.remove('run');
-        state.scanError = normalizeWidgetError(err && err.message, 'অ্যানালাইসিস ব্যর্থ হয়েছে।');
-        state.expanded = wasExpandedBeforeScan ? true : state.expanded;
-        playFx(240, 160, 0.12);
-        if (!silentVoice) {
-          speakBn(state.scanError);
-        }
-        renderPanel();
-        scanErrTimer = setTimeout(function () {
-          state.scanError = '';
-          renderPanel();
-        }, 5000);
-        if (typeof onDone === 'function') onDone(new Error(state.scanError));
-      });
+          scanErrTimer = setTimeout(function () {
+            state.scanError = '';
+            renderPanel();
+          }, 5000);
+          if (typeof onDone === 'function') onDone(new Error(state.scanError));
+        });
+    });
   }
 
   function lockWidgetWithNotice(errText, voiceText, clearApiStorageToo) {

@@ -49,6 +49,7 @@ import {
   PassKeyClaimInfo,
   PasskeySavedApiKeyInfo,
   renewPassKeyInFirestore,
+  resetPassKeyClaimInFirestore,
   revokePassKeyInFirestore,
   savePasskeyApiKeyToFirestore,
   savePassKeyToFirestore,
@@ -109,6 +110,71 @@ function findSafeTradeButton(direction: SignalDirection): HTMLElement | null {
     if (targetPattern.test(text)) return el;
   }
   return null;
+}
+
+async function captureTerminalChartScreenshot(): Promise<{
+  base64: string;
+  mimeType: string;
+} | null> {
+  try {
+    const svg = document.getElementById('tl-terminal-chart-svg');
+    if (!svg) return null;
+    const cloned = svg.cloneNode(true) as SVGSVGElement;
+    if (!cloned.getAttribute('xmlns')) {
+      cloned.setAttribute('xmlns', 'http://www.w3.org/2000/svg');
+    }
+    cloned.setAttribute('width', '760');
+    cloned.setAttribute('height', '320');
+    const serialized = new XMLSerializer().serializeToString(cloned);
+    const svgUrl = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(serialized);
+
+    return await new Promise((resolve) => {
+      let settled = false;
+      const timer = window.setTimeout(() => {
+        if (!settled) {
+          settled = true;
+          resolve(null);
+        }
+      }, 350);
+
+      const img = new Image();
+      img.onload = () => {
+        if (settled) return;
+        settled = true;
+        window.clearTimeout(timer);
+        try {
+          const canvas = document.createElement('canvas');
+          canvas.width = 760;
+          canvas.height = 320;
+          const ctx = canvas.getContext('2d');
+          if (!ctx) {
+            resolve(null);
+            return;
+          }
+          ctx.fillStyle = '#0c1324';
+          ctx.fillRect(0, 0, canvas.width, canvas.height);
+          ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+          const dataUrl = canvas.toDataURL('image/jpeg', 0.86);
+          const idx = dataUrl.indexOf(',');
+          resolve(
+            idx !== -1 ? { base64: dataUrl.slice(idx + 1), mimeType: 'image/jpeg' } : null
+          );
+        } catch {
+          resolve(null);
+        }
+      };
+      img.onerror = () => {
+        if (!settled) {
+          settled = true;
+          window.clearTimeout(timer);
+          resolve(null);
+        }
+      };
+      img.src = svgUrl;
+    });
+  } catch {
+    return null;
+  }
 }
 
 const VALID_TIMEFRAMES: Timeframe[] = ['5s', '10s', '15s', '20s', '30s', '1m'];
@@ -361,18 +427,24 @@ export default function App() {
   }, [cloudSyncActive, cloudUser?.uid]);
 
   const validPassKeySignature = useMemo(() => {
-    const unique = new Set<string>();
-    passKeys.forEach((k) => {
+    const sorted = [...passKeys].sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
+    const orderedIds: string[] = [];
+    const seen = new Set<string>();
+    for (const k of sorted) {
       const nid = normalizePasskeyId(k.key);
-      if (isValidPasskeyId(nid)) unique.add(nid);
-    });
-    return Array.from(unique).sort().join(',');
+      if (isValidPasskeyId(nid) && !seen.has(nid)) {
+        seen.add(nid);
+        orderedIds.push(nid);
+        if (orderedIds.length >= 50) break;
+      }
+    }
+    return orderedIds.join(',');
   }, [passKeys]);
 
   // Subscribe to per-key single-device claims & saved user API keys via exact-ID document listeners
   useEffect(() => {
     if (!cloudSyncActive || !cloudUser?.uid) return;
-    const keyIds = validPassKeySignature ? validPassKeySignature.split(',').slice(0, 40) : [];
+    const keyIds = validPassKeySignature ? validPassKeySignature.split(',').slice(0, 50) : [];
     const unsubClaims = subscribePasskeyClaimsByIds(keyIds, (claims) => {
       setPasskeyClaims(claims);
     });
@@ -1110,6 +1182,7 @@ export default function App() {
         if (!snap.confirmedApiKey.trim()) {
           throw new Error('[HTTP 400 / MISSING_KEY] কোনো User Gemini API Key পাওয়া যায়নি। সেটিংস থেকে আপনার নিজের Key দিন।');
         }
+        const chartSnap = await captureTerminalChartScreenshot();
         const bodyPayload = JSON.stringify({
           mode: 'analyze',
           apiKey: snap.confirmedApiKey,
@@ -1118,7 +1191,13 @@ export default function App() {
           timeframe: tfSnapshot,
           tradeCount: count,
           entryPrice: priceSnapshot,
-          candles: candlesSnapshot
+          candles: candlesSnapshot,
+          ...(chartSnap
+            ? {
+                chartImageBase64: chartSnap.base64,
+                chartImageMimeType: chartSnap.mimeType
+              }
+            : {})
         });
 
         const fetchSignal = async (attempt = 0): Promise<{
@@ -1182,10 +1261,7 @@ export default function App() {
 
         const aiSignal = await fetchSignal(0);
         const direction: SignalDirection = aiSignal.direction === 'DOWN' ? 'DOWN' : 'UP';
-        const isRisky =
-          aiSignal.tradable === false ||
-          aiSignal.riskStatus === 'RISKY' ||
-          aiSignal.confidence < 50;
+        const isRisky = aiSignal.confidence < 60;
         const tradable = !isRisky;
         const riskStatus: 'SAFE' | 'RISKY' = tradable ? 'SAFE' : 'RISKY';
         const actuallyExecuted = tradable && autoSnapshot;
@@ -1213,8 +1289,8 @@ export default function App() {
 
         const autoNote = isRisky
           ? langSnapshot === 'bn'
-            ? `⚠️ মার্কেট এখন ঝুঁকিপূর্ণ (${signal.asset}, ${signal.timeframe}) — "${signal.reason3Words}" (কনফিডেন্স ${signal.confidence}%)। তাই ট্রেড নেওয়া হয়নি।`
-            : `Market is risky (${signal.asset}, ${signal.timeframe}) — "${signal.reason3WordsEn}" (${signal.confidence}% confidence). Trade skipped for safety.`
+            ? `⚠️ সিগন্যাল ঝুঁকিপূর্ণ (${signal.asset}, ${signal.timeframe}) — "${signal.reason3Words}" (কনফিডেন্স ${signal.confidence}% < ৬০%)। তাই ট্রেড নেওয়া হয়নি।`
+            : `Signal is Risky (${signal.asset}, ${signal.timeframe}) — "${signal.reason3WordsEn}" (${signal.confidence}% < 60%). Trade skipped.`
           : langSnapshot === 'bn'
           ? `আমরা এই ${direction === 'UP' ? 'UP (BUY)' : 'DOWN (SELL)'} ট্রেডটা "${signal.reason3Words}"-এর জন্য নিছি (${signal.asset}, ${signal.timeframe}, কনফিডেন্স ${signal.confidence}%)।`
           : `We took this ${direction} trade for "${signal.reason3WordsEn}" (${signal.asset}, ${signal.timeframe}, ${signal.confidence}% confidence).`;
@@ -1232,7 +1308,7 @@ export default function App() {
         playSoundFx(isRisky ? 'signalDown' : direction === 'UP' ? 'signalUp' : 'signalDown', soundSnapshot);
         if (voiceSnapshot) {
           if (isRisky) {
-            speakBengali(`সতর্কতা! মার্কেট এখন ঝুঁকিপূর্ণ। ${signal.reason3Words}। তাই কোনো ট্রেড নেওয়া হয়নি।`, true);
+            speakBengali(`সতর্কতা! সিগন্যাল ঝুঁকিপূর্ণ, কনফিডেন্স ${signal.confidence} শতাংশ। ${signal.reason3Words}। তাই কোনো ট্রেড নেওয়া হয়নি।`, true);
           } else {
             speakBengali(
               direction === 'UP'
@@ -2088,19 +2164,37 @@ export default function App() {
     setCloudAuthError(null);
   };
 
-  const handleSyncLocalToCloud = async () => {
-    if (!cloudSyncActive) return;
+  const handleSyncLocalToCloud = async (): Promise<{ synced: number; failed: number }> => {
+    if (!cloudSyncActive) return { synced: 0, failed: 0 };
+    setCloudAuthError(null);
+    let synced = 0;
+    let failed = 0;
     for (const rec of passKeys) {
       if (getPassKeyStatus(rec) === 'ACTIVE') {
-        await savePassKeyToFirestore(rec);
+        try {
+          const ok = await savePassKeyToFirestore(rec);
+          if (ok) synced += 1;
+          else failed += 1;
+        } catch (err) {
+          failed += 1;
+          setCloudAuthError(err instanceof Error ? err.message : String(err));
+        }
       }
     }
+    return { synced, failed };
   };
 
   const handleCreatePassKey = (record: PassKeyRecord) => {
-    setPassKeys((prev) => [record, ...prev]);
+    const newId = normalizePasskeyId(record.key);
+    setCloudAuthError(null);
+    setPassKeys((prev) => [
+      record,
+      ...prev.filter((k) => normalizePasskeyId(k.key) !== newId && k.id !== record.id)
+    ]);
     if (cloudSyncActive) {
-      void savePassKeyToFirestore(record);
+      void savePassKeyToFirestore(record).catch((err) => {
+        setCloudAuthError(err instanceof Error ? err.message : String(err));
+      });
     }
   };
 
@@ -2113,8 +2207,9 @@ export default function App() {
     const now = Date.now();
     const signed = verifySignedPassKey(newKey);
     const nextExpires = signed ? signed.expiresAt : now + durationMs;
-    const normalizedKey = signed ? signed.key : newKey;
+    const normalizedKey = signed ? signed.key : normalizePasskeyId(newKey) || newKey.trim();
     const targetOld = passKeys.find((k) => k.id === id);
+    setCloudAuthError(null);
 
     unmarkPasskeyUsedLocally(normalizedKey);
     if (targetOld) unmarkPasskeyUsedLocally(targetOld.key);
@@ -2127,8 +2222,10 @@ export default function App() {
               key: normalizedKey,
               durationMs,
               durationLabel,
+              updatedAt: now,
               expiresAt: nextExpires,
-              revoked: false
+              revoked: false,
+              deletedByAdmin: false
             }
           : item
       )
@@ -2140,17 +2237,23 @@ export default function App() {
         key: normalizedKey,
         durationMs,
         durationLabel,
+        updatedAt: now,
         expiresAt: nextExpires,
-        revoked: false
+        revoked: false,
+        deletedByAdmin: false
+      }).catch((err) => {
+        setCloudAuthError(err instanceof Error ? err.message : String(err));
       });
     }
 
     // Sync active session if it belongs to this key
     setSession((curr) => {
+      const oldKeyNorm = targetOld ? normalizePasskeyId(targetOld.key) : '';
+      const nextKeyNorm = normalizePasskeyId(normalizedKey);
       if (
         curr &&
-        (curr.passKey === normalizedKey ||
-          passKeys.find((k) => k.id === id)?.key === curr.passKey)
+        (normalizePasskeyId(curr.passKey) === nextKeyNorm ||
+          (oldKeyNorm && normalizePasskeyId(curr.passKey) === oldKeyNorm))
       ) {
         const updated: ActiveSession = {
           passKey: normalizedKey,
@@ -2168,16 +2271,20 @@ export default function App() {
 
   const handleRevokePassKey = (id: string) => {
     const target = passKeys.find((k) => k.id === id);
+    setCloudAuthError(null);
     setPassKeys((prev) =>
       prev.map((item) => (item.id === id ? { ...item, revoked: true } : item))
     );
     if (cloudSyncActive && target) {
-      void revokePassKeyInFirestore(target.key);
+      void revokePassKeyInFirestore(target.key).catch((err) => {
+        setCloudAuthError(err instanceof Error ? err.message : String(err));
+      });
     }
   };
 
   const handleDeletePassKey = (id: string) => {
     const target = passKeys.find((k) => k.id === id);
+    setCloudAuthError(null);
     if (target) {
       unmarkPasskeyUsedLocally(target.key);
       clearScopedApiKeyStorage(target.key);
@@ -2204,20 +2311,45 @@ export default function App() {
       muteTalkSessionInternal(false);
     }
     if (cloudSyncActive && target) {
-      void deletePassKeyFromFirestore(target.key);
+      void deletePassKeyFromFirestore(target.key).catch((err) => {
+        setCloudAuthError(err instanceof Error ? err.message : String(err));
+      });
+    }
+  };
+
+  const handleResetPasskeyClaim = async (passKeyStr: string): Promise<boolean> => {
+    const keyId = normalizePasskeyId(passKeyStr);
+    if (!keyId) return false;
+    setCloudAuthError(null);
+    unmarkPasskeyUsedLocally(passKeyStr);
+    setPasskeyClaims((prev) => {
+      if (!(keyId in prev)) return prev;
+      const next = { ...prev };
+      delete next[keyId];
+      return next;
+    });
+    if (!cloudSyncActive) return true;
+    try {
+      return await resetPassKeyClaimInFirestore(passKeyStr);
+    } catch (err) {
+      setCloudAuthError(err instanceof Error ? err.message : String(err));
+      return false;
     }
   };
 
   const handleRemovePasskeyApiKey = (passKeyStr: string) => {
     const keyId = normalizePasskeyId(passKeyStr);
     if (!keyId) return;
+    setCloudAuthError(null);
     const clearTs = Date.now();
     setPasskeyApiKeys((prev) => ({
       ...prev,
       [keyId]: { apiKey: '', updatedAtMs: clearTs, clearedByAdmin: true }
     }));
     if (cloudSyncActive) {
-      void adminClearPasskeyApiKeyInFirestore(passKeyStr, false);
+      void adminClearPasskeyApiKeyInFirestore(passKeyStr, false).catch((err) => {
+        setCloudAuthError(err instanceof Error ? err.message : String(err));
+      });
     }
     if (session && normalizePasskeyId(session.passKey) === keyId) {
       clearScopedApiKeyStorage(session.passKey, clearTs);
@@ -2401,6 +2533,7 @@ export default function App() {
             passkeyClaims={passkeyClaims}
             passkeyApiKeys={passkeyApiKeys}
             onRemovePasskeyApiKey={handleRemovePasskeyApiKey}
+            onResetPasskeyClaim={handleResetPasskeyClaim}
             onCreatePassKey={handleCreatePassKey}
             onRenewPassKey={handleRenewPassKey}
             onRevokePassKey={handleRevokePassKey}

@@ -340,7 +340,7 @@ export async function deletePassKeyFromFirestore(keyStr: string): Promise<boolea
         updatedAt: serverTimestamp(),
         expiresAtMs: Date.now() + 60_000,
         revoked: true,
-        deletedByAdmin: false,
+        deletedByAdmin: true,
         createdByUid: user.uid
       }).catch(() => {});
     }
@@ -349,6 +349,22 @@ export async function deletePassKeyFromFirestore(keyStr: string): Promise<boolea
     return true;
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+export async function resetPassKeyClaimInFirestore(keyStr: string): Promise<boolean> {
+  const user = auth.currentUser;
+  if (!isAuthorizedAdminUser(user) || !user) return false;
+
+  const keyId = normalizePasskeyId(keyStr);
+  if (!isValidPasskeyId(keyId)) return false;
+  const path = `passkey_claims/${keyId}`;
+
+  try {
+    await deleteDoc(doc(db, 'passkey_claims', keyId));
+    return true;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
   }
 }
 

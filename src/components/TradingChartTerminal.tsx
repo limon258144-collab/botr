@@ -277,11 +277,14 @@ export const TradingChartTerminal: React.FC<TradingChartTerminalProps> = ({
       <div className="grid grid-cols-1 gap-5 lg:grid-cols-12 lg:items-stretch">
         <div className="relative overflow-hidden rounded-xl border border-white/10 bg-[#0c1324] p-4 lg:col-span-9">
           <svg
+            id="tl-terminal-chart-svg"
+            xmlns="http://www.w3.org/2000/svg"
             viewBox={`0 0 ${chartWidth} ${chartHeight}`}
             className="h-64 w-full sm:h-80"
             role="img"
             aria-label={`${selectedAsset} live candlestick chart`}
           >
+            <rect x="0" y="0" width={chartWidth} height={chartHeight} fill="#0c1324" />
             {/* Grid Lines */}
             {[0.2, 0.4, 0.6, 0.8].map((ratio) => {
               const y = ratio * chartHeight;

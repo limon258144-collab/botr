@@ -13,7 +13,12 @@ interface SignalPopupModalProps {
 export const SignalPopupModal: React.FC<SignalPopupModalProps> = ({ signal, lang, onClose }) => {
   const t = TRANSLATIONS[lang];
   const [tilt, setTilt] = useState({ rx: 0, ry: 0 });
-  const isRisky = Boolean(signal && (signal.tradable === false || signal.riskStatus === 'RISKY'));
+  const isRisky = Boolean(
+    signal &&
+      (typeof signal.confidence === 'number'
+        ? signal.confidence < 60
+        : signal.tradable === false || signal.riskStatus === 'RISKY')
+  );
   const isUp = Boolean(signal && !isRisky && signal.direction === 'UP');
 
   const handleMouseMove = (e: React.MouseEvent<HTMLDivElement>) => {
@@ -89,7 +94,7 @@ export const SignalPopupModal: React.FC<SignalPopupModalProps> = ({ signal, lang
 
             <div className="text-center" style={{ transform: 'translateZ(24px)' }}>
               <p className="font-mono-tabular text-xs font-medium text-slate-400">
-                {t.signalDetected} · {signal.timeframe} · {signal.tradeCount}x
+                {t.signalDetected} · {signal.timeframe} · {signal.tradeCount}x · {signal.confidence}%
               </p>
 
               {/* 3D Floating Orbital Arrow Crest */}
@@ -151,8 +156,8 @@ export const SignalPopupModal: React.FC<SignalPopupModalProps> = ({ signal, lang
                 <p className="text-[11px] font-semibold text-slate-400">
                   {isRisky
                     ? lang === 'bn'
-                      ? 'ঝুঁকির কারণ:'
-                      : 'Risk Reason:'
+                      ? 'সিগন্যাল ঝুঁকিপূর্ণ (<60%) — কারণ:'
+                      : 'Signal is Risky (<60%) — Reason:'
                     : lang === 'bn'
                     ? 'আমরা এই ট্রেডটা এইজন্য নিছি:'
                     : 'Reason for this trade:'}

@@ -159,7 +159,7 @@ service cloud.firestore {
         && isValidPassKey(incoming())
         && incoming().key == passkeyId
         && incoming().createdByUid == request.auth.uid
-        && (!('deletedByAdmin' in incoming()) || incoming().deletedByAdmin == false)
+        && (!('deletedByAdmin' in incoming()) || incoming().deletedByAdmin == false || incoming().revoked == true)
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time;
       allow update: if isAdmin()
