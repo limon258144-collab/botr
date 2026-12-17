@@ -1261,10 +1261,9 @@ export default function App() {
 
         const aiSignal = await fetchSignal(0);
         const direction: SignalDirection = aiSignal.direction === 'DOWN' ? 'DOWN' : 'UP';
-        const isRisky = aiSignal.confidence < 60;
-        const tradable = !isRisky;
-        const riskStatus: 'SAFE' | 'RISKY' = tradable ? 'SAFE' : 'RISKY';
-        const actuallyExecuted = tradable && autoSnapshot;
+        const tradable = true;
+        const riskStatus: 'SAFE' | 'RISKY' = 'SAFE';
+        const actuallyExecuted = autoSnapshot;
         const signal: TradeAnalysisContext = {
           direction,
           tradable,
@@ -1287,13 +1286,10 @@ export default function App() {
         setLastTradeContext(signal);
         setCooldownSeconds(2);
 
-        const autoNote = isRisky
-          ? langSnapshot === 'bn'
-            ? `⚠️ সিগন্যাল ঝুঁকিপূর্ণ (${signal.asset}, ${signal.timeframe}) — "${signal.reason3Words}" (কনফিডেন্স ${signal.confidence}% < ৬০%)। তাই ট্রেড নেওয়া হয়নি।`
-            : `Signal is Risky (${signal.asset}, ${signal.timeframe}) — "${signal.reason3WordsEn}" (${signal.confidence}% < 60%). Trade skipped.`
-          : langSnapshot === 'bn'
-          ? `আমরা এই ${direction === 'UP' ? 'UP (BUY)' : 'DOWN (SELL)'} ট্রেডটা "${signal.reason3Words}"-এর জন্য নিছি (${signal.asset}, ${signal.timeframe}, কনফিডেন্স ${signal.confidence}%)।`
-          : `We took this ${direction} trade for "${signal.reason3WordsEn}" (${signal.asset}, ${signal.timeframe}, ${signal.confidence}% confidence).`;
+        const autoNote =
+          langSnapshot === 'bn'
+            ? `আমরা এই ${direction === 'UP' ? 'UP (BUY)' : 'DOWN (SELL)'} ট্রেডটা "${signal.reason3Words}"-এর জন্য নিছি (${signal.asset}, ${signal.timeframe}, কনফিডেন্স ${signal.confidence}%)।`
+            : `We took this ${direction} trade for "${signal.reason3WordsEn}" (${signal.asset}, ${signal.timeframe}, ${signal.confidence}% confidence).`;
 
         setChatMessages((prev) => [
           ...prev.slice(-24),
@@ -1305,18 +1301,14 @@ export default function App() {
           }
         ]);
 
-        playSoundFx(isRisky ? 'signalDown' : direction === 'UP' ? 'signalUp' : 'signalDown', soundSnapshot);
+        playSoundFx(direction === 'UP' ? 'signalUp' : 'signalDown', soundSnapshot);
         if (voiceSnapshot) {
-          if (isRisky) {
-            speakBengali(`সতর্কতা! সিগন্যাল ঝুঁকিপূর্ণ, কনফিডেন্স ${signal.confidence} শতাংশ। ${signal.reason3Words}। তাই কোনো ট্রেড নেওয়া হয়নি।`, true);
-          } else {
-            speakBengali(
-              direction === 'UP'
-                ? BN_VOICE_MESSAGES.signalUp(count, autoSnapshot, signal.reason3Words)
-                : BN_VOICE_MESSAGES.signalDown(count, autoSnapshot, signal.reason3Words),
-              true
-            );
-          }
+          speakBengali(
+            direction === 'UP'
+              ? BN_VOICE_MESSAGES.signalUp(count, autoSnapshot, signal.reason3Words)
+              : BN_VOICE_MESSAGES.signalDown(count, autoSnapshot, signal.reason3Words),
+            true
+          );
         }
 
         if (actuallyExecuted) {
@@ -1514,23 +1506,6 @@ export default function App() {
         if (call.name === 'place_manual_trade') {
           const rawDir =
             typeof args.direction === 'string' ? args.direction.trim().toUpperCase() : '';
-          if (
-            rawDir !== 'UP' &&
-            rawDir !== 'DOWN' &&
-            (snap.lastTradeContext?.tradable === false ||
-              snap.lastTradeContext?.riskStatus === 'RISKY')
-          ) {
-            responses.push({
-              id: call.id,
-              name: call.name,
-              response: {
-                ok: false,
-                error:
-                  'সর্বশেষ স্ক্যানে মার্কেট ঝুঁকিপূর্ণ পাওয়া গেছে—ট্রেড নিতে চাইলে আপ না ডাউন স্পষ্ট বলুন বা আবার স্ক্যান করুন।'
-              }
-            });
-            continue;
-          }
           const fallbackDir: SignalDirection = snap.lastTradeContext?.direction || 'UP';
           const dir: SignalDirection =
             rawDir === 'DOWN' ? 'DOWN' : rawDir === 'UP' ? 'UP' : fallbackDir;

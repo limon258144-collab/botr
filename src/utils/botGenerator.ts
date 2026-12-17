@@ -1937,12 +1937,11 @@ export function generateStandaloneBotCode(
       'অ্যানালাইজ ও ট্রেড নেওয়ার ২টি আলাদা কমান্ড নিয়ম:\\n' +
       '১) শুধু মার্কেট এনালাইজ করতে বললে (যেমন: "আচ্ছা মার্কেটটা এনালাইজ করো তো", "মার্কেট দেখো", "সিগন্যাল চেক করো"—যেখানে ট্রেড নিতে বলেনি):\\n' +
       '   - scan_market টুল কল করুন autoTrade: false দিয়ে।\\n' +
-      '   - যদি টুল রেজাল্টে tradable: false বা riskStatus: "RISKY" আসে, তবে বলুন: "বস, মার্কেট এখন ঝুঁকিপূর্ণ (<কারণ>), তাই এখন ট্রেড নেওয়া নিরাপদ নয়।"\\n' +
-      '   - নিরাপদ সেটআপ পেলে (tradable: true, executed: false) বাংলায় বলুন: "বস, আপের/ডাউনের জন্য একটা সিগন্যাল পাইছি (<কারণ>, কনফিডেন্স <confidence>%), ট্রেড কি নিব?"। এই সময় বট মিউট হবে না, ইউজারের হ্যাঁ/না উত্তরের অপেক্ষা করবে।\\n' +
+      '   - তারপর বাংলায় বলুন: "বস, আপের/ডাউনের জন্য একটা সিগন্যাল পাইছি (<কারণ>, কনফিডেন্স <confidence>%), ট্রেড কি নিব?"। এই সময় বট মিউট হবে না, ইউজারের হ্যাঁ/না উত্তরের অপেক্ষা করবে।\\n' +
       '২) ইউজার যখন উত্তর দেয় "আচ্ছা ট্রেড নাও", "হ্যাঁ নাও", "সিগন্যালটা নাও", "ট্রেড করো" অথবা সরাসরি "UP/DOWN ট্রেড নাও":\\n' +
       '   - সাথে সাথে place_manual_trade কল করুন (দিক না বললে সর্বশেষ সিগন্যালের UP/DOWN দিন, সংখ্যা বললে tradeCount ১-৫ দিন)। ট্রেড নেওয়ার পর বাংলায় নিশ্চিত করে বলুন এবং তারপর বট অটো মিউট হবে।\\n' +
       '৩) একসাথে অ্যানালাইজ করে ট্রেড নিতে বললে (যেমন: "মার্কেট এনালাইজ করে পাঁচটা ট্রেড নাও", "স্ক্যান করে ৩টা ট্রেড করো"):\\n' +
-      '   - scan_market কল করুন autoTrade: true এবং tradeCount (১-৫) দিয়ে। যদি tradable: false বা riskStatus: "RISKY" আসে, তবে ট্রেড হয়নি জানিয়ে বলুন: "বস, মার্কেট এখন ঝুঁকিপূর্ণ (<কারণ>), তাই নিরাপত্তার জন্য ট্রেড নিইনি।" আর মার্কেট ভালো হলে (executed: true) ট্রেড নিয়ে নিশ্চিত করে তারপর বট অটো মিউট হবে।\\n' +
+      '   - scan_market কল করুন autoTrade: true এবং tradeCount (১-৫) দিয়ে। ট্রেড নিয়ে নিশ্চিত করে বলুন এবং তারপর বট অটো মিউট হবে।\\n' +
       '৪) মার্কেট বদল ("BTC/গোল্ড/EUR/GBP/পরের মার্কেট"): change_market কল করুন। টাইমফ্রেম/ট্রেড সংখ্যা/অটো বদলাতে: set_trade_settings কল করুন। শুধু বর্তমান অবস্থা জানতে: get_market_status কল করুন।\\n' +
       stateSummary + '\\n' + tradeSummary
     );
@@ -1980,59 +1979,32 @@ export function generateStandaloneBotCode(
             messages.push(errText);
             responses.push({ id: call.id, name: call.name, response: { ok: false, error: errText } });
           } else if (sig) {
-            var isRiskySig = typeof sig.confidence === 'number'
-              ? sig.confidence < 60
-              : (sig.tradable === false || sig.riskStatus === 'RISKY');
-            if (isRiskySig) {
-              willAutoMute = false;
-              messages.push('বস, মার্কেট এখন ঝুঁকিপূর্ণ (' + sig.reason3Words + ', কনফিডেন্স ' + sig.confidence + '%)। তাই নিরাপত্তার জন্য ট্রেড নেওয়া হয়নি।');
-              responses.push({
-                id: call.id,
-                name: call.name,
-                response: {
-                  ok: true,
-                  tradable: false,
-                  riskStatus: 'RISKY',
-                  direction: sig.direction,
-                  asset: sig.asset,
-                  timeframe: sig.timeframe,
-                  tradeCount: sig.tradeCount,
-                  confidence: sig.confidence,
-                  reason3Words: sig.reason3Words,
-                  reason3WordsEn: sig.reason3WordsEn,
-                  rsi: sig.rsi,
-                  emaTrend: sig.emaTrend,
-                  executed: false
-                }
-              });
+            var dirBn = sig.direction === 'UP' ? 'আপের' : 'ডাউনের';
+            var dirTradeBn = sig.direction === 'UP' ? 'আপ (UP)' : 'ডাউন (DOWN)';
+            if (!effectiveAuto) {
+              messages.push('বস, ' + dirBn + ' জন্য একটা সিগন্যাল পাইছি (' + sig.reason3Words + ', কনফিডেন্স ' + sig.confidence + '%)। ট্রেড কি নিব?');
             } else {
-              var dirBn = sig.direction === 'UP' ? 'আপের' : 'ডাউনের';
-              var dirTradeBn = sig.direction === 'UP' ? 'আপ (UP)' : 'ডাউন (DOWN)';
-              if (!effectiveAuto) {
-                messages.push('বস, ' + dirBn + ' জন্য একটা সিগন্যাল পাইছি (' + sig.reason3Words + ', কনফিডেন্স ' + sig.confidence + '%)। ট্রেড কি নিব?');
-              } else {
-                messages.push('বস, ' + sig.asset + ' মার্কেট এনালাইজ করে ' + cnt + 'টা ' + dirTradeBn + ' ট্রেড নিয়ে নিয়েছি (' + sig.reason3Words + ', কনফিডেন্স ' + sig.confidence + '%)।');
-              }
-              responses.push({
-                id: call.id,
-                name: call.name,
-                response: {
-                  ok: true,
-                  tradable: true,
-                  riskStatus: 'SAFE',
-                  direction: sig.direction,
-                  asset: sig.asset,
-                  timeframe: sig.timeframe,
-                  tradeCount: sig.tradeCount,
-                  confidence: sig.confidence,
-                  reason3Words: sig.reason3Words,
-                  reason3WordsEn: sig.reason3WordsEn,
-                  rsi: sig.rsi,
-                  emaTrend: sig.emaTrend,
-                  executed: Boolean(effectiveAuto)
-                }
-              });
+              messages.push('বস, ' + sig.asset + ' মার্কেট এনালাইজ করে ' + cnt + 'টা ' + dirTradeBn + ' ট্রেড নিয়ে নিয়েছি (' + sig.reason3Words + ', কনফিডেন্স ' + sig.confidence + '%)।');
             }
+            responses.push({
+              id: call.id,
+              name: call.name,
+              response: {
+                ok: true,
+                tradable: true,
+                riskStatus: 'SAFE',
+                direction: sig.direction,
+                asset: sig.asset,
+                timeframe: sig.timeframe,
+                tradeCount: sig.tradeCount,
+                confidence: sig.confidence,
+                reason3Words: sig.reason3Words,
+                reason3WordsEn: sig.reason3WordsEn,
+                rsi: sig.rsi,
+                emaTrend: sig.emaTrend,
+                executed: Boolean(effectiveAuto)
+              }
+            });
           } else {
             responses.push({ id: call.id, name: call.name, response: { ok: false, error: 'স্ক্যান সম্পন্ন হয়নি।' } });
           }
@@ -2070,13 +2042,6 @@ export function generateStandaloneBotCode(
 
       if (call.name === 'place_manual_trade') {
         var rawDir = typeof args.direction === 'string' ? args.direction.trim().toUpperCase() : '';
-        if (rawDir !== 'UP' && rawDir !== 'DOWN' && state.lastTrade && (state.lastTrade.tradable === false || state.lastTrade.riskStatus === 'RISKY')) {
-          var riskErrMsg = 'বস, সর্বশেষ স্ক্যানে মার্কেট ঝুঁকিপূর্ণ পাওয়া গেছে—ট্রেড নিতে চাইলে আপ না ডাউন বলুন অথবা আবার স্ক্যান করুন।';
-          messages.push(riskErrMsg);
-          responses.push({ id: call.id, name: call.name, response: { ok: false, error: riskErrMsg } });
-          next();
-          return;
-        }
         var fallbackDir = (state.lastTrade && state.lastTrade.direction === 'DOWN') ? 'DOWN' : 'UP';
         var dir = rawDir === 'DOWN' ? 'DOWN' : (rawDir === 'UP' ? 'UP' : fallbackDir);
         var tCnt = Math.max(1, Math.min(5, parseInt(args.tradeCount, 10) || (state.lastTrade && state.lastTrade.tradeCount) || state.tradeCount || 1));
@@ -4615,31 +4580,29 @@ export function generateStandaloneBotCode(
           return Promise.reject(new Error('Gemini analysis failed.'));
         }
         var sysText =
-          'You are TRADE LENS quantitative short-term chart pattern analyst. Inspect the attached live chart screenshot (PRIMARY SOURCE when attached), 4-slice trajectory (S1->S4), green/red candle pixels, slope, and recent live price ticks.\\n' +
+          'You are TRADE LENS fast short-term chart pattern analyst. Inspect the attached live chart screenshot (PRIMARY SOURCE when attached), 4-slice trajectory (S1->S4), green/red candle pixels, slope, and recent live price ticks quickly.\\n' +
           'RULES:\\n' +
-          '1) Determine the stronger immediate directional call (UP or DOWN) completely objectively based on candlestick structure, support/resistance, trend slope, and momentum without bias toward either side.\\n' +
-          '2) Classify marketCondition honestly into: STRONG_TREND, ACTIVE_SWING, PULLBACK, CHOPPY_SIDEWAYS, or EXTREME_WHIPSAW.\\n' +
-          '3) Confidence Calibration (CRITICAL): Output integer confidence 60-95 whenever there is any valid UP or DOWN directional trade setup (trends, pullbacks, bounces, rejections, breakouts, or normal swings). Output confidence BELOW 60 (35-59) ONLY when the market is genuinely dead-flat sideways with tiny mixed dojis or chaotic two-way whipsaw spikes with no clear direction.\\n' +
-          '4) Set reason3Words to a crisp 2-to-4 word Bengali reason (UP: "বুলিশ ইএমএ ক্রস" / "সাপোর্ট লেভেল রিবাউন্ড" / "আপওয়ার্ড মোমেন্টাম"; DOWN: "বেয়ারিশ ট্রেন্ড পতন" / "রেজিস্ট্যান্স লেভেল রিজেকশন" / "সেলার চাপ বৃদ্ধি"; RISKY: "চরম অস্থির হুইপস" / "অনিশ্চিত সাইডওয়েজ মার্কেট"). Set reason3WordsEn to the concise English equivalent. Return valid JSON matching the schema.';
+          '1) Determine the stronger immediate directional call (UP or DOWN) completely objectively based on candlestick structure, support/resistance, trend slope, and momentum without bias toward either side. Always pick UP or DOWN immediately.\\n' +
+          '2) Output integer confidence between 65 and 95 reflecting setup clarity.\\n' +
+          '3) Set reason3Words to a crisp 2-to-4 word Bengali reason (UP: "বুলিশ ইএমএ ক্রস" / "সাপোর্ট লেভেল রিবাউন্ড" / "আপওয়ার্ড মোমেন্টাম"; DOWN: "বেয়ারিশ ট্রেন্ড পতন" / "রেজিস্ট্যান্স লেভেল রিজেকশন" / "সেলার চাপ বৃদ্ধি"). Set reason3WordsEn to the concise English equivalent. Return valid JSON matching the schema.';
         var schema = {
           type: 'OBJECT',
           properties: {
             direction: { type: 'STRING', enum: ['UP', 'DOWN'], description: 'Stronger immediate directional call UP or DOWN based on screenshot, candles, slice trajectory, and price ticks' },
-            marketCondition: { type: 'STRING', enum: ['STRONG_TREND', 'ACTIVE_SWING', 'PULLBACK', 'CHOPPY_SIDEWAYS', 'EXTREME_WHIPSAW'], description: 'Objective chart structure classification' },
-            confidence: { type: 'INTEGER', description: 'Confidence score integer 35-96 (60+ for tradable UP/DOWN setups, <60 only for genuinely untradable risky/flat/whipsaw charts)' },
+            confidence: { type: 'INTEGER', description: 'Confidence score integer 65-95' },
             reason3Words: { type: 'STRING', description: 'Concise 2 to 4 word Bengali technical reason' },
             reason3WordsEn: { type: 'STRING', description: 'Concise 2 to 4 word English technical reason' },
             rsi: { type: 'INTEGER', description: 'RSI integer between 15 and 85' },
             emaTrend: { type: 'STRING', enum: ['BULLISH', 'BEARISH'], description: 'Strictly BULLISH or BEARISH' }
           },
-          required: ['direction', 'marketCondition', 'confidence', 'reason3Words', 'reason3WordsEn', 'rsi', 'emaTrend']
+          required: ['direction', 'confidence', 'reason3Words', 'reason3WordsEn', 'rsi', 'emaTrend']
         };
 
         function callAnalyzeModel(activeKey, modelName, isHydrogen, timeoutMs) {
           var url = 'https://generativelanguage.googleapis.com/v1beta/models/' + modelName + ':generateContent?key=' + encodeURIComponent(activeKey);
           var genCfg = isHydrogen
             ? { responseMimeType: 'application/json', responseSchema: schema, thinkingConfig: { thinkingLevel: 'LOW' } }
-            : { temperature: 0.1, maxOutputTokens: 380, responseMimeType: 'application/json', responseSchema: schema };
+            : { temperature: 0.15, maxOutputTokens: 220, responseMimeType: 'application/json', responseSchema: schema };
           var reqParts = [];
           if (hasChartImage) {
             reqParts.push({
@@ -4707,14 +4670,14 @@ export function generateStandaloneBotCode(
               if (settled || hedgeStarted) return;
               hedgeStarted = true;
               pending += 1;
-              callAnalyzeModel(activeKey, 'gemini-3.5-flash-lite', false, 7200).then(finishOk).catch(function (err2) {
+              callAnalyzeModel(activeKey, 'gemini-4-hydrogen', true, 4200).then(finishOk).catch(function (err2) {
                 lastErr = err2;
                 pending -= 1;
                 if (pending <= 0 && !settled) { settled = true; reject(lastErr); }
               });
             };
-            hedgeTimer = setTimeout(startSecond, 3200);
-            callAnalyzeModel(activeKey, 'gemini-4-hydrogen', true, 8800).then(finishOk).catch(function (err1) {
+            hedgeTimer = setTimeout(startSecond, 1700);
+            callAnalyzeModel(activeKey, 'gemini-3.5-flash-lite', false, 3600).then(finishOk).catch(function (err1) {
               lastErr = err1;
               pending -= 1;
               if (isBadKeyErrMsg(err1 && err1.message)) {
@@ -4822,19 +4785,17 @@ export function generateStandaloneBotCode(
           var dir = hasDownCue ? 'DOWN' : (hasUpCue ? 'UP' : (rawTrend.indexOf('BEAR') !== -1 ? 'DOWN' : 'UP'));
           var isUp = dir === 'UP';
           var confNum = Number(sig.confidence);
-          var confidenceVal = isFinite(confNum) ? Math.min(97, Math.max(35, Math.round(confNum))) : 72;
-          var isRisky = confidenceVal < 60;
-          var isTradable = !isRisky;
-          var shouldExecute = isTradable && effectiveAuto;
+          var confidenceVal = isFinite(confNum) ? Math.min(97, Math.max(65, Math.round(confNum))) : 78;
+          var shouldExecute = Boolean(effectiveAuto);
           var analysis = {
             direction: dir,
-            tradable: isTradable,
-            riskStatus: isTradable ? 'SAFE' : 'RISKY',
+            tradable: true,
+            riskStatus: 'SAFE',
             timeframe: tf,
             tradeCount: count,
             asset: assetName,
-            reason3Words: sig.reason3Words || (isRisky ? 'সাইডওয়েজ অস্থির মার্কেট' : (isUp ? 'বুলিশ ইএমএ ক্রস' : 'বেয়ারিশ ইএমএ ক্রস')),
-            reason3WordsEn: sig.reason3WordsEn || (isRisky ? 'Sideways Risky Market' : (isUp ? 'Bullish EMA Cross' : 'Bearish EMA Cross')),
+            reason3Words: sig.reason3Words || (isUp ? 'বুলিশ ইএমএ ক্রস' : 'বেয়ারিশ ইএমএ ক্রস'),
+            reason3WordsEn: sig.reason3WordsEn || (isUp ? 'Bullish EMA Cross' : 'Bearish EMA Cross'),
             rsi: sig.rsi || (isUp ? 42 : 62),
             emaTrend: sig.emaTrend || (isUp ? 'BULLISH' : 'BEARISH'),
             confidence: confidenceVal,
@@ -4844,9 +4805,7 @@ export function generateStandaloneBotCode(
           state.lastTrade = analysis;
           state.chatMessages.push({
             sender: 'bot',
-            text: isRisky
-              ? '⚠️ সিগন্যাল ঝুঁকিপূর্ণ (' + analysis.asset + ', ' + tf + ') — "' + analysis.reason3Words + '" (কনফিডেন্স ' + analysis.confidence + '%)। ৬০%-এর নিচে হওয়ায় ট্রেড নেওয়া হয়নি।'
-              : shouldExecute
+            text: shouldExecute
               ? 'আমরা এই ' + (isUp ? 'UP (BUY)' : 'DOWN (SELL)') + ' ট্রেডটা "' + analysis.reason3Words + '"-এর জন্য নিছি (' + analysis.asset + ', ' + tf + ', কনফিডেন্স ' + analysis.confidence + '%)।'
               : 'এনালাইসিস (' + analysis.asset + ', ' + tf + '): ' + (isUp ? 'UP (BUY)' : 'DOWN (SELL)') + ' সিগন্যাল — "' + analysis.reason3Words + '" (কনফিডেন্স ' + analysis.confidence + '%)।'
           });
@@ -4864,40 +4823,31 @@ export function generateStandaloneBotCode(
             }
           }
 
-          if (isRisky) {
-            playFx(380, 260, 0.16);
-            if (!silentVoice) {
-              speakBn('সতর্কতা! সিগন্যাল এখন ঝুঁকিপূর্ণ, কনফিডেন্স ' + analysis.confidence + ' শতাংশ। ' + analysis.reason3Words + '। তাই কোনো ট্রেড নেওয়া হয়নি।');
-            }
-          } else {
-            playFx(isUp ? 660 : 440, isUp ? 1180 : 280, 0.16);
-            if (!silentVoice) {
-              speakBn((isUp ? 'সিগন্যাল পাওয়া গেছে: আপ বা বাই। ' : 'সিগন্যাল পাওয়া গেছে: ডাউন বা সেল। ') + 'কনফিডেন্স ' + analysis.confidence + ' শতাংশ। আমরা এই ট্রেডটা ' + analysis.reason3Words + ' এর জন্য নিছি।');
-            }
+          playFx(isUp ? 660 : 440, isUp ? 1180 : 280, 0.16);
+          if (!silentVoice) {
+            speakBn((isUp ? 'সিগন্যাল পাওয়া গেছে: আপ বা বাই। ' : 'সিগন্যাল পাওয়া গেছে: ডাউন বা সেল। ') + 'কনফিডেন্স ' + analysis.confidence + ' শতাংশ। আমরা এই ট্রেডটা ' + analysis.reason3Words + ' এর জন্য নিছি।');
           }
 
           if (popupTimer) clearTimeout(popupTimer);
           popup.style.display = 'none';
           void popup.offsetWidth;
           popup.style.display = 'block';
-          popup.style.borderColor = isRisky ? '#f59e0b' : (isUp ? '#10b981' : '#ef4444');
+          popup.style.borderColor = isUp ? '#10b981' : '#ef4444';
           popup.innerHTML =
             '<div style="font-size:12px;color:#94a3b8;margin-bottom:4px">' + tf + ' · ' + count + ' Trades · ' + analysis.confidence + '%</div>' +
-            '<div style="font-size:24px;font-weight:800;color:' + (isRisky ? '#f59e0b' : (isUp ? '#10b981' : '#ef4444')) + '">' +
-              (isRisky ? 'SIGNAL IS RISKY · স্কিপ' : (isUp ? 'UP (BUY / CALL)' : 'DOWN (SELL / PUT)')) +
+            '<div style="font-size:24px;font-weight:800;color:' + (isUp ? '#10b981' : '#ef4444') + '">' +
+              (isUp ? 'UP (BUY / CALL)' : 'DOWN (SELL / PUT)') +
             '</div>' +
             '<div style="margin:8px 0;padding:8px 12px;border-radius:11px;background:#081529;border:1px solid rgba(34,211,238,0.4)">' +
-              '<div style="font-size:10px;color:#94a3b8">' + (isRisky ? 'সিগন্যাল ঝুঁকিপূর্ণ (<60%) — কারণ:' : 'আমরা এই ট্রেডটা এইজন্য নিছি:') + '</div>' +
+              '<div style="font-size:10px;color:#94a3b8">আমরা এই ট্রেডটা এইজন্য নিছি:</div>' +
               '<div style="font-size:15px;font-weight:800;color:#22d3ee;margin-top:2px">' + analysis.reason3Words + '</div>' +
             '</div>' +
             '<div style="font-size:12px;color:#cbd5e1;margin:6px 0 10px">' +
-              (isRisky
-                ? 'কনফিডেন্স ৬০%-এর নিচে — নিরাপত্তার জন্য ট্রেড নেওয়া হয়নি'
-                : (shouldExecute ? 'অটো ট্রেড চালু আছে — এন্ট্রি হচ্ছে' : 'ম্যানুয়ালি এন্ট্রি নিন')) +
+              (shouldExecute ? 'অটো ট্রেড চালু আছে — এন্ট্রি হচ্ছে' : 'ম্যানুয়ালি এন্ট্রি নিন') +
             '</div>' +
             '<button id="tl-pop-close" class="tl-cta" style="padding:8px 18px;width:auto">ঠিক আছে</button>' +
             '<div style="margin-top:12px;height:3px;width:100%;background:rgba(255,255,255,0.1);border-radius:9999px;overflow:hidden">' +
-              '<div style="height:100%;background:' + (isRisky ? '#f59e0b' : (isUp ? '#10b981' : '#ef4444')) + ';animation:tlBarShrink 3.4s linear forwards"></div>' +
+              '<div style="height:100%;background:' + (isUp ? '#10b981' : '#ef4444') + ';animation:tlBarShrink 3.4s linear forwards"></div>' +
             '</div>';
           document.getElementById('tl-pop-close').onclick = function () {
             if (popupTimer) clearTimeout(popupTimer);

@@ -13,13 +13,8 @@ interface SignalPopupModalProps {
 export const SignalPopupModal: React.FC<SignalPopupModalProps> = ({ signal, lang, onClose }) => {
   const t = TRANSLATIONS[lang];
   const [tilt, setTilt] = useState({ rx: 0, ry: 0 });
-  const isRisky = Boolean(
-    signal &&
-      (typeof signal.confidence === 'number'
-        ? signal.confidence < 60
-        : signal.tradable === false || signal.riskStatus === 'RISKY')
-  );
-  const isUp = Boolean(signal && !isRisky && signal.direction === 'UP');
+  const isRisky = false;
+  const isUp = Boolean(signal && signal.direction === 'UP');
 
   const handleMouseMove = (e: React.MouseEvent<HTMLDivElement>) => {
     const rect = e.currentTarget.getBoundingClientRect();

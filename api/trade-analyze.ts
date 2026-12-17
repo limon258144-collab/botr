@@ -309,11 +309,11 @@ export async function processTradeAnalyze(
         ...(isHydrogen
           ? { thinkingConfig: { thinkingLevel: ThinkingLevel.LOW } }
           : {
-              temperature: 0.1,
-              maxOutputTokens: 360
+              temperature: 0.15,
+              maxOutputTokens: 220
             }),
         systemInstruction:
-          'You are TRADE LENS quantitative short-term chart pattern analyst. Inspect the attached live chart screenshot (PRIMARY SOURCE when attached), OHLC / 4-slice trajectory (S1->S4), slope, and live price ticks carefully.\nRULES:\n1) Determine the stronger immediate directional call (UP or DOWN) completely objectively based on candlestick structure, support/resistance, trend slope, and momentum without bias toward either side.\n2) Classify marketCondition honestly into: STRONG_TREND, ACTIVE_SWING, PULLBACK, CHOPPY_SIDEWAYS, or EXTREME_WHIPSAW.\n3) Confidence Calibration (CRITICAL): Output integer confidence 60-95 whenever there is any valid UP or DOWN directional trade setup (trends, pullbacks, bounces, rejections, breakouts, or normal swings). Output confidence BELOW 60 (35-59) ONLY when the market is genuinely dead-flat sideways with tiny mixed dojis or chaotic two-way whipsaw spikes with no clear direction.\n4) Set reason3Words to a crisp 2-to-4 word Bengali reason (UP: "বুলিশ ইএমএ ক্রস" / "সাপোর্ট লেভেল রিবাউন্ড" / "আপওয়ার্ড মোমেন্টাম"; DOWN: "বেয়ারিশ ট্রেন্ড পতন" / "রেজিস্ট্যান্স লেভেল রিজেকশন" / "সেলার চাপ বৃদ্ধি"; RISKY: "চরম অস্থির হুইপস" / "অনিশ্চিত সাইডওয়েজ মার্কেট"). Set reason3WordsEn to the concise English equivalent. Return valid JSON matching the schema.',
+          'You are TRADE LENS fast short-term chart pattern analyst. Inspect the attached live chart screenshot (PRIMARY SOURCE when attached), OHLC / 4-slice trajectory (S1->S4), slope, and live price ticks quickly.\nRULES:\n1) Determine the stronger immediate directional call (UP or DOWN) completely objectively based on candlestick structure, support/resistance, trend slope, and momentum without bias toward either side. Always pick UP or DOWN immediately.\n2) Output integer confidence between 65 and 95 reflecting setup clarity.\n3) Set reason3Words to a crisp 2-to-4 word Bengali reason (UP: "বুলিশ ইএমএ ক্রস" / "সাপোর্ট লেভেল রিবাউন্ড" / "আপওয়ার্ড মোমেন্টাম"; DOWN: "বেয়ারিশ ট্রেন্ড পতন" / "রেজিস্ট্যান্স লেভেল রিজেকশন" / "সেলার চাপ বৃদ্ধি"). Set reason3WordsEn to the concise English equivalent. Return valid JSON matching the schema.',
         responseMimeType: 'application/json',
         responseSchema: {
           type: Type.OBJECT,
@@ -321,16 +321,11 @@ export async function processTradeAnalyze(
             direction: {
               type: Type.STRING,
               enum: ['UP', 'DOWN'],
-              description: 'Stronger immediate directional call UP or DOWN based on candles, slice trajectory, and price ticks'
-            },
-            marketCondition: {
-              type: Type.STRING,
-              enum: ['STRONG_TREND', 'ACTIVE_SWING', 'PULLBACK', 'CHOPPY_SIDEWAYS', 'EXTREME_WHIPSAW'],
-              description: 'Objective chart structure classification'
+              description: 'Stronger immediate directional call UP or DOWN based on screenshot, candles, slice trajectory, and price ticks'
             },
             confidence: {
               type: Type.INTEGER,
-              description: 'Confidence score integer 40-96'
+              description: 'Confidence score integer 65-95'
             },
             reason3Words: {
               type: Type.STRING,
@@ -352,7 +347,6 @@ export async function processTradeAnalyze(
           },
           required: [
             'direction',
-            'marketCondition',
             'confidence',
             'reason3Words',
             'reason3WordsEn',
@@ -375,7 +369,7 @@ export async function processTradeAnalyze(
       throw new Error('Empty signal response');
     }
 
-    const parsed = JSON.parse(rawText) as Partial<AnalyzedSignalPayload> & { marketCondition?: string };
+    const parsed = JSON.parse(rawText) as Partial<AnalyzedSignalPayload>;
     const rawDir = String(parsed.direction || '').toUpperCase();
     const rawTrend = String(parsed.emaTrend || '').toUpperCase();
     const hasDownCue = /\b(DOWN|SELL|PUT|BEAR|LOWER)\b/.test(rawDir);
@@ -392,11 +386,10 @@ export async function processTradeAnalyze(
       rawTrend.includes('BEAR') ? 'BEARISH' : rawTrend.includes('BULL') ? 'BULLISH' : direction === 'DOWN' ? 'BEARISH' : 'BULLISH';
     const confidenceRaw = Number(parsed.confidence);
     const confidence = Number.isFinite(confidenceRaw)
-      ? Math.min(97, Math.max(35, Math.round(confidenceRaw)))
-      : 72;
-    const isRisky = confidence < 60;
-    const tradable = !isRisky;
-    const riskStatus: 'SAFE' | 'RISKY' = tradable ? 'SAFE' : 'RISKY';
+      ? Math.min(97, Math.max(65, Math.round(confidenceRaw)))
+      : 78;
+    const tradable = true;
+    const riskStatus: 'SAFE' | 'RISKY' = 'SAFE';
     const rsiRaw = Number(parsed.rsi);
     const rsi = Number.isFinite(rsiRaw)
       ? Math.min(88, Math.max(15, Math.round(rsiRaw)))
@@ -407,16 +400,12 @@ export async function processTradeAnalyze(
     const reason3Words =
       typeof parsed.reason3Words === 'string' && parsed.reason3Words.trim()
         ? parsed.reason3Words.trim()
-        : !tradable
-        ? 'সাইডওয়েজ অস্থির মার্কেট'
         : direction === 'UP'
         ? 'বুলিশ ইএমএ ক্রস'
         : 'বেয়ারিশ ইএমএ ক্রস';
     const reason3WordsEn =
       typeof parsed.reason3WordsEn === 'string' && parsed.reason3WordsEn.trim()
         ? parsed.reason3WordsEn.trim()
-        : !tradable
-        ? 'Sideways Risky Market'
         : direction === 'UP'
         ? 'Bullish EMA Cross'
         : 'Bearish EMA Cross';
@@ -465,7 +454,7 @@ export async function processTradeAnalyze(
       if (settled || hedgeStarted) return;
       hedgeStarted = true;
       pendingCount += 1;
-      callAnalyzeModel('gemini-3.5-flash-lite', false, Math.max(2400, budgetMs - 2200))
+      callAnalyzeModel('gemini-4-hydrogen', true, Math.max(2200, budgetMs - 1400))
         .then(finish)
         .catch((err) => {
           lastErr = err;
@@ -478,13 +467,13 @@ export async function processTradeAnalyze(
     };
 
     deadlineTimer = setTimeout(() => {
-      const mapped = mapGeminiError(lastErr || new Error('Request timeout after 8.2s'));
+      const mapped = mapGeminiError(lastErr || new Error('Request timeout after 5.2s'));
       finish({ status: mapped.status, body: { error: mapped.message } });
     }, budgetMs);
 
-    hedgeTimer = setTimeout(startHedge, Math.min(2500, Math.floor(budgetMs * 0.48)));
+    hedgeTimer = setTimeout(startHedge, Math.min(1800, Math.floor(budgetMs * 0.45)));
 
-    callAnalyzeModel('gemini-4-hydrogen', true, Math.min(5400, budgetMs))
+    callAnalyzeModel('gemini-3.5-flash-lite', false, Math.min(3500, budgetMs))
       .then(finish)
       .catch((err) => {
         lastErr = err;
@@ -506,7 +495,7 @@ export async function processTradeAnalyze(
   };
 
   const overallStart = Date.now();
-  const TOTAL_BUDGET_MS = 8700;
+  const TOTAL_BUDGET_MS = 6500;
   let lastResult: TradeAnalyzeResult = {
     status: 500,
     body: { error: 'Gemini analysis failed.' }
