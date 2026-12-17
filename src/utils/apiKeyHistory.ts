@@ -232,10 +232,21 @@ export function formatKeyTails(rawKey?: string | null): string {
 
 export function formatClientErrorMessage(err: unknown): string {
   const raw = err instanceof Error ? err.message : String(err || 'Unknown error');
-  const trimmed = raw.trim();
+  let trimmed = raw.trim();
   if (!trimmed) return '[HTTP 500] Unknown error';
+
+  if (/<(?:!doctype|html|head|body)\b/i.test(trimmed)) {
+    const statusMatch = /\b(400|401|403|404|405|413|429|500|502|503|504)\b/.exec(trimmed);
+    const code = statusMatch ? statusMatch[1] : '500';
+    return `[HTTP ${code}] সার্ভার সাময়িকভাবে ব্যস্ত আছে — আবার চেষ্টা করুন।`;
+  }
+
+  if (err instanceof Error && err.name === 'AbortError') {
+    return '[TIMEOUT] সার্ভার রেসপন্স সময় শেষ হয়েছে — আবার চেষ্টা করুন।';
+  }
+
   if (/^\[(?:HTTP|NETWORK_ERROR|CLIENT_ERROR|TIMEOUT)/i.test(trimmed)) {
-    return trimmed;
+    return trimmed.length > 260 ? `${trimmed.slice(0, 257)}...` : trimmed;
   }
 
   const firstBrace = trimmed.indexOf('{');
@@ -243,14 +254,18 @@ export function formatClientErrorMessage(err: unknown): string {
   if (firstBrace !== -1 && lastBrace > firstBrace) {
     try {
       const parsed = JSON.parse(trimmed.slice(firstBrace, lastBrace + 1)) as {
-        error?: { code?: unknown; status?: unknown; message?: unknown };
+        error?: { code?: unknown; status?: unknown; message?: unknown } | string;
         code?: unknown;
         status?: unknown;
         message?: unknown;
       };
-      const code = parsed?.error?.code ?? parsed?.code;
-      const status = parsed?.error?.status ?? parsed?.status;
-      const msg = parsed?.error?.message ?? parsed?.message;
+      if (typeof parsed?.error === 'string' && parsed.error.trim()) {
+        return parsed.error.trim();
+      }
+      const errObj = typeof parsed?.error === 'object' && parsed.error ? parsed.error : null;
+      const code = errObj?.code ?? parsed?.code;
+      const status = errObj?.status ?? parsed?.status;
+      const msg = errObj?.message ?? parsed?.message;
       if (typeof msg === 'string' && msg.trim()) {
         const label = [code ? `HTTP ${code}` : '', typeof status === 'string' ? status : '']
           .filter(Boolean)
@@ -265,5 +280,6 @@ export function formatClientErrorMessage(err: unknown): string {
   if (err instanceof TypeError || /failed to fetch|networkerror|load failed/i.test(trimmed)) {
     return `[NETWORK_ERROR] ${trimmed}`;
   }
+  trimmed = trimmed.replace(/\s+/g, ' ').trim();
   return trimmed.length > 260 ? `${trimmed.slice(0, 257)}...` : trimmed;
 }

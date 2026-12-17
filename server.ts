@@ -16,7 +16,7 @@ const isProduction = process.env.NODE_ENV === 'production';
 
 async function startServer(): Promise<void> {
   const app = express();
-  app.use(express.json({ limit: '1mb' }));
+  app.use(express.json({ limit: '8mb' }));
 
   app.use('/api', (req, res, next) => {
     res.setHeader('Access-Control-Allow-Origin', '*');
@@ -30,23 +30,72 @@ async function startServer(): Promise<void> {
   });
 
   app.get('/trade-lens-bot.js', (req, res) => {
-    handleServeProtectedBotScript(req, res);
+    try {
+      handleServeProtectedBotScript(req, res);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Failed to serve bot script.';
+      res.status(500).json({ error: msg });
+    }
   });
 
   app.all('/api/bot-script', async (req, res) => {
-    await botScriptHandler(req, res);
+    try {
+      await botScriptHandler(req, res);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Bot script endpoint error.';
+      if (!res.headersSent) {
+        res.status(500).json({ error: msg });
+      }
+    }
   });
 
   app.post('/api/trading-talk', async (req, res) => {
-    const body = (req.body && typeof req.body === 'object' ? req.body : {}) as TradingTalkRequestBody;
-    const result = await processTradingTalk(body);
-    res.status(result.status).json(result.body);
+    try {
+      const body = (req.body && typeof req.body === 'object' ? req.body : {}) as TradingTalkRequestBody;
+      const result = await processTradingTalk(body);
+      res.status(result.status).json(result.body);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Trading talk server error.';
+      if (!res.headersSent) {
+        res.status(500).json({ error: `[HTTP 500] ${msg}` });
+      }
+    }
   });
 
   app.post('/api/trade-analyze', async (req, res) => {
-    const body = (req.body && typeof req.body === 'object' ? req.body : {}) as TradeAnalyzeRequestBody;
-    const result = await processTradeAnalyze(body);
-    res.status(result.status).json(result.body);
+    try {
+      const body = (req.body && typeof req.body === 'object' ? req.body : {}) as TradeAnalyzeRequestBody;
+      const result = await processTradeAnalyze(body);
+      res.status(result.status).json(result.body);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Trade analyze server error.';
+      if (!res.headersSent) {
+        res.status(500).json({ error: `[HTTP 500] ${msg}` });
+      }
+    }
+  });
+
+  app.use((err: unknown, _req: express.Request, res: express.Response, next: express.NextFunction) => {
+    if (!err) {
+      next();
+      return;
+    }
+    const errObj = err as { status?: number; statusCode?: number; type?: string; message?: string };
+    const status =
+      errObj.type === 'entity.too.large' || errObj.status === 413 || errObj.statusCode === 413
+        ? 413
+        : errObj.status && errObj.status >= 400 && errObj.status < 600
+        ? errObj.status
+        : 500;
+    const message =
+      status === 413
+        ? '[HTTP 413] Payload size too large. Reduce image or audio length.'
+        : status === 400
+        ? '[HTTP 400] Invalid JSON request body.'
+        : `[HTTP ${status}] ${errObj.message || 'Internal server error'}`;
+    if (!res.headersSent) {
+      res.status(status).json({ error: message });
+    }
   });
 
   if (!isProduction) {

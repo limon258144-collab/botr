@@ -290,10 +290,12 @@ export async function processTradeAnalyze(
       };
     }
 
-    let lastVerifyErr: { status: number; message: string; isBadKey: boolean } | null = null;
-    let validCount = 0;
+    const verifyTargets = clientKeys.slice(0, 4);
+    type VerifyOutcome =
+      | { ok: true; key: string }
+      | { ok: false; err: { status: number; message: string; isBadKey: boolean } };
 
-    for (const candidateKey of clientKeys) {
+    const verifyOne = async (candidateKey: string): Promise<VerifyOutcome> => {
       let verifyTimer: ReturnType<typeof setTimeout> | null = null;
       try {
         console.log(
@@ -306,27 +308,40 @@ export async function processTradeAnalyze(
         await Promise.race([
           verifyAi.models.list({ config: { pageSize: 1 } }),
           new Promise<never>((_, reject) => {
-            verifyTimer = setTimeout(() => reject(new Error('Verification timeout after 4000ms')), 4000);
+            verifyTimer = setTimeout(() => reject(new Error('Verification timeout after 3800ms')), 3800);
           })
         ]);
         markKeySuccess(candidateKey);
-        validCount += 1;
-        break;
+        return { ok: true, key: candidateKey };
       } catch (err) {
-        const mapped = mapGeminiError(err);
-        lastVerifyErr = mapped;
+        return { ok: false, err: mapGeminiError(err) };
       } finally {
         if (verifyTimer) clearTimeout(verifyTimer);
       }
-    }
-
-    if (validCount > 0) {
-      return { status: 200, body: { ok: true, keyCount: clientKeys.length } };
-    }
-    return {
-      status: lastVerifyErr?.status || 400,
-      body: { error: lastVerifyErr?.message || '[HTTP 400] Gemini API Key verification failed.' }
     };
+
+    try {
+      await Promise.any(
+        verifyTargets.map(async (candidateKey) => {
+          const outcome = await verifyOne(candidateKey);
+          if (!outcome.ok) {
+            throw outcome.err;
+          }
+          return outcome;
+        })
+      );
+      return { status: 200, body: { ok: true, keyCount: clientKeys.length } };
+    } catch (aggErr) {
+      const errorsList =
+        aggErr instanceof AggregateError && Array.isArray(aggErr.errors)
+          ? (aggErr.errors as Array<{ status?: number; message?: string }>)
+          : [];
+      const firstErr = errorsList[0];
+      return {
+        status: firstErr?.status || 400,
+        body: { error: firstErr?.message || '[HTTP 400] Gemini API Key verification failed.' }
+      };
+    }
   }
 
   if (keyPool.length === 0) {
@@ -597,7 +612,7 @@ export async function processTradeAnalyze(
       if (settled || hedgeStarted) return;
       hedgeStarted = true;
       pendingCount += 1;
-      callAnalyzeModel('gemini-4-hydrogen', ThinkingLevel.MINIMAL, Math.max(2500, budgetMs - 3000))
+      callAnalyzeModel('gemini-4-hydrogen', ThinkingLevel.MINIMAL, Math.max(2500, budgetMs - 2400))
         .then(finish)
         .catch((err) => {
           lastErr = err;
@@ -614,9 +629,9 @@ export async function processTradeAnalyze(
       finish({ status: mapped.status, body: { error: mapped.message } });
     }, budgetMs);
 
-    hedgeTimer = setTimeout(startHedge, Math.min(4800, Math.floor(budgetMs * 0.65)));
+    hedgeTimer = setTimeout(startHedge, Math.min(3500, Math.floor(budgetMs * 0.58)));
 
-    callAnalyzeModel('gemini-4-hydrogen', ThinkingLevel.LOW, Math.min(7200, budgetMs))
+    callAnalyzeModel('gemini-4-hydrogen', ThinkingLevel.LOW, Math.min(5800, budgetMs))
       .then(finish)
       .catch((err) => {
         lastErr = err;
@@ -638,7 +653,7 @@ export async function processTradeAnalyze(
   };
 
   const overallStart = Date.now();
-  const TOTAL_BUDGET_MS = 11000;
+  const TOTAL_BUDGET_MS = 8200;
   let lastResult: TradeAnalyzeResult = {
     status: 500,
     body: { error: 'Gemini analysis failed.' }
@@ -656,7 +671,7 @@ export async function processTradeAnalyze(
     if (remaining < 2400 && attempt > 0) break;
 
     const currentKey = candidatePool[attempt % candidatePool.length];
-    const perKeyBudget = Math.max(3200, Math.min(8200, remaining));
+    const perKeyBudget = Math.max(2800, Math.min(6800, remaining));
     const result = await runAnalyzeWithKey(currentKey, perKeyBudget);
     if (result.status === 200) {
       markKeySuccess(currentKey);
@@ -729,6 +744,11 @@ export default async function handler(req: VercelReqLike, res: VercelResLike): P
     parsedBody = req.body as TradeAnalyzeRequestBody;
   }
 
-  const result = await processTradeAnalyze(parsedBody);
-  res.status(result.status).json(result.body);
+  try {
+    const result = await processTradeAnalyze(parsedBody);
+    res.status(result.status).json(result.body);
+  } catch (err) {
+    const mapped = mapGeminiError(err);
+    res.status(mapped.status || 500).json({ error: mapped.message });
+  }
 }

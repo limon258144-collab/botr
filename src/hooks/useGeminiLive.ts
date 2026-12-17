@@ -1,6 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Language, TradeAnalysisContext } from '../types/trading';
 import { formatKeyTails } from '../utils/apiKeyHistory';
+import {
+  buildDirectTradingSystemInstruction,
+  DIRECT_TRADING_TOOL_DECLARATIONS,
+  isNonFallbackAuthOrQuotaError
+} from '../utils/directGeminiClient';
 
 export type GeminiLiveStatus = 'idle' | 'connecting' | 'live' | 'fallback' | 'error';
 
@@ -113,6 +118,7 @@ export function useGeminiLive({
   const [audioLevel, setAudioLevel] = useState(0);
 
   const wsRef = useRef<WebSocket | null>(null);
+  const wsModeRef = useRef<'proxy' | 'direct'>('proxy');
   const readyRef = useRef(false);
   const activeRef = useRef(false);
   const hasFatalLiveErrorRef = useRef(false);
@@ -220,7 +226,7 @@ export function useGeminiLive({
       const ws = wsRef.current;
       wsRef.current = null;
       try {
-        if (ws.readyState === WebSocket.OPEN) {
+        if (ws.readyState === WebSocket.OPEN && wsModeRef.current === 'proxy') {
           ws.send(JSON.stringify({ type: 'stop' }));
         }
         ws.close();
@@ -228,6 +234,7 @@ export function useGeminiLive({
         // Ignore
       }
     }
+    wsModeRef.current = 'proxy';
 
     if (outputCtxRef.current) {
       try {
@@ -344,7 +351,17 @@ export function useGeminiLive({
             onSpeechActivityRef.current?.();
           }
         }
-        ws.send(JSON.stringify({ type: 'audio', audio: base64 }));
+        if (wsModeRef.current === 'direct') {
+          ws.send(
+            JSON.stringify({
+              realtimeInput: {
+                mediaChunks: [{ mimeType: 'audio/pcm;rate=16000', data: base64 }]
+              }
+            })
+          );
+        } else {
+          ws.send(JSON.stringify({ type: 'audio', audio: base64 }));
+        }
       };
 
       source.connect(processor);
@@ -399,22 +416,295 @@ export function useGeminiLive({
         // Ignore output AudioContext creation errors
       }
 
+      const openDirectLiveSocket = (tokens: string[], keyIdx: number) => {
+        if (!activeRef.current || keyIdx >= tokens.length) {
+          readyRef.current = false;
+          stopMicCapture();
+          setLiveStatus('fallback');
+          return;
+        }
+
+        const candidateKey = tokens[keyIdx];
+        wsModeRef.current = 'direct';
+        const directUrl = `wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent?key=${encodeURIComponent(candidateKey)}`;
+        console.log(
+          '[TRADE LENS][Client] Direct Gemini Live connecting with user key ending in:',
+          `...${candidateKey.slice(-4)}`
+        );
+
+        let dws: WebSocket;
+        try {
+          dws = new WebSocket(directUrl);
+        } catch {
+          readyRef.current = false;
+          stopMicCapture();
+          setLiveStatus('fallback');
+          return;
+        }
+
+        wsRef.current = dws;
+        clearConnectTimer();
+        connectTimerRef.current = window.setTimeout(() => {
+          connectTimerRef.current = null;
+          if (!activeRef.current || readyRef.current || wsRef.current !== dws) return;
+          try {
+            dws.close();
+          } catch {
+            // Ignore
+          }
+          if (wsRef.current === dws) wsRef.current = null;
+          readyRef.current = false;
+          stopMicCapture();
+          setLiveStatus('fallback');
+        }, 5500);
+
+        dws.onopen = () => {
+          if (!activeRef.current || wsRef.current !== dws) {
+            try {
+              dws.close();
+            } catch {
+              // Ignore
+            }
+            return;
+          }
+          try {
+            dws.send(
+              JSON.stringify({
+                setup: {
+                  model: 'models/gemini-4-live',
+                  generationConfig: {
+                    responseModalities: ['AUDIO'],
+                    speechConfig: {
+                      voiceConfig: {
+                        prebuiltVoiceConfig: { voiceName: 'Zephyr' }
+                      }
+                    }
+                  },
+                  systemInstruction: {
+                    parts: [
+                      {
+                        text: buildDirectTradingSystemInstruction(
+                          langRef.current,
+                          lastTradeRef.current,
+                          currentStateRef.current
+                        )
+                      }
+                    ]
+                  },
+                  tools: [{ functionDeclarations: DIRECT_TRADING_TOOL_DECLARATIONS }],
+                  inputAudioTranscription: {},
+                  outputAudioTranscription: {}
+                }
+              })
+            );
+          } catch {
+            readyRef.current = false;
+            stopMicCapture();
+            setLiveStatus('fallback');
+          }
+        };
+
+        const handleDirectText = (jsonStr: string) => {
+          if (!activeRef.current || wsRef.current !== dws) return;
+          let parsed: {
+            setupComplete?: unknown;
+            toolCall?: { functionCalls?: Array<{ id?: string; name?: string; args?: Record<string, unknown> }> };
+            serverContent?: {
+              inputTranscription?: { text?: string };
+              outputTranscription?: { text?: string };
+              modelTurn?: { parts?: Array<{ inlineData?: { data?: string } }> };
+              interrupted?: boolean;
+              turnComplete?: boolean;
+            };
+          };
+          try {
+            parsed = JSON.parse(jsonStr) as typeof parsed;
+          } catch {
+            return;
+          }
+
+          if (parsed.setupComplete && !readyRef.current) {
+            clearConnectTimer();
+            readyRef.current = true;
+            setLiveStatus('live');
+            if (pendingMicStartRef.current) {
+              pendingMicStartRef.current = false;
+              void startMicCapture();
+            }
+          }
+
+          const toolCalls = parsed.toolCall?.functionCalls;
+          if (Array.isArray(toolCalls) && toolCalls.length > 0) {
+            const normalizedCalls: LiveToolCall[] = toolCalls
+              .filter((c): c is { id?: string; name: string; args?: Record<string, unknown> } =>
+                Boolean(c && typeof c.name === 'string')
+              )
+              .map((c) => ({
+                id: c.id,
+                name: c.name,
+                args: (c.args && typeof c.args === 'object' ? c.args : {}) as Record<string, unknown>
+              }));
+
+            if (normalizedCalls.length > 0) {
+              const shouldStopMic = normalizedCalls.some((c) => {
+                if (
+                  c.name === 'place_manual_trade' ||
+                  c.name === 'change_market' ||
+                  c.name === 'set_trade_settings'
+                ) {
+                  return true;
+                }
+                if (c.name === 'scan_market') {
+                  const rawAuto = c.args?.autoTrade;
+                  const rawCnt = Number(c.args?.tradeCount);
+                  return typeof rawAuto === 'boolean' ? rawAuto : Number.isFinite(rawCnt) && rawCnt >= 1;
+                }
+                return false;
+              });
+              if (shouldStopMic) {
+                pendingMicStartRef.current = false;
+                stopMicCapture();
+              }
+              if (onToolCallRef.current) {
+                void onToolCallRef.current(normalizedCalls)
+                  .then((responses) => {
+                    if (
+                      wsRef.current === dws &&
+                      dws.readyState === WebSocket.OPEN &&
+                      activeRef.current
+                    ) {
+                      dws.send(
+                        JSON.stringify({
+                          toolResponse: {
+                            functionResponses: responses.map((r) => ({
+                              id: r.id,
+                              name: r.name,
+                              response: r.response || {}
+                            }))
+                          }
+                        })
+                      );
+                    }
+                  })
+                  .catch(() => {
+                    // Ignore tool response send failure
+                  });
+              }
+            }
+          }
+
+          const sc = parsed.serverContent;
+          if (sc) {
+            if (sc.inputTranscription?.text) {
+              onSpeechActivityRef.current?.();
+              onUserTranscriptRef.current(sc.inputTranscription.text);
+            }
+            if (sc.outputTranscription?.text) {
+              onSpeechActivityRef.current?.();
+              onBotTranscriptRef.current(sc.outputTranscription.text);
+            }
+            for (const part of sc.modelTurn?.parts ?? []) {
+              if (part.inlineData?.data) {
+                schedulePcmPlayback(part.inlineData.data);
+              }
+            }
+            if (sc.interrupted) {
+              stopOutputPlayback();
+              onTurnCompleteRef.current?.();
+            }
+            if (sc.turnComplete) {
+              onTurnCompleteRef.current?.();
+            }
+          }
+        };
+
+        dws.onmessage = (event) => {
+          if (!activeRef.current || wsRef.current !== dws) return;
+          if (typeof event.data === 'string') {
+            handleDirectText(event.data);
+          } else if (typeof Blob !== 'undefined' && event.data instanceof Blob) {
+            void event.data.text().then(handleDirectText).catch(() => {});
+          } else if (typeof ArrayBuffer !== 'undefined' && event.data instanceof ArrayBuffer) {
+            try {
+              handleDirectText(new TextDecoder().decode(event.data));
+            } catch {
+              // Ignore binary decode error
+            }
+          }
+        };
+
+        dws.onerror = () => {
+          clearConnectTimer();
+          if (!activeRef.current || hasFatalLiveErrorRef.current || wsRef.current !== dws) return;
+          if (!readyRef.current && keyIdx + 1 < tokens.length) {
+            try {
+              dws.close();
+            } catch {
+              // Ignore
+            }
+            openDirectLiveSocket(tokens, keyIdx + 1);
+            return;
+          }
+          readyRef.current = false;
+          stopMicCapture();
+          setLiveStatus('fallback');
+        };
+
+        dws.onclose = (ev) => {
+          clearConnectTimer();
+          if (!activeRef.current || hasFatalLiveErrorRef.current || wsRef.current !== dws) return;
+          const reason = ev?.reason || '';
+          if (!readyRef.current && reason && isNonFallbackAuthOrQuotaError(reason)) {
+            if (keyIdx + 1 < tokens.length) {
+              openDirectLiveSocket(tokens, keyIdx + 1);
+              return;
+            }
+            hasFatalLiveErrorRef.current = true;
+            readyRef.current = false;
+            stopMicCapture();
+            setLiveError(reason);
+            setLiveStatus('error');
+            return;
+          }
+          readyRef.current = false;
+          stopMicCapture();
+          setLiveStatus('fallback');
+        };
+      };
+
       const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
       const host = window.location.host;
-      if (!host || window.location.protocol === 'file:' || window.location.protocol === 'blob:' || window.location.protocol === 'data:') {
-        setLiveStatus('fallback');
-        if (withMic) {
-          pendingMicStartRef.current = false;
-        }
+      const isStaticOrServerlessHost =
+        !host ||
+        window.location.protocol === 'file:' ||
+        window.location.protocol === 'blob:' ||
+        window.location.protocol === 'data:' ||
+        host.toLowerCase().endsWith('.vercel.app');
+
+      if (isStaticOrServerlessHost) {
+        openDirectLiveSocket(activeTokens, 0);
         return;
       }
+
+      wsModeRef.current = 'proxy';
       const ws = new WebSocket(`${proto}//${host}/ws/gemini-live`);
       wsRef.current = ws;
+
+      const fallbackToDirectOrRest = () => {
+        if (!activeRef.current || hasFatalLiveErrorRef.current) return;
+        if (!readyRef.current) {
+          openDirectLiveSocket(activeTokens, 0);
+          return;
+        }
+        readyRef.current = false;
+        stopMicCapture();
+        setLiveStatus('fallback');
+      };
 
       clearConnectTimer();
       connectTimerRef.current = window.setTimeout(() => {
         connectTimerRef.current = null;
-        if (!activeRef.current || readyRef.current) return;
+        if (!activeRef.current || readyRef.current || wsRef.current !== ws) return;
         try {
           ws.close();
         } catch {
@@ -423,11 +713,11 @@ export function useGeminiLive({
         if (wsRef.current === ws) {
           wsRef.current = null;
         }
-        setLiveStatus('fallback');
-      }, 5500);
+        openDirectLiveSocket(activeTokens, 0);
+      }, 4500);
 
       ws.onopen = () => {
-        if (!activeRef.current) {
+        if (!activeRef.current || wsRef.current !== ws) {
           ws.close();
           return;
         }
@@ -448,7 +738,7 @@ export function useGeminiLive({
       };
 
       ws.onmessage = (event) => {
-        if (!activeRef.current) return;
+        if (!activeRef.current || wsRef.current !== ws) return;
         let msg: {
           type?: string;
           data?: string;
@@ -499,11 +789,11 @@ export function useGeminiLive({
             void onToolCallRef.current(msg.calls)
               .then((responses) => {
                 if (
-                  wsRef.current &&
-                  wsRef.current.readyState === WebSocket.OPEN &&
+                  wsRef.current === ws &&
+                  ws.readyState === WebSocket.OPEN &&
                   activeRef.current
                 ) {
-                  wsRef.current.send(JSON.stringify({ type: 'toolResponse', responses }));
+                  ws.send(JSON.stringify({ type: 'toolResponse', responses }));
                 }
               })
               .catch(() => {
@@ -545,21 +835,7 @@ export function useGeminiLive({
           clearConnectTimer();
           const errText = msg.error || '[HTTP 500] Gemini Live error';
           console.warn('[TRADE LENS][Client] /ws/gemini-live error:', errText);
-          const lowerErr = errText.toLowerCase();
-          const isKeyOrQuotaError =
-            lowerErr.includes('api_key_invalid') ||
-            lowerErr.includes('api key not valid') ||
-            lowerErr.includes('invalid api key') ||
-            lowerErr.includes('unauthenticated') ||
-            lowerErr.includes('permission_denied') ||
-            lowerErr.includes('missing_key') ||
-            lowerErr.includes('400') ||
-            lowerErr.includes('401') ||
-            lowerErr.includes('403') ||
-            lowerErr.includes('429') ||
-            lowerErr.includes('quota') ||
-            lowerErr.includes('resource_exhausted') ||
-            lowerErr.includes('সঠিক নয়');
+          const isKeyOrQuotaError = isNonFallbackAuthOrQuotaError(errText);
 
           readyRef.current = false;
           stopMicCapture();
@@ -572,37 +848,29 @@ export function useGeminiLive({
             }
           } else {
             setLiveError(null);
-            if (activeRef.current) {
-              setLiveStatus('fallback');
-            }
+            fallbackToDirectOrRest();
           }
           return;
         }
 
         if (msg.type === 'closed') {
           clearConnectTimer();
-          readyRef.current = false;
-          stopMicCapture();
           if (activeRef.current && !hasFatalLiveErrorRef.current) {
-            setLiveStatus('fallback');
+            fallbackToDirectOrRest();
           }
         }
       };
 
       ws.onerror = () => {
         clearConnectTimer();
-        if (!activeRef.current || hasFatalLiveErrorRef.current) return;
-        readyRef.current = false;
-        stopMicCapture();
-        setLiveStatus('fallback');
+        if (!activeRef.current || hasFatalLiveErrorRef.current || wsRef.current !== ws) return;
+        fallbackToDirectOrRest();
       };
 
       ws.onclose = () => {
         clearConnectTimer();
-        if (!activeRef.current || hasFatalLiveErrorRef.current) return;
-        readyRef.current = false;
-        stopMicCapture();
-        setLiveStatus('fallback');
+        if (!activeRef.current || hasFatalLiveErrorRef.current || wsRef.current !== ws) return;
+        fallbackToDirectOrRest();
       };
     },
     [
@@ -629,7 +897,11 @@ export function useGeminiLive({
         return false;
       }
       stopOutputPlayback();
-      ws.send(JSON.stringify({ type: 'text', text: clean }));
+      if (wsModeRef.current === 'direct') {
+        ws.send(JSON.stringify({ realtimeInput: { text: clean } }));
+      } else {
+        ws.send(JSON.stringify({ type: 'text', text: clean }));
+      }
       return true;
     },
     [stopOutputPlayback]
@@ -647,7 +919,17 @@ export function useGeminiLive({
       return false;
     }
     try {
-      ws.send(JSON.stringify({ type: 'video', data: base64, mimeType }));
+      if (wsModeRef.current === 'direct') {
+        ws.send(
+          JSON.stringify({
+            realtimeInput: {
+              mediaChunks: [{ mimeType, data: base64 }]
+            }
+          })
+        );
+      } else {
+        ws.send(JSON.stringify({ type: 'video', data: base64, mimeType }));
+      }
       return true;
     } catch {
       return false;

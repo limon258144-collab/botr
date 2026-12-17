@@ -1129,7 +1129,7 @@ export function generateStandaloneBotCode(
       var imageBase64 = '';
       if (includeImage && (hasVisual || drewAny)) {
         try {
-          var dataUrl = off.toDataURL('image/jpeg', 0.78);
+          var dataUrl = off.toDataURL('image/jpeg', 0.72);
           var commaIdx = dataUrl.indexOf(',');
           imageBase64 = commaIdx !== -1 ? dataUrl.slice(commaIdx + 1) : '';
           if (imageBase64.length > 260000) {
@@ -1273,7 +1273,7 @@ export function generateStandaloneBotCode(
               screenShareCtx.fillStyle = '#0c1324';
               screenShareCtx.fillRect(0, 0, cw, ch);
               screenShareCtx.drawImage(im, 0, 0, cw, ch);
-              var du = screenShareCanvas.toDataURL('image/jpeg', 0.78);
+              var du = screenShareCanvas.toDataURL('image/jpeg', 0.72);
               var ci = du.indexOf(',');
               if (ci !== -1) {
                 cachedDomScreenFrame = { base64: du.slice(ci + 1), mimeType: 'image/jpeg' };
@@ -1310,7 +1310,7 @@ export function generateStandaloneBotCode(
       if (screenShareCanvas.width !== outW) screenShareCanvas.width = outW;
       if (screenShareCanvas.height !== outH) screenShareCanvas.height = outH;
       screenShareCtx.drawImage(screenShareVideo, 0, 0, outW, outH);
-      var dataUrl = screenShareCanvas.toDataURL('image/jpeg', 0.78);
+      var dataUrl = screenShareCanvas.toDataURL('image/jpeg', 0.72);
       var cIdx = dataUrl.indexOf(',');
       if (cIdx === -1) return null;
       return { base64: dataUrl.slice(cIdx + 1), mimeType: 'image/jpeg' };
@@ -1451,7 +1451,7 @@ export function generateStandaloneBotCode(
             ctx.fillStyle = '#0c1324';
             ctx.fillRect(0, 0, w, h);
             ctx.drawImage(img, 0, 0, w, h);
-            var url = cv.toDataURL('image/jpeg', 0.78);
+            var url = cv.toDataURL('image/jpeg', 0.72);
             var cIdx = url.indexOf(',');
             if (cIdx !== -1) {
               baseSnap.imageBase64 = url.slice(cIdx + 1);
@@ -2367,6 +2367,10 @@ export function generateStandaloneBotCode(
   function normalizeWidgetError(raw, fallbackMsg) {
     var msg = (raw || '').toString().trim();
     if (!msg) return fallbackMsg;
+    if (/<(?:!doctype|html|head|body)\\b/i.test(msg)) {
+      var stM = /\\b(400|401|403|404|405|413|429|500|502|503|504)\\b/.exec(msg);
+      return '[HTTP ' + (stM ? stM[1] : '500') + '] সার্ভার সাময়িকভাবে ব্যস্ত আছে — আবার চেষ্টা করুন।';
+    }
     if (/^\\[(?:HTTP|NETWORK_ERROR|CLIENT_ERROR|TIMEOUT)/i.test(msg)) {
       return msg.length > 240 ? msg.slice(0, 237) + '...' : msg;
     }

@@ -57,7 +57,7 @@ export function useScreenShare() {
             ctx.fillStyle = '#0c1324';
             ctx.fillRect(0, 0, canvas.width, canvas.height);
             ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
-            const dataUrl = canvas.toDataURL('image/jpeg', 0.8);
+            const dataUrl = canvas.toDataURL('image/jpeg', 0.74);
             const idx = dataUrl.indexOf(',');
             resolve(
               idx !== -1 ? { base64: dataUrl.slice(idx + 1), mimeType: 'image/jpeg' } : null
@@ -209,7 +209,7 @@ export function useScreenShare() {
     }
 
     try {
-      const maxWidth = 960;
+      const maxWidth = 768;
       const scale = Math.min(1, maxWidth / video.videoWidth);
       const outW = Math.max(320, Math.round(video.videoWidth * scale));
       const outH = Math.max(180, Math.round(video.videoHeight * scale));
@@ -225,7 +225,7 @@ export function useScreenShare() {
       if (!ctx) return null;
 
       ctx.drawImage(video, 0, 0, outW, outH);
-      const dataUrl = canvas.toDataURL('image/jpeg', 0.8);
+      const dataUrl = canvas.toDataURL('image/jpeg', 0.7);
       const idx = dataUrl.indexOf(',');
       if (idx === -1) return null;
       return { base64: dataUrl.slice(idx + 1), mimeType: 'image/jpeg' };

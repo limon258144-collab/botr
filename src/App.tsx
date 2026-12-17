@@ -23,6 +23,12 @@ import {
 } from './types/trading';
 import { fetchTradeLensApi } from './utils/apiFallback';
 import {
+  analyzeMarketDirect,
+  isNonFallbackAuthOrQuotaError,
+  tradingTalkDirect,
+  verifyGeminiKeysDirect
+} from './utils/directGeminiClient';
+import {
   clearScopedApiKeyStorage,
   formatClientErrorMessage,
   formatKeyTails,
@@ -156,7 +162,7 @@ async function captureTerminalChartScreenshot(): Promise<{
           ctx.fillStyle = '#0c1324';
           ctx.fillRect(0, 0, canvas.width, canvas.height);
           ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
-          const dataUrl = canvas.toDataURL('image/jpeg', 0.86);
+          const dataUrl = canvas.toDataURL('image/jpeg', 0.74);
           const idx = dataUrl.indexOf(',');
           resolve(
             idx !== -1 ? { base64: dataUrl.slice(idx + 1), mimeType: 'image/jpeg' } : null
@@ -933,18 +939,30 @@ export default function App() {
           '[TRADE LENS][Client] /api/trade-analyze (verify) calling Gemini with user key ending in:',
           formatKeyTails(trimmed)
         );
-        const res = await fetchTradeLensApi('/api/trade-analyze', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ mode: 'verify', apiKey: trimmed, apiKeys: uniqueTokens })
-        });
-        const data = (await res.json().catch(() => ({}))) as {
-          ok?: boolean;
-          error?: string;
-        };
+        try {
+          const res = await fetchTradeLensApi('/api/trade-analyze', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ mode: 'verify', apiKey: trimmed, apiKeys: uniqueTokens })
+          });
+          const data = (await res.json().catch(() => ({}))) as {
+            ok?: boolean;
+            error?: string;
+          };
 
-        if (!res.ok || !data.ok) {
-          throw new Error(data.error || `[HTTP ${res.status}] Gemini API Key verification failed.`);
+          if (!res.ok || !data.ok) {
+            const errMsg = data.error || `[HTTP ${res.status}] Gemini API Key verification failed.`;
+            if (res.status >= 400 && res.status < 500 && isNonFallbackAuthOrQuotaError(errMsg)) {
+              throw new Error(errMsg);
+            }
+            throw new Error(errMsg);
+          }
+        } catch (serverErr) {
+          const serverMsg = serverErr instanceof Error ? serverErr.message : String(serverErr);
+          if (isNonFallbackAuthOrQuotaError(serverMsg)) {
+            throw serverErr;
+          }
+          await verifyGeminiKeysDirect(trimmed);
         }
 
         const prevClearedAt = loadActiveApiKeyClearedAt(session?.passKey);
@@ -1279,8 +1297,8 @@ export default function App() {
                 res.status === 502 ||
                 res.status === 503 ||
                 res.status === 504;
-              if (isTransientHttp && attempt < 2) {
-                const waitMs = (attempt === 0 ? 650 : 1350) + Math.floor(Math.random() * 250);
+              if (isTransientHttp && attempt < 1) {
+                const waitMs = 550 + Math.floor(Math.random() * 200);
                 await new Promise((r) => window.setTimeout(r, waitMs));
                 return fetchSignal(attempt + 1);
               }
@@ -1289,8 +1307,8 @@ export default function App() {
             return data.signal;
           } catch (err) {
             const m = err instanceof Error ? err.message : String(err);
-            if (attempt < 2 && /failed to fetch|network|load failed/i.test(m)) {
-              const waitMs = (attempt === 0 ? 650 : 1350) + Math.floor(Math.random() * 250);
+            if (attempt < 1 && /failed to fetch|network|load failed/i.test(m)) {
+              const waitMs = 550 + Math.floor(Math.random() * 200);
               await new Promise((r) => window.setTimeout(r, waitMs));
               return fetchSignal(attempt + 1);
             }
@@ -1298,7 +1316,33 @@ export default function App() {
           }
         };
 
-        const aiSignal = await fetchSignal(0);
+        const aiSignal = await fetchSignal(0).catch(async (serverErr) => {
+          const msg = serverErr instanceof Error ? serverErr.message : String(serverErr);
+          if (isNonFallbackAuthOrQuotaError(msg)) {
+            throw serverErr;
+          }
+          console.warn('[TRADE LENS][Client] /api/trade-analyze fallback to direct Gemini:', msg);
+          return analyzeMarketDirect({
+            apiKey: snap.confirmedApiKey,
+            lang: langSnapshot,
+            asset: assetSnapshot,
+            timeframe: tfSnapshot,
+            tradeCount: count,
+            ...(isExternalScreenShare
+              ? { sourceType: 'screen_share' }
+              : {
+                  entryPrice: priceSnapshot,
+                  candles: candlesSnapshot,
+                  sourceType: 'chart'
+                }),
+            ...(chartSnap
+              ? {
+                  chartImageBase64: chartSnap.base64,
+                  chartImageMimeType: chartSnap.mimeType
+                }
+              : {})
+          });
+        });
         const direction: SignalDirection = aiSignal.direction === 'DOWN' ? 'DOWN' : 'UP';
         const tradable = true;
         const riskStatus: 'SAFE' | 'RISKY' = 'SAFE';
@@ -1831,8 +1875,8 @@ export default function App() {
                 res.status === 502 ||
                 res.status === 503 ||
                 res.status === 504;
-              if (isTransientHttp && attempt < 2) {
-                const waitMs = (attempt === 0 ? 650 : 1350) + Math.floor(Math.random() * 250);
+              if (isTransientHttp && attempt < 1) {
+                const waitMs = 550 + Math.floor(Math.random() * 200);
                 await new Promise((r) => window.setTimeout(r, waitMs));
                 return fetchTalk(attempt + 1);
               }
@@ -1841,8 +1885,8 @@ export default function App() {
             return data;
           } catch (err) {
             const m = err instanceof Error ? err.message : String(err);
-            if (attempt < 2 && /failed to fetch|network|load failed/i.test(m)) {
-              const waitMs = (attempt === 0 ? 650 : 1350) + Math.floor(Math.random() * 250);
+            if (attempt < 1 && /failed to fetch|network|load failed/i.test(m)) {
+              const waitMs = 550 + Math.floor(Math.random() * 200);
               await new Promise((r) => window.setTimeout(r, waitMs));
               return fetchTalk(attempt + 1);
             }
@@ -1850,7 +1894,29 @@ export default function App() {
           }
         };
 
-        const data = await fetchTalk(0);
+        const data = await fetchTalk(0).catch(async (serverErr) => {
+          const msg = serverErr instanceof Error ? serverErr.message : String(serverErr);
+          if (isNonFallbackAuthOrQuotaError(msg)) {
+            throw serverErr;
+          }
+          console.warn('[TRADE LENS][Client] /api/trading-talk fallback to direct Gemini:', msg);
+          return tradingTalkDirect({
+            message: clean,
+            apiKey: confirmedApiKey,
+            lang,
+            lastTrade: lastTradeContext,
+            currentState: {
+              asset: selectedAsset,
+              price: latestPriceRef.current,
+              timeframe: selectedTimeframe || '5s',
+              tradeCount: selectedTradeCount || 1,
+              autoTrade,
+              tradeAmount,
+              candleSummary: buildLiveChartSummary(latestCandlesRef.current, latestPriceRef.current)
+            },
+            history: recentHistory
+          });
+        });
 
         let summaryReply = (data.reply || '').trim();
         const didActionCommand = data.toolCalls ? shouldToolCallsAutoMute(data.toolCalls) : false;
@@ -2014,8 +2080,8 @@ export default function App() {
                 res.status === 502 ||
                 res.status === 503 ||
                 res.status === 504;
-              if (isTransientHttp && attempt < 2) {
-                const waitMs = (attempt === 0 ? 650 : 1350) + Math.floor(Math.random() * 250);
+              if (isTransientHttp && attempt < 1) {
+                const waitMs = 550 + Math.floor(Math.random() * 200);
                 await new Promise((r) => window.setTimeout(r, waitMs));
                 return fetchAudioTalk(attempt + 1);
               }
@@ -2024,8 +2090,8 @@ export default function App() {
             return data;
           } catch (err) {
             const m = err instanceof Error ? err.message : String(err);
-            if (attempt < 2 && /failed to fetch|network|load failed/i.test(m)) {
-              const waitMs = (attempt === 0 ? 650 : 1350) + Math.floor(Math.random() * 250);
+            if (attempt < 1 && /failed to fetch|network|load failed/i.test(m)) {
+              const waitMs = 550 + Math.floor(Math.random() * 200);
               await new Promise((r) => window.setTimeout(r, waitMs));
               return fetchAudioTalk(attempt + 1);
             }
@@ -2033,7 +2099,33 @@ export default function App() {
           }
         };
 
-        const data = await fetchAudioTalk(0);
+        const data = await fetchAudioTalk(0).catch(async (serverErr) => {
+          const msg = serverErr instanceof Error ? serverErr.message : String(serverErr);
+          if (isNonFallbackAuthOrQuotaError(msg)) {
+            throw serverErr;
+          }
+          console.warn('[TRADE LENS][Client] /api/trading-talk (audio) fallback to direct Gemini:', msg);
+          return tradingTalkDirect({
+            audioBase64: cleanB64,
+            audioMimeType: mimeType || 'audio/webm',
+            apiKey: confirmedApiKey,
+            lang,
+            lastTrade: lastTradeContext,
+            currentState: {
+              asset: selectedAsset,
+              price: latestPriceRef.current,
+              timeframe: selectedTimeframe || '5s',
+              tradeCount: selectedTradeCount || 1,
+              autoTrade,
+              tradeAmount,
+              candleSummary: buildLiveChartSummary(
+                latestCandlesRef.current,
+                latestPriceRef.current
+              )
+            },
+            history: recentHistory
+          });
+        });
         const transcript = (data.transcript || '').trim();
 
         if (transcript) {

@@ -175,14 +175,15 @@ export const ExportBotView: React.FC<ExportBotViewProps> = ({ lang, passKeys }) 
       return buildFallbackXorWrapper(rawJsCode);
     };
 
-    void Promise.all([requestProtected(false), requestProtected(true)]).then(
-      ([heavyOut, bmOut]) => {
-        if (cancelled || seq !== requestSeqRef.current) return;
-        setProtectedJsCode(heavyOut);
-        setProtectedBmJsCode(bmOut);
-        setIsObfuscating(false);
-      }
-    );
+    void (async () => {
+      const heavyOut = await requestProtected(false);
+      if (cancelled || seq !== requestSeqRef.current) return;
+      const bmOut = await requestProtected(true);
+      if (cancelled || seq !== requestSeqRef.current) return;
+      setProtectedJsCode(heavyOut);
+      setProtectedBmJsCode(bmOut);
+      setIsObfuscating(false);
+    })();
 
     return () => {
       cancelled = true;

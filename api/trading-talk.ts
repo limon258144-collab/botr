@@ -254,6 +254,9 @@ export async function processTradingTalk(
     };
   }
 
+  const overallStart = Date.now();
+  const TOTAL_BUDGET_MS = 8200;
+
   let message = rawMessage;
   let transcribedText = '';
 
@@ -263,12 +266,13 @@ export async function processTradingTalk(
     const transcribeModels = ['gemini-3.5-transcribe', 'gemini-3.5-flash-lite', 'gemini-4-hydrogen'];
     let lastTranscribeErr: unknown = null;
     let transcribedOk = false;
-    const trStart = Date.now();
 
     for (let trAttempt = 0; trAttempt < Math.max(3, orderedTranscribeKeys.length * 2); trAttempt++) {
       const candKeys = orderedTranscribeKeys.filter((k) => !badTranscribeKeys.has(k));
       if (candKeys.length === 0) break;
-      if (trAttempt > 0 && Date.now() - trStart > 4800) break;
+      const elapsedSoFar = Date.now() - overallStart;
+      if (trAttempt > 0 && elapsedSoFar > 4000) break;
+      const trTimeout = Math.max(2200, Math.min(3600, TOTAL_BUDGET_MS - elapsedSoFar - 2200));
 
       const activeKey = candKeys[trAttempt % candKeys.length];
       const modelToUse = transcribeModels[Math.min(trAttempt, transcribeModels.length - 1)];
@@ -304,7 +308,7 @@ export async function processTradingTalk(
             }
           ],
           config: {
-            abortSignal: AbortSignal.timeout(4600),
+            abortSignal: AbortSignal.timeout(trTimeout),
             temperature: 0,
             maxOutputTokens: 240
           }
@@ -506,12 +510,12 @@ export async function processTradingTalk(
     };
 
     deadlineTimer = setTimeout(() => {
-      finish(mapTalkError(lastErr || new Error('Request timeout after 8.2s')).res);
+      finish(mapTalkError(lastErr || new Error('Request timeout')).res);
     }, budgetMs);
 
     hedgeTimer = setTimeout(startHedge, Math.min(1100, Math.floor(budgetMs * 0.32)));
 
-    callTalkModel('gemini-3.5-flash-lite', false, Math.min(4800, budgetMs))
+    callTalkModel('gemini-3.5-flash-lite', false, Math.min(4400, budgetMs))
       .then(finish)
       .catch((err) => {
         lastErr = err;
@@ -532,8 +536,6 @@ export async function processTradingTalk(
   });
   };
 
-  const overallStart = Date.now();
-  const TOTAL_BUDGET_MS = 8700;
   let lastResult: TradingTalkResult = {
     status: 500,
     body: { error: 'Gemini সংযোগে সমস্যা হয়েছে — আবার বলুন।' }
@@ -548,10 +550,10 @@ export async function processTradingTalk(
 
     const elapsed = Date.now() - overallStart;
     const remaining = TOTAL_BUDGET_MS - elapsed;
-    if (remaining < 1800 && attempt > 0) break;
+    if (remaining < 1600 && attempt > 0) break;
 
     const currentKey = candidatePool[attempt % candidatePool.length];
-    const perKeyBudget = Math.max(2200, Math.min(5400, remaining));
+    const perKeyBudget = Math.max(2000, Math.min(5200, remaining));
     const result = await runTalkWithKey(currentKey, perKeyBudget);
     if (result.status === 200) {
       markKeySuccess(currentKey);
@@ -622,6 +624,11 @@ export default async function handler(req: VercelReqLike, res: VercelResLike): P
     parsedBody = req.body as TradingTalkRequestBody;
   }
 
-  const result = await processTradingTalk(parsedBody);
-  res.status(result.status).json(result.body);
+  try {
+    const result = await processTradingTalk(parsedBody);
+    res.status(result.status).json(result.body);
+  } catch (err) {
+    const parsed = extractGeminiErrorInfo(err);
+    res.status(parsed.httpStatus || 500).json({ error: parsed.formattedError });
+  }
 }

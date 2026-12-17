@@ -74,17 +74,21 @@ function getProtectedWidgetBundle(): string | null {
   ];
 
   for (const filePath of candidates) {
-    if (!fs.existsSync(filePath)) continue;
-    const stat = fs.statSync(filePath);
-    const cacheKey = `${filePath}:${stat.mtimeMs}:${stat.size}`;
-    if (cachedFileSourceKey === cacheKey && cachedProtectedScript) {
-      return cachedProtectedScript;
+    try {
+      if (!fs.existsSync(filePath)) continue;
+      const stat = fs.statSync(filePath);
+      const cacheKey = `${filePath}:${stat.mtimeMs}:${stat.size}`;
+      if (cachedFileSourceKey === cacheKey && cachedProtectedScript) {
+        return cachedProtectedScript;
+      }
+      const raw = fs.readFileSync(filePath, 'utf8');
+      const protectedJs = obfuscateBotCode(raw, false);
+      cachedFileSourceKey = cacheKey;
+      cachedProtectedScript = protectedJs;
+      return protectedJs;
+    } catch (err) {
+      console.warn('[TRADE LENS][bot-script] Runtime obfuscation fallback:', err instanceof Error ? err.message : err);
     }
-    const raw = fs.readFileSync(filePath, 'utf8');
-    const protectedJs = obfuscateBotCode(raw, false);
-    cachedFileSourceKey = cacheKey;
-    cachedProtectedScript = protectedJs;
-    return protectedJs;
   }
 
   return PROTECTED_BOT_BUNDLE || null;
@@ -148,15 +152,20 @@ export function handleServeProtectedBotScript(req: ReqLike, res: ResLike): void 
     return;
   }
 
-  const protectedBundle = getProtectedWidgetBundle();
-  if (!protectedBundle) {
-    res.status(404).json({ error: 'Bot bundle not found.' });
-    return;
-  }
+  try {
+    const protectedBundle = getProtectedWidgetBundle();
+    if (!protectedBundle) {
+      res.status(404).json({ error: 'Bot bundle not found.' });
+      return;
+    }
 
-  res.setHeader('Content-Type', 'application/javascript; charset=utf-8');
-  res.setHeader('Cache-Control', 'no-cache, max-age=0, must-revalidate');
-  sendTextOrHtml(res, 200, protectedBundle);
+    res.setHeader('Content-Type', 'application/javascript; charset=utf-8');
+    res.setHeader('Cache-Control', 'no-cache, max-age=0, must-revalidate');
+    sendTextOrHtml(res, 200, protectedBundle);
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : 'Failed to serve protected bot bundle.';
+    res.status(500).json({ error: msg });
+  }
 }
 
 export default async function handler(req: ReqLike, res: ResLike): Promise<void> {
@@ -196,7 +205,7 @@ export default async function handler(req: ReqLike, res: ResLike): Promise<void>
     res.status(400).json({ error: 'Bot code is required.' });
     return;
   }
-  if (code.length > 350_000) {
+  if (code.length > 500_000) {
     res.status(413).json({ error: 'Bot source exceeds size limit.' });
     return;
   }
