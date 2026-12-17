@@ -400,7 +400,15 @@ export function useGeminiLive({
       }
 
       const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-      const ws = new WebSocket(`${proto}//${window.location.host}/ws/gemini-live`);
+      const host = window.location.host;
+      if (!host || window.location.protocol === 'file:' || window.location.protocol === 'blob:' || window.location.protocol === 'data:') {
+        setLiveStatus('fallback');
+        if (withMic) {
+          pendingMicStartRef.current = false;
+        }
+        return;
+      }
+      const ws = new WebSocket(`${proto}//${host}/ws/gemini-live`);
       wsRef.current = ws;
 
       clearConnectTimer();
@@ -627,6 +635,25 @@ export function useGeminiLive({
     [stopOutputPlayback]
   );
 
+  const sendVideoFrame = useCallback((base64: string, mimeType = 'image/jpeg'): boolean => {
+    const ws = wsRef.current;
+    if (
+      !base64 ||
+      !activeRef.current ||
+      !readyRef.current ||
+      !ws ||
+      ws.readyState !== WebSocket.OPEN
+    ) {
+      return false;
+    }
+    try {
+      ws.send(JSON.stringify({ type: 'video', data: base64, mimeType }));
+      return true;
+    } catch {
+      return false;
+    }
+  }, []);
+
   const requestMicOn = useCallback(() => {
     if (!activeRef.current) return;
     if (readyRef.current) {
@@ -664,6 +691,7 @@ export function useGeminiLive({
     stopMicCapture,
     requestMicOn,
     toggleMic,
-    sendLiveText
+    sendLiveText,
+    sendVideoFrame
   };
 }

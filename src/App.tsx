@@ -21,6 +21,7 @@ import {
   TradeCount,
   TradeExecutionRecord
 } from './types/trading';
+import { fetchTradeLensApi } from './utils/apiFallback';
 import {
   clearScopedApiKeyStorage,
   formatClientErrorMessage,
@@ -87,6 +88,7 @@ import {
   LiveToolResponseItem,
   useGeminiLive
 } from './hooks/useGeminiLive';
+import { useScreenShare } from './hooks/useScreenShare';
 
 type ActiveTab = 'terminal' | 'admin' | 'export';
 
@@ -331,6 +333,15 @@ export default function App() {
   const chatMessagesRef = useRef<BotChatMessage[]>(chatMessages);
   chatMessagesRef.current = chatMessages;
   const [lastAutoClickedAction, setLastAutoClickedAction] = useState<SignalDirection | null>(null);
+  const {
+    screenSharing,
+    screenError,
+    startScreenShare,
+    stopScreenShare,
+    captureScreenFrame
+  } = useScreenShare();
+  const captureScreenFrameRef = useRef(captureScreenFrame);
+  captureScreenFrameRef.current = captureScreenFrame;
 
   // Simulated Market Terminal State
   const [selectedAsset, setSelectedAsset] = useState('EUR/USD (OTC)');
@@ -919,7 +930,7 @@ export default function App() {
           '[TRADE LENS][Client] /api/trade-analyze (verify) calling Gemini with user key ending in:',
           formatKeyTails(trimmed)
         );
-        const res = await fetch('/api/trade-analyze', {
+        const res = await fetchTradeLensApi('/api/trade-analyze', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ mode: 'verify', apiKey: trimmed, apiKeys: uniqueTokens })
@@ -1031,6 +1042,24 @@ export default function App() {
       }
     }
   });
+
+  const sendLiveVideoFrameRef = useRef(geminiLive.sendVideoFrame);
+  sendLiveVideoFrameRef.current = geminiLive.sendVideoFrame;
+
+  useEffect(() => {
+    if (!talkActive || talkMuted || !screenSharing || geminiLive.liveStatus !== 'live') {
+      return;
+    }
+    const pushFrame = () => {
+      const frame = captureScreenFrameRef.current();
+      if (frame?.base64) {
+        sendLiveVideoFrameRef.current(frame.base64, frame.mimeType);
+      }
+    };
+    pushFrame();
+    const timer = window.setInterval(pushFrame, 1800);
+    return () => window.clearInterval(timer);
+  }, [talkActive, talkMuted, screenSharing, geminiLive.liveStatus]);
 
   const stopLiveMicRef = useRef(geminiLive.stopMicCapture);
   stopLiveMicRef.current = geminiLive.stopMicCapture;
@@ -1182,7 +1211,9 @@ export default function App() {
         if (!snap.confirmedApiKey.trim()) {
           throw new Error('[HTTP 400 / MISSING_KEY] কোনো User Gemini API Key পাওয়া যায়নি। সেটিংস থেকে আপনার নিজের Key দিন।');
         }
-        const chartSnap = await captureTerminalChartScreenshot();
+        const sharedScreenSnap = captureScreenFrameRef.current();
+        const chartSnap = sharedScreenSnap || (await captureTerminalChartScreenshot());
+        const isExternalScreenShare = Boolean(sharedScreenSnap);
         const bodyPayload = JSON.stringify({
           mode: 'analyze',
           apiKey: snap.confirmedApiKey,
@@ -1190,8 +1221,13 @@ export default function App() {
           asset: assetSnapshot,
           timeframe: tfSnapshot,
           tradeCount: count,
-          entryPrice: priceSnapshot,
-          candles: candlesSnapshot,
+          ...(isExternalScreenShare
+            ? { sourceType: 'screen_share' }
+            : {
+                entryPrice: priceSnapshot,
+                candles: candlesSnapshot,
+                sourceType: 'chart'
+              }),
           ...(chartSnap
             ? {
                 chartImageBase64: chartSnap.base64,
@@ -1215,7 +1251,7 @@ export default function App() {
               '[TRADE LENS][Client] /api/trade-analyze (analyze) calling Gemini with user key ending in:',
               formatKeyTails(snap.confirmedApiKey)
             );
-            const res = await fetch('/api/trade-analyze', {
+            const res = await fetchTradeLensApi('/api/trade-analyze', {
               method: 'POST',
               headers: { 'Content-Type': 'application/json' },
               body: bodyPayload
@@ -1776,7 +1812,7 @@ export default function App() {
               '[TRADE LENS][Client] /api/trading-talk calling Gemini with user key ending in:',
               formatKeyTails(confirmedApiKey)
             );
-            const res = await fetch('/api/trading-talk', {
+            const res = await fetchTradeLensApi('/api/trading-talk', {
               method: 'POST',
               headers: { 'Content-Type': 'application/json' },
               body: talkBody
@@ -1958,7 +1994,7 @@ export default function App() {
               '[TRADE LENS][Client] /api/trading-talk (audio) calling Gemini with user key ending in:',
               formatKeyTails(confirmedApiKey)
             );
-            const res = await fetch('/api/trading-talk', {
+            const res = await fetchTradeLensApi('/api/trading-talk', {
               method: 'POST',
               headers: { 'Content-Type': 'application/json' },
               body: talkBody
@@ -2472,6 +2508,16 @@ export default function App() {
               onSwitchApiKey={handleSwitchApiKey}
               onDeleteApiKeyHistory={handleDeleteApiKeyFromHistory}
               onClearApiKeyError={() => setApiKeyError(null)}
+              screenSharing={screenSharing}
+              screenError={screenError}
+              onToggleScreenShare={() => {
+                playSoundFx('toggle', soundEnabled);
+                if (screenSharing) {
+                  stopScreenShare();
+                } else {
+                  void startScreenShare();
+                }
+              }}
             />
 
             <TradingChartTerminal

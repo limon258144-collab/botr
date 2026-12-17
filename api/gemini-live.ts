@@ -31,6 +31,8 @@ interface LiveClientPayload {
   lastTrade?: TradingTalkTradeContext | null;
   currentState?: TradingCurrentStateContext | null;
   audio?: string;
+  data?: string;
+  mimeType?: string;
   text?: string;
   responses?: ToolResponseItem[];
 }
@@ -262,6 +264,20 @@ export function setupGeminiLiveWs(httpServer: HttpServer): void {
           });
         } catch {
           // Ignore transient send error
+        }
+        return;
+      }
+
+      if (msg.type === 'video' && typeof msg.data === 'string' && msg.data.length > 100 && liveSession) {
+        try {
+          liveSession.sendRealtimeInput({
+            video: {
+              data: msg.data,
+              mimeType: msg.mimeType === 'image/png' ? 'image/png' : 'image/jpeg'
+            }
+          });
+        } catch {
+          // Ignore transient video frame error
         }
         return;
       }

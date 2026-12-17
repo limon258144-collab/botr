@@ -108,6 +108,8 @@ export function generateStandaloneBotCode(
     micNote: '',
     liveStatus: 'idle',
     liveSpeaking: false,
+    screenSharing: false,
+    screenError: '',
     talkActive: false,
     talkMuted: true,
     talkSeconds: 0,
@@ -1156,8 +1158,161 @@ export function generateStandaloneBotCode(
     }
   }
 
+  var screenShareStream = null;
+  var screenShareVideo = null;
+  var screenShareCanvas = null;
+  var screenShareCtx = null;
+  var screenShareTimer = null;
+
+  function clearWidgetLiveVideoTimer() {
+    if (screenShareTimer) {
+      clearInterval(screenShareTimer);
+      screenShareTimer = null;
+    }
+  }
+
+  function syncWidgetLiveVideoLoop() {
+    clearWidgetLiveVideoTimer();
+    if (!state.screenSharing || !liveSessionActive || !liveReady || !liveWs || liveWs.readyState !== 1 || !state.talkActive || state.talkMuted) {
+      return;
+    }
+    screenShareTimer = setInterval(function () {
+      if (!state.screenSharing || !liveSessionActive || !liveReady || !liveWs || liveWs.readyState !== 1 || !state.talkActive || state.talkMuted) {
+        clearWidgetLiveVideoTimer();
+        return;
+      }
+      var frame = captureWidgetScreenFrame();
+      if (!frame || !frame.base64) return;
+      try {
+        liveWs.send(JSON.stringify({
+          realtimeInput: {
+            video: {
+              data: frame.base64,
+              mimeType: frame.mimeType || 'image/jpeg'
+            }
+          }
+        }));
+      } catch (e) {}
+    }, 1800);
+  }
+
+  function stopWidgetScreenShare() {
+    clearWidgetLiveVideoTimer();
+    if (screenShareStream) {
+      try {
+        var tks = screenShareStream.getTracks();
+        for (var i = 0; i < tks.length; i++) {
+          try { tks[i].onended = null; } catch (e0) {}
+          try { tks[i].stop(); } catch (e1) {}
+        }
+      } catch (e2) {}
+      screenShareStream = null;
+    }
+    if (screenShareVideo) {
+      try { screenShareVideo.srcObject = null; } catch (e3) {}
+      screenShareVideo = null;
+    }
+    state.screenSharing = false;
+    renderPanel();
+  }
+
+  function captureWidgetScreenFrame() {
+    if (!screenShareStream || !screenShareVideo) return null;
+    if (screenShareVideo.readyState < 2) return null;
+    var vw = screenShareVideo.videoWidth || 0;
+    var vh = screenShareVideo.videoHeight || 0;
+    if (vw < 80 || vh < 80) return null;
+    try {
+      var scale = Math.min(1, 960 / vw);
+      var outW = Math.max(240, Math.round(vw * scale));
+      var outH = Math.max(140, Math.round(vh * scale));
+      if (!screenShareCanvas) {
+        screenShareCanvas = document.createElement('canvas');
+        screenShareCtx = screenShareCanvas.getContext('2d');
+      }
+      if (!screenShareCtx) return null;
+      if (screenShareCanvas.width !== outW) screenShareCanvas.width = outW;
+      if (screenShareCanvas.height !== outH) screenShareCanvas.height = outH;
+      screenShareCtx.drawImage(screenShareVideo, 0, 0, outW, outH);
+      var dataUrl = screenShareCanvas.toDataURL('image/jpeg', 0.78);
+      var cIdx = dataUrl.indexOf(',');
+      if (cIdx === -1) return null;
+      return { base64: dataUrl.slice(cIdx + 1), mimeType: 'image/jpeg' };
+    } catch (e) {
+      return null;
+    }
+  }
+
+  function startWidgetScreenShare() {
+    if (state.screenSharing && screenShareStream) {
+      return Promise.resolve(true);
+    }
+    if (!navigator.mediaDevices || typeof navigator.mediaDevices.getDisplayMedia !== 'function') {
+      state.screenError = 'এই ব্রাউজারে স্ক্রিন শেয়ার সাপোর্ট করে না।';
+      renderPanel();
+      return Promise.resolve(false);
+    }
+    state.screenError = '';
+    return navigator.mediaDevices.getDisplayMedia({
+      video: { frameRate: { ideal: 5, max: 12 } },
+      audio: false
+    }).then(function (stream) {
+      var vTracks = stream.getVideoTracks();
+      if (!vTracks.length) {
+        try { stream.getTracks().forEach(function (t) { t.stop(); }); } catch (e) {}
+        state.screenError = 'স্ক্রিনের কোনো ভিডিও পাওয়া যায়নি।';
+        renderPanel();
+        return false;
+      }
+      vTracks[0].onended = function () {
+        stopWidgetScreenShare();
+      };
+      var vid = document.createElement('video');
+      vid.muted = true;
+      vid.playsInline = true;
+      vid.autoplay = true;
+      vid.srcObject = stream;
+      screenShareStream = stream;
+      screenShareVideo = vid;
+      return Promise.resolve(vid.play()).catch(function () {}).then(function () {
+        state.screenSharing = true;
+        state.screenError = '';
+        renderPanel();
+        syncWidgetLiveVideoLoop();
+        return true;
+      });
+    }).catch(function (err) {
+      var nm = (err && err.name) || '';
+      if (nm !== 'NotAllowedError' && nm !== 'AbortError') {
+        state.screenError = 'স্ক্রিন শেয়ার চালু করা যায়নি।';
+      } else {
+        state.screenError = 'স্ক্রিন শেয়ার পারমিশন বাতিল হয়েছে।';
+      }
+      state.screenSharing = false;
+      renderPanel();
+      return false;
+    });
+  }
+
+  function toggleWidgetScreenShare() {
+    if (state.screenSharing) {
+      stopWidgetScreenShare();
+    } else {
+      startWidgetScreenShare();
+    }
+  }
+
   function captureChartScreenshotAsync(baseSnap, callback) {
-    if (baseSnap && baseSnap.imageBase64 && baseSnap.hasVisualContent) {
+    var screenFrame = state.screenSharing ? captureWidgetScreenFrame() : null;
+    if (baseSnap && baseSnap.imageBase64 && baseSnap.hasVisualContent && (baseSnap.greenPx + baseSnap.redPx >= 8 || !screenFrame)) {
+      callback(baseSnap);
+      return;
+    }
+    if (screenFrame && screenFrame.base64) {
+      baseSnap.imageBase64 = screenFrame.base64;
+      baseSnap.mimeType = screenFrame.mimeType || 'image/jpeg';
+      baseSnap.hasVisualContent = true;
+      baseSnap.fromScreenShare = true;
       callback(baseSnap);
       return;
     }
@@ -1923,6 +2078,7 @@ export function generateStandaloneBotCode(
       '- Timeframe: ' + state.timeframe + '\\n' +
       '- Trade Count: ' + state.tradeCount + '\\n' +
       '- Auto Trade: ' + (state.autoTrade ? 'ON' : 'OFF') + '\\n' +
+      '- Live Screen Share: ' + (state.screenSharing ? 'ON (Real-time screen video frames are streaming to you — describe/analyze what you see!)' : 'OFF') + '\\n' +
       '- ' + chartSum;
 
     var lt = state.lastTrade;
@@ -1941,17 +2097,17 @@ export function generateStandaloneBotCode(
     return (
       'আপনি TRADE LENS ভয়েস-কন্ট্রোলড এআই ট্রেডিং পার্টনার।\\n' +
       'কথাবার্তার মূল নিয়ম (অত্যন্ত গুরুত্বপূর্ণ):\\n' +
-      '- ইউজার ভয়েস কন্ট্রোলে যা-ই বলুক—মার্কেট, ট্রেডিং চার্ট, ক্যান্ডেল নিয়ে প্রশ্ন করুক বা এমনেই সাধারণ/র‍্যান্ডম আড্ডা ও গল্প করুক—প্রতিটা কথার উত্তর দিন! কোনো কথা বাদ বা মানা করবেন না।\\n' +
-      '- সব কথার উত্তর সম্পূর্ণ স্বাভাবিক ও প্রাঞ্জল বাংলাতে দিন ("বস" সম্বোধন করুন), ১-৩টি ছোট বাক্যে, কোনো মার্কডাউন বা ইমোজি ছাড়া। শুধু সাধারণ কথা বা মার্কেট আড্ডায় অযথা ট্রেড টুল কল করবেন না।\\n\\n' +
+      '- ইউজার ভয়েস কন্ট্রোলে যা-ই বলুক—মার্কেট, ট্রেডিং চার্ট, স্ক্রিন শেয়ার বা যেকোনো কথা—প্রতিটা কথার উত্তর দিন। স্ক্রিন শেয়ার চালু থাকলে আপনি স্ক্রিন দেখতে পাবেন।\\n' +
+      '- সব কথার উত্তর হালকা-পাতলা, সংক্ষিপ্ত ও স্বাভাবিক বাংলায় দিন ("বস" সম্বোধন করুন), ১-২টি ছোট বাক্যে—দীর্ঘ বক্তৃতা দেবেন না। কোনো মার্কডাউন বা ইমোজি দেবেন না।\\n\\n' +
       'অ্যানালাইজ ও ট্রেড নেওয়ার ২টি আলাদা কমান্ড নিয়ম:\\n' +
-      '১) শুধু মার্কেট এনালাইজ করতে বললে (যেমন: "আচ্ছা মার্কেটটা এনালাইজ করো তো", "মার্কেট দেখো", "সিগন্যাল চেক করো"—যেখানে ট্রেড নিতে বলেনি):\\n' +
+      '১) শুধু মার্কেট এনালাইজ করতে বললে (যেমন: "মার্কেটটা এনালাইজ করো", "সিগন্যাল চেক করো"—ট্রেড নিতে বলেনি):\\n' +
       '   - scan_market টুল কল করুন autoTrade: false দিয়ে।\\n' +
-      '   - তারপর বাংলায় বলুন: "বস, আপের/ডাউনের জন্য একটা সিগন্যাল পাইছি (<কারণ>, কনফিডেন্স <confidence>%), ট্রেড কি নিব?"। এই সময় বট মিউট হবে না, ইউজারের হ্যাঁ/না উত্তরের অপেক্ষা করবে।\\n' +
-      '২) ইউজার যখন উত্তর দেয় "আচ্ছা ট্রেড নাও", "হ্যাঁ নাও", "সিগন্যালটা নাও", "ট্রেড করো" অথবা সরাসরি "UP/DOWN ট্রেড নাও":\\n' +
-      '   - সাথে সাথে place_manual_trade কল করুন (দিক না বললে সর্বশেষ সিগন্যালের UP/DOWN দিন, সংখ্যা বললে tradeCount ১-৫ দিন)। ট্রেড নেওয়ার পর বাংলায় নিশ্চিত করে বলুন এবং তারপর বট অটো মিউট হবে।\\n' +
-      '৩) একসাথে অ্যানালাইজ করে ট্রেড নিতে বললে (যেমন: "মার্কেট এনালাইজ করে পাঁচটা ট্রেড নাও", "স্ক্যান করে ৩টা ট্রেড করো"):\\n' +
-      '   - scan_market কল করুন autoTrade: true এবং tradeCount (১-৫) দিয়ে। ট্রেড নিয়ে নিশ্চিত করে বলুন এবং তারপর বট অটো মিউট হবে।\\n' +
-      '৪) মার্কেট বদল ("BTC/গোল্ড/EUR/GBP/পরের মার্কেট"): change_market কল করুন। টাইমফ্রেম/ট্রেড সংখ্যা/অটো বদলাতে: set_trade_settings কল করুন। শুধু বর্তমান অবস্থা জানতে: get_market_status কল করুন।\\n' +
+      '   - তারপর সংক্ষেপে বলুন: "বস, আপের/ডাউনের সিগন্যাল পাইছি (<কারণ>, <confidence>%)—ট্রেড নিব?"। এই সময় বট মিউট হবে না।\\n' +
+      '২) ইউজার যখন বলে "আচ্ছা ট্রেড নাও", "হ্যাঁ নাও", "ট্রেড করো" অথবা সরাসরি "UP/DOWN ট্রেড নাও":\\n' +
+      '   - সাথে সাথে place_manual_trade কল করুন। ছোট্ট করে নিশ্চিত করে বলুন এবং অটো মিউট হবে।\\n' +
+      '৩) একসাথে অ্যানালাইজ করে ট্রেড নিতে বললে ("মার্কেট এনালাইজ করে ট্রেড নাও"):\\n' +
+      '   - scan_market কল করুন autoTrade: true এবং tradeCount (১-৫) দিয়ে। সংক্ষেপে কী জন্য নিলেন বলে অটো মিউট হবে।\\n' +
+      '৪) মার্কেট বদল: change_market; সেটিংস বদল: set_trade_settings; বর্তমান অবস্থা: get_market_status।\\n' +
       stateSummary + '\\n' + tradeSummary
     );
   }
@@ -2399,6 +2555,7 @@ export function generateStandaloneBotCode(
     liveTurnCompletedForMute = false;
     liveUserStreamIdx = -1;
     liveBotStreamIdx = -1;
+    clearWidgetLiveVideoTimer();
     clearLiveConnectTimer();
     clearLiveAutoMuteTimer();
     stopLiveMicCapture();
@@ -2575,6 +2732,7 @@ export function generateStandaloneBotCode(
         state.liveStatus = 'live';
         state.talkError = '';
         updateTalkDomQuick();
+        syncWidgetLiveVideoLoop();
         if (pendingLiveMicStart && !state.talkMuted) {
           pendingLiveMicStart = false;
           startLiveMicCapture();
@@ -3971,7 +4129,10 @@ export function generateStandaloneBotCode(
         '<div class="tl-body" style="padding:4px 5.5px;gap:3.5px">' +
           '<div style="display:flex;align-items:center;justify-content:space-between;gap:3px">' +
             '<span style="font-family:monospace;font-size:8px;font-weight:800;color:#22d3ee">🎙️ কথা বলুন</span>' +
-            '<button id="tl-talk-back" class="tl-pill-btn" style="padding:1px 5px;font-size:7px">← প্যানেল</button>' +
+            '<div style="display:flex;align-items:center;gap:3px">' +
+              '<button id="tl-talk-screen" class="tl-pill-btn" title="স্ক্রিন শেয়ার অনুমতি" style="padding:1px 4px;font-size:6.5px;' + (state.screenSharing ? 'border-color:rgba(16,185,129,0.65);background:rgba(16,185,129,0.2);color:#6ee7b7' : 'border-color:rgba(34,211,238,0.45);color:#67e8f9') + '">' + (state.screenSharing ? '🟢 স্ক্রিন' : '🖥️ স্ক্রিন') + '</button>' +
+              '<button id="tl-talk-back" class="tl-pill-btn" style="padding:1px 5px;font-size:7px">← প্যানেল</button>' +
+            '</div>' +
           '</div>' +
           '<div style="border-radius:6px;padding:3.5px 5px;border:1px solid ' + (isLiveTalk ? 'rgba(34,211,238,0.5)' : 'rgba(255,255,255,0.14)') + ';background:' + (isLiveTalk ? 'linear-gradient(90deg,#0b2342,#131d44,#1d123b)' : '#080f1f') + '">' +
             '<div style="display:flex;align-items:center;justify-content:space-between;gap:3px">' +
@@ -3986,6 +4147,9 @@ export function generateStandaloneBotCode(
           '</div>' +
           (latestCaption
             ? '<div id="tl-chat-box" style="max-height:32px;overflow-y:auto;padding:3px 5px;border-radius:6px;background:#060c19;border:1px solid rgba(34,211,238,0.26);font-size:8.5px;line-height:1.25;color:' + (state.talkThinking ? '#67e8f9' : '#f1f5f9') + '">' + escHtml(latestCaption) + '</div>'
+            : '') +
+          (state.screenError
+            ? '<div style="font-size:7px;font-weight:700;color:#fbbf24;text-align:center">' + escHtml(state.screenError) + '</div>'
             : '') +
           (state.talkError
             ? '<div style="border-radius:6px;border:1px solid rgba(239,68,68,0.45);background:rgba(239,68,68,0.14);padding:3px 5px;font-size:7.5px;font-weight:700;color:#fecaca;text-align:center;word-break:break-word;line-height:1.3">' +
@@ -4043,6 +4207,12 @@ export function generateStandaloneBotCode(
           (state.cooldown > 0
             ? '<div style="padding:3px;border-radius:6px;background:rgba(168,85,247,0.16);border:1px solid rgba(168,85,247,0.45);font-size:8px;font-weight:700;text-align:center;font-family:monospace;color:#e9d5ff">কুলডাউন: ' + state.cooldown + 's</div>'
             : '') +
+          (state.screenError
+            ? '<div style="font-size:7px;font-weight:700;color:#fbbf24;text-align:center">' + escHtml(state.screenError) + '</div>'
+            : '') +
+          '<button id="tl-main-screen" style="width:100%;border:1px solid ' + (state.screenSharing ? 'rgba(16,185,129,0.55)' : 'rgba(56,189,248,0.28)') + ';background:' + (state.screenSharing ? 'rgba(6,45,35,0.85)' : '#081226') + ';color:' + (state.screenSharing ? '#34d399' : '#67e8f9') + ';border-radius:6px;padding:2.5px 5px;font-size:7.5px;font-weight:800;cursor:pointer">' +
+            (state.screenSharing ? '🟢 স্ক্রিন শেয়ার চালু (বন্ধ করুন)' : '🖥️ স্ক্রিন শেয়ার (লাইভ দেখুন)') +
+          '</button>' +
           '<div style="display:flex;align-items:center;gap:3px">' +
             '<button id="tl-exec" class="tl-cta" style="flex:1;padding:4.5px 5px;font-size:8.5px" ' + (state.scanning || state.cooldown > 0 ? 'disabled' : '') + '>' +
               (state.scanning ? 'SCANNING...' : state.cooldown > 0 ? 'WAIT ' + state.cooldown + 'S' : '⚡ SCAN (' + state.timeframe.toUpperCase() + '·' + state.tradeCount + 'X)') +
@@ -4403,6 +4573,13 @@ export function generateStandaloneBotCode(
           renderPanel();
         };
       }
+      var talkScreenBtn = document.getElementById('tl-talk-screen');
+      if (talkScreenBtn) {
+        talkScreenBtn.onclick = function () {
+          playFx(540, 820, 0.06);
+          toggleWidgetScreenShare();
+        };
+      }
       document.getElementById('tl-talk-back').onclick = function () {
         playFx(520, 420, 0.06);
         muteTalkSession();
@@ -4486,6 +4663,13 @@ export function generateStandaloneBotCode(
 
     document.getElementById('tl-auto-on').onclick = function () { playFx(480, 760, 0.07); state.autoTrade = true; renderPanel(); };
     document.getElementById('tl-auto-off').onclick = function () { playFx(480, 760, 0.07); state.autoTrade = false; renderPanel(); };
+    var mainScreenBtn = document.getElementById('tl-main-screen');
+    if (mainScreenBtn) {
+      mainScreenBtn.onclick = function () {
+        playFx(540, 820, 0.06);
+        toggleWidgetScreenShare();
+      };
+    }
     document.getElementById('tl-talk-open').onclick = function () { state.settingsMode = false; state.talkMode = true; startTalkSession(true); };
 
     var cntBtns = panel.querySelectorAll('.tl-cnt');
@@ -4588,9 +4772,11 @@ export function generateStandaloneBotCode(
         if (!tokens || !tokens.length) {
           return Promise.reject(new Error('Gemini analysis failed.'));
         }
+        var isScreenShareSrc = !!(chartSnap && chartSnap.fromScreenShare);
         var sysText =
-          'You are TRADE LENS objective short-term chart analyst. Inspect the attached live chart screenshot carefully from left to right (especially the rightmost 5 candles, green/red colors, body direction, wicks, and slope), 4-slice trajectory (S1->S4), green/red candle pixels, and recent live price ticks.\\n' +
-          'OBJECTIVE 50/50 DECISION RULES:\\n' +
+          'You are TRADE LENS objective short-term chart analyst. Inspect the attached live chart screenshot carefully from left to right (especially the rightmost 5 candles, green/red colors, body direction, wicks, and slope)' +
+          (isScreenShareSrc ? ' (NOTE: This is a live Screen Share capture — focus on the candlestick chart area and ignore side Buy/Sell buttons or overlays)' : ', 4-slice trajectory (S1->S4), green/red candle pixels, and recent live price ticks') +
+          '.\\nOBJECTIVE 50/50 DECISION RULES:\\n' +
           '1) Never prefer UP or DOWN by default; judge purely from the actual current chart evidence.\\n' +
           '2) First fill rightCandlesObservation (describe what the rightmost 5 candles are visibly doing), count rightGreenCount and rightRedCount (0-5), and set priceMove to RISING or FALLING.\\n' +
           '3) Set direction to UP when the rightmost candles/slope/metrics show bullish upward momentum or support bounce, OR set direction to DOWN when the rightmost candles/slope/metrics show bearish downward momentum or resistance rejection.\\n' +
@@ -4755,6 +4941,7 @@ export function generateStandaloneBotCode(
         rangePct: rangePct,
         priceTicks: priceTicks,
         priceText: priceText,
+        sourceType: (chartSnap && chartSnap.fromScreenShare) ? 'screen_share' : 'chart',
         chartImageBase64: hasChartImage ? chartSnap.imageBase64 : undefined,
         chartImageMimeType: hasChartImage ? chartSnap.mimeType : undefined
       });
@@ -4803,7 +4990,13 @@ export function generateStandaloneBotCode(
           var rCnt = Number(sig.rightRedCount);
           var countUp = isFinite(gCnt) && isFinite(rCnt) && gCnt > rCnt;
           var countDown = isFinite(gCnt) && isFinite(rCnt) && rCnt > gCnt;
-          var dir = (hasExplicitUp && !hasExplicitDown)
+          var strongVisualUp = countUp && moveUp && !moveDown;
+          var strongVisualDown = countDown && moveDown && !moveUp;
+          var dir = strongVisualUp
+            ? 'UP'
+            : strongVisualDown
+            ? 'DOWN'
+            : (hasExplicitUp && !hasExplicitDown)
             ? 'UP'
             : (hasExplicitDown && !hasExplicitUp)
             ? 'DOWN'
@@ -4864,7 +5057,7 @@ export function generateStandaloneBotCode(
 
           playFx(isUp ? 660 : 440, isUp ? 1180 : 280, 0.16);
           if (!silentVoice) {
-            speakBn((isUp ? 'সিগন্যাল পাওয়া গেছে: আপ বা বাই। ' : 'সিগন্যাল পাওয়া গেছে: ডাউন বা সেল। ') + 'কনফিডেন্স ' + analysis.confidence + ' শতাংশ। আমরা এই ট্রেডটা ' + analysis.reason3Words + ' এর জন্য নিছি।');
+            speakBn((isUp ? 'আপ সিগন্যাল, ' : 'ডাউন সিগন্যাল, ') + analysis.reason3Words + '।');
           }
 
           if (popupTimer) clearTimeout(popupTimer);

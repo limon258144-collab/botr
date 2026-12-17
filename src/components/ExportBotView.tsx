@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Bookmark, Check, Code2, Copy, Download, Lock, Rocket, ShieldCheck } from 'lucide-react';
+import { Bookmark, Check, Code2, Copy, Download, Eye, EyeOff, FileCode2, Lock, Rocket, ShieldCheck } from 'lucide-react';
 import { Language, PassKeyRecord } from '../types/trading';
+import { fetchTradeLensApi } from '../utils/apiFallback';
 import { generateBookmarkletUrl, generateStandaloneBotCode } from '../utils/botGenerator';
 import { TRANSLATIONS } from '../utils/i18n';
 
@@ -36,14 +37,48 @@ function buildFallbackXorWrapper(rawCode: string): string {
   return `(function(_0x0,_0x1,_0x2,_0x3){'use strict';var _0xa=atob(_0x0),_0xb=new Uint8Array(_0xa.length);for(var _0xi=0;_0xi<_0xa.length;_0xi++){var _0xm=((_0x1+_0xi*_0x3)^((_0x2*(_0xi+3))&255))&255;_0xb[_0xi]=(((_0xa.charCodeAt(_0xi)-((_0xi+_0x2)&63))+256)&255)^_0xm;}var _0xs=new TextDecoder().decode(_0xb);(0,Function)(_0xs)();})('${b64}',${k1},${k2},${salt});`;
 }
 
+async function copyTextToClipboard(text: string): Promise<boolean> {
+  if (!text) return false;
+  try {
+    if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+      await navigator.clipboard.writeText(text);
+      return true;
+    }
+  } catch {
+    // Fallback below
+  }
+  try {
+    const ta = document.createElement('textarea');
+    ta.value = text;
+    ta.setAttribute('readonly', '');
+    ta.style.position = 'fixed';
+    ta.style.top = '-9999px';
+    ta.style.left = '-9999px';
+    ta.style.opacity = '0';
+    document.body.appendChild(ta);
+    ta.focus();
+    ta.select();
+    ta.setSelectionRange(0, text.length);
+    const ok = document.execCommand('copy');
+    document.body.removeChild(ta);
+    return ok;
+  } catch {
+    return false;
+  }
+}
+
 export const ExportBotView: React.FC<ExportBotViewProps> = ({ lang, passKeys }) => {
   const t = TRANSLATIONS[lang];
   const [includeActiveKeys, setIncludeActiveKeys] = useState(true);
   const [protectCode, setProtectCode] = useState(true);
-  const [copiedMode, setCopiedMode] = useState<'js' | 'bm' | 'short' | 'gh' | null>(null);
+  const [copiedMode, setCopiedMode] = useState<'js' | 'bm' | 'short' | 'gh' | 'fullapp' | null>(null);
   const [protectedJsCode, setProtectedJsCode] = useState<string>('');
   const [protectedBmJsCode, setProtectedBmJsCode] = useState<string>('');
   const [isObfuscating, setIsObfuscating] = useState(false);
+  const [completeAppHtml, setCompleteAppHtml] = useState<string>('');
+  const [loadingCompleteApp, setLoadingCompleteApp] = useState(false);
+  const [completeAppError, setCompleteAppError] = useState<string | null>(null);
+  const [showCompleteAppCode, setShowCompleteAppCode] = useState(false);
   const requestSeqRef = useRef(0);
 
   const [ghUser, setGhUser] = useState(() => {
@@ -125,7 +160,7 @@ export const ExportBotView: React.FC<ExportBotViewProps> = ({ lang, passKeys }) 
 
     const requestProtected = async (bookmarkletSafe: boolean): Promise<string> => {
       try {
-        const res = await fetch('/api/bot-script', {
+        const res = await fetchTradeLensApi('/api/bot-script', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ code: rawJsCode, bookmarkletSafe })
@@ -154,6 +189,45 @@ export const ExportBotView: React.FC<ExportBotViewProps> = ({ lang, passKeys }) 
     };
   }, [rawJsCode, protectCode]);
 
+  const loadCompleteAppBundle = async (): Promise<string> => {
+    if (completeAppHtml) return completeAppHtml;
+    setLoadingCompleteApp(true);
+    setCompleteAppError(null);
+    try {
+      const tryFetch = async (url: string): Promise<string> => {
+        const res = await fetch(url);
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const txt = await res.text();
+        if (!txt || !txt.toLowerCase().includes('<html')) {
+          throw new Error('Invalid bundle response');
+        }
+        return txt;
+      };
+      let htmlText = '';
+      try {
+        htmlText = await tryFetch('/trade-lens-complete.html');
+      } catch {
+        htmlText = await tryFetch('https://botr-wrys.vercel.app/trade-lens-complete.html');
+      }
+      setCompleteAppHtml(htmlText);
+      return htmlText;
+    } catch {
+      const errMsg =
+        lang === 'bn'
+          ? 'সম্পূর্ণ অ্যাপ কোড লোড করা যায়নি। অনুগ্রহ করে আবার চেষ্টা করুন।'
+          : 'Could not load complete app bundle. Please try again.';
+      setCompleteAppError(errMsg);
+      return '';
+    } finally {
+      setLoadingCompleteApp(false);
+    }
+  };
+
+  useEffect(() => {
+    void loadCompleteAppBundle();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
   const activeJsCode = protectCode
     ? protectedJsCode || buildFallbackXorWrapper(rawJsCode)
     : rawJsCode;
@@ -164,18 +238,40 @@ export const ExportBotView: React.FC<ExportBotViewProps> = ({ lang, passKeys }) 
 
   const bookmarkletUrl = useMemo(() => generateBookmarkletUrl(activeBmJsCode), [activeBmJsCode]);
 
-  const handleCopy = (mode: 'js' | 'bm' | 'short' | 'gh') => {
-    const payload =
-      mode === 'js'
-        ? activeJsCode
-        : mode === 'bm'
-        ? bookmarkletUrl
-        : mode === 'gh'
-        ? githubShortCode
-        : shortOneLineLoader;
-    navigator.clipboard?.writeText(payload);
-    setCopiedMode(mode);
-    window.setTimeout(() => setCopiedMode((prev) => (prev === mode ? null : prev)), 1800);
+  const handleCopy = async (mode: 'js' | 'bm' | 'short' | 'gh' | 'fullapp') => {
+    let payload = '';
+    if (mode === 'fullapp') {
+      payload = await loadCompleteAppBundle();
+      if (!payload) return;
+    } else {
+      payload =
+        mode === 'js'
+          ? activeJsCode
+          : mode === 'bm'
+          ? bookmarkletUrl
+          : mode === 'gh'
+          ? githubShortCode
+          : shortOneLineLoader;
+    }
+    const ok = await copyTextToClipboard(payload);
+    if (ok) {
+      setCopiedMode(mode);
+      window.setTimeout(() => setCopiedMode((prev) => (prev === mode ? null : prev)), 2200);
+    }
+  };
+
+  const handleDownloadCompleteApp = async () => {
+    const htmlPayload = await loadCompleteAppBundle();
+    if (!htmlPayload) return;
+    const blob = new Blob([htmlPayload], { type: 'text/html;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = 'trade-lens-complete.html';
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(url);
   };
 
   const handleDownloadJs = () => {
@@ -192,6 +288,103 @@ export const ExportBotView: React.FC<ExportBotViewProps> = ({ lang, passKeys }) 
 
   return (
     <div className="space-y-6">
+      {/* Complete A-to-Z Standalone Full App Code (1-Click Copy & Paste Anywhere) */}
+      <div className="rounded-xl border border-[#f59e0b]/45 bg-gradient-to-r from-[#1c1608] via-[#13172b] to-[#0c1324] p-5 sm:p-6">
+        <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
+          <div>
+            <div className="flex flex-wrap items-center gap-2">
+              <FileCode2 className="h-5 w-5 text-[#fbbf24]" />
+              <h2 className="text-base font-bold text-white sm:text-lg">
+                {lang === 'bn'
+                  ? 'সম্পূর্ণ অ্যাপ A-to-Z কোড (এক ফাইলে পুরো সিস্টেম কপি করুন)'
+                  : 'Complete A-to-Z Full App Code (Single-File Clone)'}
+              </h2>
+              <span className="inline-flex items-center gap-1 rounded-md border border-[#fbbf24]/40 bg-[#fbbf24]/15 px-2 py-0.5 text-[10px] font-bold text-[#fcd34d]">
+                <span>{lang === 'bn' ? 'সব ফিচারসহ A-Z' : 'All Features Included'}</span>
+              </span>
+            </div>
+            <p className="mt-1.5 max-w-3xl text-xs leading-relaxed text-slate-300">
+              {lang === 'bn'
+                ? 'এই একটি সম্পূর্ণ HTML কোডের ভেতরে পুরো TRADE LENS অ্যাপের A-to-Z সব ফিচার আছে—চার্ট টার্মিনাল, পাস কী লক, অ্যাডমিন প্যানেল, ফায়ারবেজ সিঙ্ক, Gemini অ্যানালাইসিস, বাংলা ভয়েস কন্ট্রোল ও বট এক্সপোর্ট। এটি কপি করে যেকোনো HTML ফাইল, হোস্টিং, Blogger বা নতুন প্রজেক্টে পেস্ট করলেই সাথে সাথে হুবহু এই পুরো অ্যাপটি তৈরি হয়ে যাবে।'
+                : 'Contains the entire A-to-Z TRADE LENS web app in a single self-contained HTML bundle—Chart Terminal, PassKey Gate, Admin Panel, Firebase Sync, Gemini AI Scan, Voice Control, and Bot Exporter. Paste into any HTML file or static host and it launches identically.'}
+            </p>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => void handleCopy('fullapp')}
+              disabled={loadingCompleteApp}
+              className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg bg-[#fbbf24] px-4 py-2.5 text-xs font-bold text-slate-950 hover:bg-[#fcd34d] disabled:opacity-60"
+            >
+              {copiedMode === 'fullapp' ? <Check className="h-4 w-4" /> : <Copy className="h-4 w-4" />}
+              <span>
+                {copiedMode === 'fullapp'
+                  ? t.copiedBtn
+                  : loadingCompleteApp
+                  ? lang === 'bn'
+                    ? 'কোড প্রস্তুত হচ্ছে...'
+                    : 'Preparing...'
+                  : lang === 'bn'
+                  ? 'সম্পূর্ণ A-to-Z কোড কপি করুন'
+                  : 'Copy Complete A-to-Z Code'}
+              </span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => void handleDownloadCompleteApp()}
+              disabled={loadingCompleteApp}
+              className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg border border-white/15 bg-[#111a30] px-4 py-2.5 text-xs font-semibold text-white hover:border-[#fbbf24]/60 hover:text-[#fcd34d] disabled:opacity-60"
+            >
+              <Download className="h-4 w-4" />
+              <span>
+                {lang === 'bn' ? 'HTML ফাইল ডাউনলোড' : 'Download HTML'}
+              </span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                if (!completeAppHtml) void loadCompleteAppBundle();
+                setShowCompleteAppCode((prev) => !prev);
+              }}
+              className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg border border-white/15 bg-[#060a14] px-3.5 py-2.5 text-xs font-semibold text-slate-200 hover:border-white/30"
+            >
+              {showCompleteAppCode ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+              <span>
+                {showCompleteAppCode
+                  ? lang === 'bn'
+                    ? 'কোড লুকান'
+                    : 'Hide Code'
+                  : lang === 'bn'
+                  ? 'কোড দেখুন'
+                  : 'View Code'}
+              </span>
+            </button>
+          </div>
+        </div>
+
+        <div className="mt-3 flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-400">
+          <span className="font-mono-tabular">
+            trade-lens-complete.html · {completeAppHtml ? `${(completeAppHtml.length / 1024).toFixed(1)} KB (${completeAppHtml.length.toLocaleString()} chars)` : loadingCompleteApp ? '...' : 'Ready'}
+          </span>
+          {completeAppError && <span className="text-[#ef4444]">{completeAppError}</span>}
+        </div>
+
+        {showCompleteAppCode && (
+          <div className="mt-3 overflow-hidden rounded-xl border border-white/10 bg-[#060a14]">
+            <textarea
+              readOnly
+              value={completeAppHtml || (loadingCompleteApp ? '// Loading complete A-to-Z app bundle...' : '')}
+              onFocus={(e) => e.currentTarget.select()}
+              rows={10}
+              className="w-full resize-y bg-transparent p-3 font-mono-tabular text-[11px] leading-relaxed text-[#fcd34d] focus:outline-none"
+            />
+          </div>
+        )}
+      </div>
+
       {/* Direct GitHub No-Link Short Code Generator */}
       <div className="rounded-xl border border-[#10b981]/40 bg-gradient-to-r from-[#0b1f29] to-[#0c1324] p-5 sm:p-6">
         <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">

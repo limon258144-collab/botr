@@ -37,6 +37,7 @@ export interface TradeAnalyzeRequestBody {
   priceText?: string;
   chartImageBase64?: string;
   chartImageMimeType?: string;
+  sourceType?: 'chart' | 'screen_share';
 }
 
 export interface AnalyzedSignalPayload {
@@ -163,6 +164,8 @@ function summarizeMarketInput(payload: TradeAnalyzeRequestBody): string {
   const hasScreenshot =
     typeof payload.chartImageBase64 === 'string' && payload.chartImageBase64.trim().length > 100;
 
+  const isScreenShare = payload.sourceType === 'screen_share';
+
   return `Live Chart Snapshot:
 - Asset: ${asset}
 - Timeframe: ${timeframe}
@@ -170,7 +173,7 @@ function summarizeMarketInput(payload: TradeAnalyzeRequestBody): string {
 - Visible Price: ${payload.priceText || payload.entryPrice || 'N/A'}
 - Recent Price Ticks: ${payload.priceTicks || 'N/A'}
 - 4-Slice Trajectory (S1 oldest -> S4 newest, higher % = higher price): ${payload.sliceSummary || 'N/A'} (VRange: ${payload.rangePct ?? 0}%)
-- Chart Screenshot Attached: ${hasScreenshot ? 'YES (PRIMARY SOURCE: inspect attached chart image carefully from left to right, especially the rightmost 5 candles)' : 'NO (rely on 4-slice trajectory, slope, and price ticks)'}
+- Chart Screenshot Attached: ${hasScreenshot ? (isScreenShare ? 'YES (LIVE SCREEN SHARE: inspect the candlestick chart in the center/left of the shared screen, focusing on the rightmost 5-8 candles and ignoring side UI/Buy/Sell buttons)' : 'YES (PRIMARY SOURCE: inspect attached chart image carefully from left to right, especially the rightmost 5 candles)') : 'NO (rely on 4-slice trajectory, slope, and price ticks)'}
 - Chart Visual Candle Bias (-1 bear to +1 bull): ${biasNum.toFixed(3)} (${biasDesc})
 - Visual Candle Slope (-1 downtrend to +1 uptrend): ${slopeNum.toFixed(3)} (${slopeDesc})
 - Scan Timestamp: ${new Date().toISOString()}`;
@@ -412,12 +415,18 @@ export async function processTradeAnalyze(
     const rCnt = Number(parsed.rightRedCount);
     const countBiasDown = Number.isFinite(gCnt) && Number.isFinite(rCnt) && rCnt > gCnt;
     const countBiasUp = Number.isFinite(gCnt) && Number.isFinite(rCnt) && gCnt > rCnt;
+    const strongVisualUp = countBiasUp && moveUp && !moveDown;
+    const strongVisualDown = countBiasDown && moveDown && !moveUp;
     const metricBiasDown =
       (typeof payload.canvasBias === 'number' && payload.canvasBias < 0) ||
       (typeof payload.canvasSlope === 'number' && payload.canvasSlope < 0);
 
     const direction: 'UP' | 'DOWN' =
-      explicitUp && !explicitDown
+      strongVisualUp
+        ? 'UP'
+        : strongVisualDown
+        ? 'DOWN'
+        : explicitUp && !explicitDown
         ? 'UP'
         : explicitDown && !explicitUp
         ? 'DOWN'

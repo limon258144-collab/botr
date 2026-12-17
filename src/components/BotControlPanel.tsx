@@ -11,6 +11,8 @@ import {
   KeyRound,
   Lock,
   Mic,
+  Monitor,
+  MonitorOff,
   Pencil,
   RotateCcw,
   Settings,
@@ -89,6 +91,9 @@ interface BotControlPanelProps {
   onSwitchApiKey?: (key: string) => void;
   onDeleteApiKeyHistory?: (key: string) => void;
   onClearApiKeyError?: () => void;
+  screenSharing?: boolean;
+  screenError?: string | null;
+  onToggleScreenShare?: () => void;
 }
 
 export const BotControlPanel: React.FC<BotControlPanelProps> = ({
@@ -141,7 +146,10 @@ export const BotControlPanel: React.FC<BotControlPanelProps> = ({
   onClearApiKey,
   onSwitchApiKey,
   onDeleteApiKeyHistory,
-  onClearApiKeyError
+  onClearApiKeyError,
+  screenSharing = false,
+  screenError = null,
+  onToggleScreenShare
 }) => {
   const t = TRANSLATIONS[lang];
   const [keyInput, setKeyInput] = useState('');
@@ -313,6 +321,29 @@ export const BotControlPanel: React.FC<BotControlPanelProps> = ({
                   : lang === 'bn'
                   ? 'কথা বলুন'
                   : 'Talk Live'}
+              </span>
+            </button>
+          )}
+
+          {hasApiAccess && onToggleScreenShare && (
+            <button
+              type="button"
+              onClick={onToggleScreenShare}
+              className={`btn-3d-key inline-flex items-center gap-1.5 whitespace-nowrap rounded-lg border px-3 py-1.5 text-xs font-bold ${
+                screenSharing
+                  ? 'border-[#10b981] bg-[#10b981]/20 text-[#34d399]'
+                  : 'border-[#00e5ff]/40 bg-[#00e5ff]/10 text-[#67e8f9] hover:bg-[#00e5ff]/20'
+              }`}
+            >
+              {screenSharing ? <Monitor className="h-3.5 w-3.5" /> : <MonitorOff className="h-3.5 w-3.5" />}
+              <span>
+                {screenSharing
+                  ? lang === 'bn'
+                    ? 'স্ক্রিন শেয়ার চালু'
+                    : 'Screen Live'
+                  : lang === 'bn'
+                  ? 'স্ক্রিন শেয়ার'
+                  : 'Share Screen'}
               </span>
             </button>
           )}
@@ -601,7 +632,43 @@ export const BotControlPanel: React.FC<BotControlPanelProps> = ({
           )}
 
           {showTalkPanel && (
-            <div className="rounded-xl border border-[#a855f7]/35 bg-[#091022] p-3.5">
+            <div className="space-y-2 rounded-xl border border-[#a855f7]/35 bg-[#091022] p-3.5">
+              {onToggleScreenShare && (
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-white/10 bg-[#060a14] px-3 py-2 text-xs">
+                  <div className="flex items-center gap-2">
+                    <Monitor className={`h-3.5 w-3.5 ${screenSharing ? 'text-[#10b981]' : 'text-[#00e5ff]'}`} />
+                    <span className="text-slate-300">
+                      {screenSharing
+                        ? lang === 'bn'
+                          ? 'স্ক্রিন শেয়ার চালু আছে — বট সরাসরি আপনার চার্ট দেখে স্ক্যান করবে।'
+                          : 'Screen Share is live — bot watches and screenshots your shared chart.'
+                        : lang === 'bn'
+                        ? 'বটকে লাইভ চার্ট দেখাতে স্ক্রিন শেয়ারের অনুমতি দিন।'
+                        : 'Allow Screen Share so the bot can see and scan your live chart.'}
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={onToggleScreenShare}
+                    className={`rounded-md px-2.5 py-1 text-[11px] font-bold ${
+                      screenSharing
+                        ? 'border border-[#ef4444]/40 bg-[#ef4444]/15 text-red-300 hover:bg-[#ef4444]/25'
+                        : 'bg-[#00e5ff] text-slate-950 hover:bg-[#33ecff]'
+                    }`}
+                  >
+                    {screenSharing
+                      ? lang === 'bn'
+                        ? 'বন্ধ করুন'
+                        : 'Stop Share'
+                      : lang === 'bn'
+                      ? 'অনুমতি দিন'
+                      : 'Allow Screen'}
+                  </button>
+                </div>
+              )}
+              {screenError && (
+                <p className="text-[11px] font-medium text-[#fbbf24]">{screenError}</p>
+              )}
               <LiveBotTalkPanel
                 lang={lang}
                 lastTrade={lastTrade}
