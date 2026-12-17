@@ -2,12 +2,91 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 
 export function useScreenShare() {
   const [screenSharing, setScreenSharing] = useState(false);
+  const [screenMode, setScreenMode] = useState<'display' | 'dom' | null>(null);
   const [screenError, setScreenError] = useState<string | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const modeRef = useRef<'display' | 'dom' | null>(null);
+  const domFrameRef = useRef<{ base64: string; mimeType: 'image/jpeg' } | null>(null);
+  const domTimerRef = useRef<number | null>(null);
+
+  const renderTerminalSvgFrame = useCallback(async (): Promise<{
+    base64: string;
+    mimeType: 'image/jpeg';
+  } | null> => {
+    try {
+      const svg = document.getElementById('tl-terminal-chart-svg');
+      if (!svg) return null;
+      const cloned = svg.cloneNode(true) as SVGSVGElement;
+      if (!cloned.getAttribute('xmlns')) {
+        cloned.setAttribute('xmlns', 'http://www.w3.org/2000/svg');
+      }
+      cloned.setAttribute('width', '760');
+      cloned.setAttribute('height', '320');
+      const serialized = new XMLSerializer().serializeToString(cloned);
+      const svgUrl = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(serialized);
+
+      return await new Promise((resolve) => {
+        let settled = false;
+        const t = window.setTimeout(() => {
+          if (!settled) {
+            settled = true;
+            resolve(null);
+          }
+        }, 400);
+
+        const img = new Image();
+        img.onload = () => {
+          if (settled) return;
+          settled = true;
+          window.clearTimeout(t);
+          try {
+            let canvas = canvasRef.current;
+            if (!canvas) {
+              canvas = document.createElement('canvas');
+              canvasRef.current = canvas;
+            }
+            canvas.width = 760;
+            canvas.height = 320;
+            const ctx = canvas.getContext('2d');
+            if (!ctx) {
+              resolve(null);
+              return;
+            }
+            ctx.fillStyle = '#0c1324';
+            ctx.fillRect(0, 0, canvas.width, canvas.height);
+            ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+            const dataUrl = canvas.toDataURL('image/jpeg', 0.8);
+            const idx = dataUrl.indexOf(',');
+            resolve(
+              idx !== -1 ? { base64: dataUrl.slice(idx + 1), mimeType: 'image/jpeg' } : null
+            );
+          } catch {
+            resolve(null);
+          }
+        };
+        img.onerror = () => {
+          if (!settled) {
+            settled = true;
+            window.clearTimeout(t);
+            resolve(null);
+          }
+        };
+        img.src = svgUrl;
+      });
+    } catch {
+      return null;
+    }
+  }, []);
 
   const stopScreenShare = useCallback(() => {
+    if (domTimerRef.current !== null) {
+      window.clearInterval(domTimerRef.current);
+      domTimerRef.current = null;
+    }
+    domFrameRef.current = null;
+    modeRef.current = null;
     const stream = streamRef.current;
     streamRef.current = null;
     if (stream) {
@@ -29,16 +108,39 @@ export function useScreenShare() {
       }
       videoRef.current = null;
     }
+    setScreenMode(null);
     setScreenSharing(false);
   }, []);
 
+  const activateDomChartWatch = useCallback(async (): Promise<boolean> => {
+    modeRef.current = 'dom';
+    setScreenMode('dom');
+    setScreenError(null);
+    setScreenSharing(true);
+    const first = await renderTerminalSvgFrame();
+    if (first && modeRef.current === 'dom') {
+      domFrameRef.current = first;
+    }
+    if (domTimerRef.current !== null) {
+      window.clearInterval(domTimerRef.current);
+    }
+    domTimerRef.current = window.setInterval(() => {
+      if (modeRef.current !== 'dom') return;
+      renderTerminalSvgFrame().then((frame) => {
+        if (frame && modeRef.current === 'dom') {
+          domFrameRef.current = frame;
+        }
+      });
+    }, 1400);
+    return true;
+  }, [renderTerminalSvgFrame]);
+
   const startScreenShare = useCallback(async (): Promise<boolean> => {
-    if (screenSharing && streamRef.current) {
+    if (screenSharing && (streamRef.current || modeRef.current === 'dom')) {
       return true;
     }
     if (typeof navigator === 'undefined' || !navigator.mediaDevices?.getDisplayMedia) {
-      setScreenError('এই ব্রাউজারে স্ক্রিন শেয়ার সাপোর্ট করে না।');
-      return false;
+      return activateDomChartWatch();
     }
 
     setScreenError(null);
@@ -53,8 +155,7 @@ export function useScreenShare() {
       const videoTrack = stream.getVideoTracks()[0];
       if (!videoTrack) {
         stream.getTracks().forEach((t) => t.stop());
-        setScreenError('স্ক্রিন ভিডিও পাওয়া যায়নি।');
-        return false;
+        return activateDomChartWatch();
       }
 
       const video = document.createElement('video');
@@ -65,6 +166,8 @@ export function useScreenShare() {
 
       streamRef.current = stream;
       videoRef.current = video;
+      modeRef.current = 'display';
+      setScreenMode('display');
       setScreenSharing(true);
 
       videoTrack.onended = () => {
@@ -72,20 +175,33 @@ export function useScreenShare() {
       };
       return true;
     } catch (err) {
+      const name = err instanceof Error ? err.name : '';
       const msg = err instanceof Error ? err.message : String(err);
+      if (name === 'NotSupportedError' || name === 'TypeError' || /not supported|not implemented|getDisplayMedia/i.test(msg)) {
+        return activateDomChartWatch();
+      }
       if (/cancel|abort|notallowed|permission|denied/i.test(msg)) {
         setScreenError('স্ক্রিন শেয়ারের অনুমতি দেওয়া হয়নি।');
       } else {
-        setScreenError('স্ক্রিন শেয়ার চালু করা যায়নি।');
+        return activateDomChartWatch();
       }
       return false;
     }
-  }, [screenSharing, stopScreenShare]);
+  }, [screenSharing, stopScreenShare, activateDomChartWatch]);
 
   const captureScreenFrame = useCallback((): {
     base64: string;
     mimeType: 'image/jpeg';
   } | null => {
+    if (modeRef.current === 'dom') {
+      renderTerminalSvgFrame().then((frame) => {
+        if (frame && modeRef.current === 'dom') {
+          domFrameRef.current = frame;
+        }
+      });
+      return domFrameRef.current;
+    }
+
     const video = videoRef.current;
     const stream = streamRef.current;
     if (!video || !stream || video.readyState < 2 || video.videoWidth <= 0 || video.videoHeight <= 0) {
@@ -116,7 +232,7 @@ export function useScreenShare() {
     } catch {
       return null;
     }
-  }, []);
+  }, [renderTerminalSvgFrame]);
 
   useEffect(() => {
     return () => {
@@ -126,6 +242,7 @@ export function useScreenShare() {
 
   return {
     screenSharing,
+    screenMode,
     screenError,
     startScreenShare,
     stopScreenShare,

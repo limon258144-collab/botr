@@ -131,15 +131,79 @@ function summarizeMarketInput(payload: TradeAnalyzeRequestBody): string {
     const recent5Dir =
       recent5Delta > 0 ? 'RISING (UPWARD)' : recent5Delta < 0 ? 'FALLING (DOWNWARD)' : 'FLAT';
 
+    const midIdx = Math.floor(candles.length / 2);
+    const firstHalf = candles.slice(0, midIdx);
+    const secondHalf = candles.slice(midIdx);
+    const firstHalfHigh = Math.max(...firstHalf.map((c) => Number(c.high)));
+    const firstHalfLow = Math.min(...firstHalf.map((c) => Number(c.low)));
+    const secondHalfHigh = Math.max(...secondHalf.map((c) => Number(c.high)));
+    const secondHalfLow = Math.min(...secondHalf.map((c) => Number(c.low)));
+    const higherHigh = secondHalfHigh > firstHalfHigh;
+    const higherLow = secondHalfLow > firstHalfLow;
+    const lowerHigh = secondHalfHigh < firstHalfHigh;
+    const lowerLow = secondHalfLow < firstHalfLow;
+
+    const structureLabel =
+      higherHigh && higherLow
+        ? 'UPTREND (Higher Highs + Higher Lows)'
+        : lowerHigh && lowerLow
+        ? 'DOWNTREND (Lower Highs + Lower Lows)'
+        : ema5 > ema13 && netDelta > 0
+        ? 'MILD UPTREND (Bullish EMA + Positive Net)'
+        : ema5 < ema13 && netDelta < 0
+        ? 'MILD DOWNTREND (Bearish EMA + Negative Net)'
+        : 'RANGING / CONSOLIDATION';
+
+    const pricePosPct =
+      totalRange > 0 ? Math.round(((lastClose - minL) / totalRange) * 100) : 50;
+
+    const describeCandlePsych = (c: CandleSummaryItem, prevC: CandleSummaryItem | undefined, label: string) => {
+      const range = Math.max(1e-8, Number(c.high) - Number(c.low));
+      const body = Math.abs(Number(c.close) - Number(c.open));
+      const upperWick = Number(c.high) - Math.max(Number(c.open), Number(c.close));
+      const lowerWick = Math.min(Number(c.open), Number(c.close)) - Number(c.low);
+      const bodyPct = Math.round((body / range) * 100);
+      const upPct = Math.round((upperWick / range) * 100);
+      const lowPct = Math.round((lowerWick / range) * 100);
+      const isGreen = Number(c.close) >= Number(c.open);
+      const tags: string[] = [];
+      if (bodyPct <= 18) tags.push('Doji/Indecision');
+      else if (bodyPct >= 65) tags.push(isGreen ? 'Strong Bull Momentum' : 'Strong Bear Momentum');
+      if (lowPct >= 38 && lowPct > upPct + 12) tags.push('Lower-Wick Buyer Rejection');
+      if (upPct >= 38 && upPct > lowPct + 12) tags.push('Upper-Wick Seller Rejection');
+      if (prevC) {
+        const prevBull = Number(prevC.close) >= Number(prevC.open);
+        if (!prevBull && isGreen && Number(c.close) > Number(prevC.open) && Number(c.open) <= Number(prevC.close)) {
+          tags.push('Bullish Engulfing');
+        } else if (prevBull && !isGreen && Number(c.close) < Number(prevC.open) && Number(c.open) >= Number(prevC.close)) {
+          tags.push('Bearish Engulfing');
+        }
+      }
+      return `${label}: ${isGreen ? 'GREEN(Bull)' : 'RED(Bear)'} [Body ${bodyPct}%, UpWick ${upPct}%, LowWick ${lowPct}%${tags.length ? ' -> ' + tags.join(', ') : ''}]`;
+    };
+
+    const psychLines = recent3
+      .map((c, idx) =>
+        describeCandlePsych(
+          c,
+          idx > 0 ? recent3[idx - 1] : candles[candles.length - recent3.length - 1],
+          idx === recent3.length - 1 ? 'Current' : `Prev-${recent3.length - 1 - idx}`
+        )
+      )
+      .join('\n  ');
+
     return `Market Snapshot:
 - Asset: ${asset}
 - Timeframe: ${timeframe}
 - Trade Count: ${tradeCount}
+- Market Structure: ${structureLabel}
+- Price Position in Range: ${pricePosPct}% (0%=Support Low ${minL.toFixed(5)}, 100%=Resistance High ${maxH.toFixed(5)})
 - Latest Price: ${latest?.close ?? payload.entryPrice ?? 'N/A'} (Prev Close: ${prev?.close ?? 'N/A'}, Full Window Delta: ${netDelta >= 0 ? '+' : ''}${netDelta.toFixed(5)}, Trend Efficiency: ${trendEfficiency.toFixed(2)})
-- Immediate Last 5 Candles: ${bull5} Bullish (Green) / ${bear5} Bearish (Red), Net Move: ${recent5Delta >= 0 ? '+' : ''}${recent5Delta.toFixed(5)} -> ${recent5Dir}
+- Immediate Last 5 Candles: ${bull5} Green / ${bear5} Red, Net Move: ${recent5Delta >= 0 ? '+' : ''}${recent5Delta.toFixed(5)} -> ${recent5Dir}
 - EMA(5): ${ema5.toFixed(5)} vs EMA(13): ${ema13.toFixed(5)} (${ema5 >= ema13 ? 'BULLISH: EMA5 >= EMA13' : 'BEARISH: EMA5 < EMA13'})
 - Computed RSI(14): ${rsi14}
-- Last 3 Candles: ${bull3} Bullish / ${bear3} Bearish
+- Last 3 Candles Psychology (Body/Wick/Rejection):
+  ${psychLines}
 - Recent 8 OHLC (open>close): ${recentSeries}`;
   }
 
@@ -307,7 +371,7 @@ export async function processTradeAnalyze(
 
     const callAnalyzeModel = async (
       model: string,
-      isHydrogen: boolean,
+      thinkingLevel: ThinkingLevel | null,
       timeoutMs: number
     ): Promise<TradeAnalyzeResult> => {
     console.log(
@@ -318,21 +382,34 @@ export async function processTradeAnalyze(
       contents: [{ role: 'user', parts: userParts }],
       config: {
         abortSignal: AbortSignal.timeout(timeoutMs),
-        ...(isHydrogen
-          ? { thinkingConfig: { thinkingLevel: ThinkingLevel.LOW } }
+        ...(thinkingLevel
+          ? { thinkingConfig: { thinkingLevel } }
           : {
-              temperature: 0.35,
-              maxOutputTokens: 320
+              temperature: 0.25,
+              maxOutputTokens: 380
             }),
         systemInstruction:
-          'You are TRADE LENS objective short-term chart analyst. Inspect the attached live chart image carefully from left to right (especially the rightmost 5 candles, their green/red colors, body direction, and slope) together with the numeric metrics.\nOBJECTIVE 50/50 DECISION RULES:\n1) Never prefer UP or DOWN by default; judge purely from the actual current chart evidence.\n2) First fill rightCandlesObservation (describe what the rightmost 5 candles are visibly doing), count rightGreenCount and rightRedCount (0-5), and set priceMove to RISING or FALLING.\n3) Set direction to UP when the rightmost candles/slope/metrics show bullish upward momentum or support bounce, OR set direction to DOWN when the rightmost candles/slope/metrics show bearish downward momentum or resistance rejection.\n4) Set confidence integer 65-95, rsi integer 15-85, emaTrend to BULLISH or BEARISH, reason3Words (2-4 word Bengali reason matching direction), and reason3WordsEn (English).',
+          'You are TRADE LENS professional Price Action & Candlestick Psychology analyst. Analyze the attached chart image from left to right (together with any metrics) using strict price-action rules — ZERO default bias toward UP or DOWN.\n' +
+          'STEP-BY-STEP ANALYSIS RULES:\n' +
+          '1) Identify marketTrend: look at swing highs and swing lows across the chart (Higher Highs + Higher Lows = UPTREND; Lower Highs + Lower Lows = DOWNTREND; flat = RANGING).\n' +
+          '2) Analyze candlePsychology on the rightmost 3 candles: inspect body strength (full body momentum vs weak body exhaustion), upper/lower wicks (long lower wick = buyer rejection / support defense; long upper wick = seller rejection / resistance pushback), and engulfing or pullback-continuation patterns.\n' +
+          '3) Count rightGreenCount and rightRedCount among the rightmost 5 candles (0-5) and set priceMove (RISING or FALLING).\n' +
+          '4) Decide direction (UP or DOWN) purely from Candlestick Psychology + Trend Structure:\n' +
+          '   - Output UP when: uptrend continuation / bullish momentum / bullish engulfing / strong lower-wick buyer rejection from support / healthy red pullback finishing with buyer defense.\n' +
+          '   - Output DOWN when: downtrend continuation / bearish momentum / bearish engulfing / strong upper-wick seller rejection from resistance / weak green bounce failing under resistance.\n' +
+          '   - NEVER output DOWN just because a candle is slightly high if the overall trend and candle psychology show strong UP momentum; conversely NEVER force UP during clear bearish breakdown or upper-wick seller rejection.\n' +
+          '5) Output confidence (65-95), rsi (15-85), emaTrend (BULLISH or BEARISH), and concise 2-4 word Bengali reason3Words + English reason3WordsEn describing the exact candlestick psychology setup.',
         responseMimeType: 'application/json',
         responseSchema: {
           type: Type.OBJECT,
           properties: {
-            rightCandlesObservation: {
+            marketTrend: {
               type: Type.STRING,
-              description: '1 short sentence describing the rightmost 5 candles in the chart image from left to right'
+              description: 'Exact word UPTREND, DOWNTREND, or RANGING observed from swing highs/lows'
+            },
+            candlePsychology: {
+              type: Type.STRING,
+              description: '1 concise sentence describing body size, wicks/rejections, and buyer vs seller control in the rightmost 3 candles'
             },
             rightGreenCount: {
               type: Type.INTEGER,
@@ -344,11 +421,11 @@ export async function processTradeAnalyze(
             },
             priceMove: {
               type: Type.STRING,
-              description: 'Exact word RISING if price/candles moved up, or FALLING if price/candles moved down'
+              description: 'RISING if price trajectory moved upward, or FALLING if downward'
             },
             direction: {
               type: Type.STRING,
-              description: 'Exact word UP or DOWN matching the actual chart momentum'
+              description: 'Final trade direction: UP (for Call/Buy) or DOWN (for Put/Sell) strictly matching marketTrend and candlePsychology'
             },
             confidence: {
               type: Type.INTEGER,
@@ -356,11 +433,11 @@ export async function processTradeAnalyze(
             },
             reason3Words: {
               type: Type.STRING,
-              description: 'Concise 2 to 4 word Bengali technical reason'
+              description: 'Concise 2 to 4 word Bengali candlestick psychology reason matching direction'
             },
             reason3WordsEn: {
               type: Type.STRING,
-              description: 'Concise 2 to 4 word English technical reason'
+              description: 'Concise 2 to 4 word English candlestick psychology reason matching direction'
             },
             rsi: {
               type: Type.INTEGER,
@@ -368,11 +445,12 @@ export async function processTradeAnalyze(
             },
             emaTrend: {
               type: Type.STRING,
-              description: 'Exact word BULLISH or BEARISH'
+              description: 'BULLISH or BEARISH'
             }
           },
           required: [
-            'rightCandlesObservation',
+            'marketTrend',
+            'candlePsychology',
             'rightGreenCount',
             'rightRedCount',
             'priceMove',
@@ -400,35 +478,37 @@ export async function processTradeAnalyze(
     }
 
     const parsed = JSON.parse(rawText) as Partial<AnalyzedSignalPayload> & {
+      marketTrend?: string;
       priceMove?: string;
       rightGreenCount?: number;
       rightRedCount?: number;
     };
     const rawDir = String(parsed.direction || '').toUpperCase().trim();
+    const rawMarketTrend = String(parsed.marketTrend || '').toUpperCase().trim();
     const rawMove = String(parsed.priceMove || '').toUpperCase().trim();
     const rawTrend = String(parsed.emaTrend || '').toUpperCase().trim();
     const explicitUp = /\b(UP|BUY|CALL|HIGHER)\b/.test(rawDir);
     const explicitDown = /\b(DOWN|SELL|PUT|LOWER)\b/.test(rawDir);
-    const moveUp = /\b(RISING|UP|BULLISH)\b/.test(rawMove);
-    const moveDown = /\b(FALLING|DOWN|BEARISH)\b/.test(rawMove);
+    const moveUp = /\b(RISING|UP|BULLISH|UPTREND)\b/.test(rawMove);
+    const moveDown = /\b(FALLING|DOWN|BEARISH|DOWNTREND)\b/.test(rawMove);
+    const trendUp = /\b(UPTREND|BULLISH|UP)\b/.test(rawMarketTrend);
+    const trendDown = /\b(DOWNTREND|BEARISH|DOWN)\b/.test(rawMarketTrend);
     const gCnt = Number(parsed.rightGreenCount);
     const rCnt = Number(parsed.rightRedCount);
     const countBiasDown = Number.isFinite(gCnt) && Number.isFinite(rCnt) && rCnt > gCnt;
     const countBiasUp = Number.isFinite(gCnt) && Number.isFinite(rCnt) && gCnt > rCnt;
-    const strongVisualUp = countBiasUp && moveUp && !moveDown;
-    const strongVisualDown = countBiasDown && moveDown && !moveUp;
     const metricBiasDown =
       (typeof payload.canvasBias === 'number' && payload.canvasBias < 0) ||
       (typeof payload.canvasSlope === 'number' && payload.canvasSlope < 0);
 
     const direction: 'UP' | 'DOWN' =
-      strongVisualUp
-        ? 'UP'
-        : strongVisualDown
-        ? 'DOWN'
-        : explicitUp && !explicitDown
+      explicitUp && !explicitDown
         ? 'UP'
         : explicitDown && !explicitUp
+        ? 'DOWN'
+        : trendUp && !trendDown
+        ? 'UP'
+        : trendDown && !trendUp
         ? 'DOWN'
         : moveUp && !moveDown
         ? 'UP'
@@ -517,7 +597,7 @@ export async function processTradeAnalyze(
       if (settled || hedgeStarted) return;
       hedgeStarted = true;
       pendingCount += 1;
-      callAnalyzeModel('gemini-3.5-flash-lite', false, Math.max(2000, budgetMs - 1400))
+      callAnalyzeModel('gemini-4-hydrogen', ThinkingLevel.MINIMAL, Math.max(2500, budgetMs - 3000))
         .then(finish)
         .catch((err) => {
           lastErr = err;
@@ -530,13 +610,13 @@ export async function processTradeAnalyze(
     };
 
     deadlineTimer = setTimeout(() => {
-      const mapped = mapGeminiError(lastErr || new Error('Request timeout after 5.2s'));
+      const mapped = mapGeminiError(lastErr || new Error('Request timeout'));
       finish({ status: mapped.status, body: { error: mapped.message } });
     }, budgetMs);
 
-    hedgeTimer = setTimeout(startHedge, Math.min(2300, Math.floor(budgetMs * 0.55)));
+    hedgeTimer = setTimeout(startHedge, Math.min(4800, Math.floor(budgetMs * 0.65)));
 
-    callAnalyzeModel('gemini-4-hydrogen', true, Math.min(4200, budgetMs))
+    callAnalyzeModel('gemini-4-hydrogen', ThinkingLevel.LOW, Math.min(7200, budgetMs))
       .then(finish)
       .catch((err) => {
         lastErr = err;
@@ -558,7 +638,7 @@ export async function processTradeAnalyze(
   };
 
   const overallStart = Date.now();
-  const TOTAL_BUDGET_MS = 6500;
+  const TOTAL_BUDGET_MS = 11000;
   let lastResult: TradeAnalyzeResult = {
     status: 500,
     body: { error: 'Gemini analysis failed.' }
@@ -573,10 +653,10 @@ export async function processTradeAnalyze(
 
     const elapsed = Date.now() - overallStart;
     const remaining = TOTAL_BUDGET_MS - elapsed;
-    if (remaining < 1800 && attempt > 0) break;
+    if (remaining < 2400 && attempt > 0) break;
 
     const currentKey = candidatePool[attempt % candidatePool.length];
-    const perKeyBudget = Math.max(2200, Math.min(5400, remaining));
+    const perKeyBudget = Math.max(3200, Math.min(8200, remaining));
     const result = await runAnalyzeWithKey(currentKey, perKeyBudget);
     if (result.status === 200) {
       markKeySuccess(currentKey);

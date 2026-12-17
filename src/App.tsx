@@ -335,6 +335,7 @@ export default function App() {
   const [lastAutoClickedAction, setLastAutoClickedAction] = useState<SignalDirection | null>(null);
   const {
     screenSharing,
+    screenMode,
     screenError,
     startScreenShare,
     stopScreenShare,
@@ -342,6 +343,8 @@ export default function App() {
   } = useScreenShare();
   const captureScreenFrameRef = useRef(captureScreenFrame);
   captureScreenFrameRef.current = captureScreenFrame;
+  const screenModeRef = useRef(screenMode);
+  screenModeRef.current = screenMode;
 
   // Simulated Market Terminal State
   const [selectedAsset, setSelectedAsset] = useState('EUR/USD (OTC)');
@@ -1213,7 +1216,7 @@ export default function App() {
         }
         const sharedScreenSnap = captureScreenFrameRef.current();
         const chartSnap = sharedScreenSnap || (await captureTerminalChartScreenshot());
-        const isExternalScreenShare = Boolean(sharedScreenSnap);
+        const isExternalScreenShare = Boolean(sharedScreenSnap) && screenModeRef.current === 'display';
         const bodyPayload = JSON.stringify({
           mode: 'analyze',
           apiKey: snap.confirmedApiKey,

@@ -988,7 +988,7 @@
       if (!drewAny || !octx) return empty;
 
       var scanX = Math.max(0, Math.floor(outW * 0.06));
-      var scanW = Math.max(40, Math.floor(outW * 0.86));
+      var scanW = Math.max(40, Math.floor(outW * 0.84));
       var scanY = Math.floor(outH * 0.08);
       var scanH = Math.max(24, Math.floor(outH * 0.82));
       var img = octx.getImageData(scanX, scanY, scanW, scanH).data;
@@ -1133,6 +1133,8 @@
   var screenShareCanvas = null;
   var screenShareCtx = null;
   var screenShareTimer = null;
+  var screenShareMode = '';
+  var cachedDomScreenFrame = null;
 
   function clearWidgetLiveVideoTimer() {
     if (screenShareTimer) {
@@ -1141,33 +1143,43 @@
     }
   }
 
+  function pushOneLiveVideoFrame() {
+    if (!state.screenSharing || !liveSessionActive || !liveReady || !liveWs || liveWs.readyState !== 1 || !state.talkActive || state.talkMuted) {
+      return;
+    }
+    var frame = captureWidgetScreenFrame();
+    if (!frame || !frame.base64) return;
+    try {
+      liveWs.send(JSON.stringify({
+        realtimeInput: {
+          video: {
+            data: frame.base64,
+            mimeType: frame.mimeType || 'image/jpeg'
+          }
+        }
+      }));
+    } catch (e) {}
+  }
+
   function syncWidgetLiveVideoLoop() {
     clearWidgetLiveVideoTimer();
     if (!state.screenSharing || !liveSessionActive || !liveReady || !liveWs || liveWs.readyState !== 1 || !state.talkActive || state.talkMuted) {
       return;
     }
+    pushOneLiveVideoFrame();
     screenShareTimer = setInterval(function () {
       if (!state.screenSharing || !liveSessionActive || !liveReady || !liveWs || liveWs.readyState !== 1 || !state.talkActive || state.talkMuted) {
         clearWidgetLiveVideoTimer();
         return;
       }
-      var frame = captureWidgetScreenFrame();
-      if (!frame || !frame.base64) return;
-      try {
-        liveWs.send(JSON.stringify({
-          realtimeInput: {
-            video: {
-              data: frame.base64,
-              mimeType: frame.mimeType || 'image/jpeg'
-            }
-          }
-        }));
-      } catch (e) {}
+      pushOneLiveVideoFrame();
     }, 1800);
   }
 
   function stopWidgetScreenShare() {
     clearWidgetLiveVideoTimer();
+    screenShareMode = '';
+    cachedDomScreenFrame = null;
     if (screenShareStream) {
       try {
         var tks = screenShareStream.getTracks();
@@ -1183,10 +1195,74 @@
       screenShareVideo = null;
     }
     state.screenSharing = false;
+    state.screenError = '';
     renderPanel();
   }
 
+  function captureDomChartFrameForLive() {
+    try {
+      var snap = captureQuotexChartSnapshot(true);
+      if (snap && snap.imageBase64) {
+        cachedDomScreenFrame = { base64: snap.imageBase64, mimeType: snap.mimeType || 'image/jpeg' };
+        return cachedDomScreenFrame;
+      }
+      var svgs = document.querySelectorAll('svg');
+      var bestSvg = null;
+      var bestArea = 0;
+      for (var i = 0; i < svgs.length; i++) {
+        var el = svgs[i];
+        if (!el || (el.closest && (el.closest('#tl-root') || el.closest('#tl-root-host')))) continue;
+        var rect = el.getBoundingClientRect();
+        if (!rect || rect.width < 160 || rect.height < 80) continue;
+        var area = rect.width * rect.height;
+        if (area > bestArea) {
+          bestArea = area;
+          bestSvg = el;
+        }
+      }
+      if (bestSvg && typeof XMLSerializer !== 'undefined') {
+        var r = bestSvg.getBoundingClientRect();
+        var clone = bestSvg.cloneNode(true);
+        clone.setAttribute('xmlns', 'http://www.w3.org/2000/svg');
+        var xml = new XMLSerializer().serializeToString(clone);
+        var blob = new Blob([xml], { type: 'image/svg+xml;charset=utf-8' });
+        var url = URL.createObjectURL(blob);
+        var im = new Image();
+        im.onload = function () {
+          try {
+            var sc = Math.min(1, 768 / Math.max(1, r.width));
+            var cw = Math.max(240, Math.round(r.width * sc));
+            var ch = Math.max(140, Math.round(r.height * sc));
+            if (!screenShareCanvas) {
+              screenShareCanvas = document.createElement('canvas');
+              screenShareCtx = screenShareCanvas.getContext('2d');
+            }
+            if (screenShareCtx) {
+              screenShareCanvas.width = cw;
+              screenShareCanvas.height = ch;
+              screenShareCtx.fillStyle = '#0c1324';
+              screenShareCtx.fillRect(0, 0, cw, ch);
+              screenShareCtx.drawImage(im, 0, 0, cw, ch);
+              var du = screenShareCanvas.toDataURL('image/jpeg', 0.78);
+              var ci = du.indexOf(',');
+              if (ci !== -1) {
+                cachedDomScreenFrame = { base64: du.slice(ci + 1), mimeType: 'image/jpeg' };
+              }
+            }
+          } catch (ce) {}
+          try { URL.revokeObjectURL(url); } catch (re) {}
+        };
+        im.onerror = function () { try { URL.revokeObjectURL(url); } catch (re) {} };
+        im.src = url;
+      }
+    } catch (e) {}
+    return cachedDomScreenFrame;
+  }
+
   function captureWidgetScreenFrame() {
+    if (screenShareMode === 'dom') {
+      return captureDomChartFrameForLive();
+    }
     if (!screenShareStream || !screenShareVideo) return null;
     if (screenShareVideo.readyState < 2) return null;
     var vw = screenShareVideo.videoWidth || 0;
@@ -1213,14 +1289,22 @@
     }
   }
 
+  function activateWidgetDomScreenWatch() {
+    screenShareMode = 'dom';
+    state.screenSharing = true;
+    state.screenError = '';
+    captureDomChartFrameForLive();
+    renderPanel();
+    syncWidgetLiveVideoLoop();
+    return true;
+  }
+
   function startWidgetScreenShare() {
-    if (state.screenSharing && screenShareStream) {
+    if (state.screenSharing && (screenShareStream || screenShareMode === 'dom')) {
       return Promise.resolve(true);
     }
     if (!navigator.mediaDevices || typeof navigator.mediaDevices.getDisplayMedia !== 'function') {
-      state.screenError = 'এই ব্রাউজারে স্ক্রিন শেয়ার সাপোর্ট করে না।';
-      renderPanel();
-      return Promise.resolve(false);
+      return Promise.resolve(activateWidgetDomScreenWatch());
     }
     state.screenError = '';
     return navigator.mediaDevices.getDisplayMedia({
@@ -1230,9 +1314,7 @@
       var vTracks = stream.getVideoTracks();
       if (!vTracks.length) {
         try { stream.getTracks().forEach(function (t) { t.stop(); }); } catch (e) {}
-        state.screenError = 'স্ক্রিনের কোনো ভিডিও পাওয়া যায়নি।';
-        renderPanel();
-        return false;
+        return activateWidgetDomScreenWatch();
       }
       vTracks[0].onended = function () {
         stopWidgetScreenShare();
@@ -1244,6 +1326,7 @@
       vid.srcObject = stream;
       screenShareStream = stream;
       screenShareVideo = vid;
+      screenShareMode = 'display';
       return Promise.resolve(vid.play()).catch(function () {}).then(function () {
         state.screenSharing = true;
         state.screenError = '';
@@ -1253,14 +1336,17 @@
       });
     }).catch(function (err) {
       var nm = (err && err.name) || '';
-      if (nm !== 'NotAllowedError' && nm !== 'AbortError') {
-        state.screenError = 'স্ক্রিন শেয়ার চালু করা যায়নি।';
-      } else {
-        state.screenError = 'স্ক্রিন শেয়ার পারমিশন বাতিল হয়েছে।';
+      var msg = (err && err.message) || '';
+      if (nm === 'NotSupportedError' || nm === 'TypeError' || /not supported|not implemented|getDisplayMedia/i.test(msg)) {
+        return activateWidgetDomScreenWatch();
       }
-      state.screenSharing = false;
-      renderPanel();
-      return false;
+      if (nm === 'NotAllowedError' || nm === 'AbortError') {
+        state.screenError = 'স্ক্রিন শেয়ার অনুমতি বাতিল হয়েছে।';
+        state.screenSharing = false;
+        renderPanel();
+        return false;
+      }
+      return activateWidgetDomScreenWatch();
     });
   }
 
@@ -1274,7 +1360,7 @@
 
   function captureChartScreenshotAsync(baseSnap, callback) {
     var screenFrame = state.screenSharing ? captureWidgetScreenFrame() : null;
-    if (baseSnap && baseSnap.imageBase64 && baseSnap.hasVisualContent && (baseSnap.greenPx + baseSnap.redPx >= 8 || !screenFrame)) {
+    if (baseSnap && baseSnap.imageBase64 && baseSnap.hasVisualContent && ((baseSnap.greenPx + baseSnap.redPx >= 24 && (baseSnap.rangePct || 0) >= 4) || !screenFrame)) {
       callback(baseSnap);
       return;
     }
@@ -1282,7 +1368,7 @@
       baseSnap.imageBase64 = screenFrame.base64;
       baseSnap.mimeType = screenFrame.mimeType || 'image/jpeg';
       baseSnap.hasVisualContent = true;
-      baseSnap.fromScreenShare = true;
+      baseSnap.fromScreenShare = (screenShareMode === 'display');
       callback(baseSnap);
       return;
     }
@@ -4699,6 +4785,7 @@
     sampleLivePriceTick(priceText);
     var priceTicks = getPriceTickSummary();
 
+    var startChartCapture = function () {
     captureChartScreenshotAsync(initialChartSnap, function (chartSnap) {
       var canvasBias = chartSnap.bias;
       var canvasSlope = chartSnap.slope;
@@ -4744,35 +4831,41 @@
         }
         var isScreenShareSrc = !!(chartSnap && chartSnap.fromScreenShare);
         var sysText =
-          'You are TRADE LENS objective short-term chart analyst. Inspect the attached live chart screenshot carefully from left to right (especially the rightmost 5 candles, green/red colors, body direction, wicks, and slope)' +
-          (isScreenShareSrc ? ' (NOTE: This is a live Screen Share capture — focus on the candlestick chart area and ignore side Buy/Sell buttons or overlays)' : ', 4-slice trajectory (S1->S4), green/red candle pixels, and recent live price ticks') +
-          '.\nOBJECTIVE 50/50 DECISION RULES:\n' +
-          '1) Never prefer UP or DOWN by default; judge purely from the actual current chart evidence.\n' +
-          '2) First fill rightCandlesObservation (describe what the rightmost 5 candles are visibly doing), count rightGreenCount and rightRedCount (0-5), and set priceMove to RISING or FALLING.\n' +
-          '3) Set direction to UP when the rightmost candles/slope/metrics show bullish upward momentum or support bounce, OR set direction to DOWN when the rightmost candles/slope/metrics show bearish downward momentum or resistance rejection.\n' +
-          '4) Output confidence integer 65-95, rsi integer 15-85, emaTrend BULLISH or BEARISH, reason3Words (2-4 word Bengali technical reason matching direction), and reason3WordsEn (English).';
+          'You are TRADE LENS professional Price Action & Candlestick Psychology analyst. Analyze the attached live chart screenshot from left to right' +
+          (isScreenShareSrc ? ' (NOTE: Live Screen Share capture — focus on the candlestick chart area and ignore side Buy/Sell buttons or overlays)' : ' together with 4-slice trajectory (S1->S4), green/red candle pixels, and live price ticks') +
+          ' using strict price-action rules — ZERO default bias toward UP or DOWN.\n' +
+          'STEP-BY-STEP ANALYSIS RULES:\n' +
+          '1) Identify marketTrend: inspect swing highs and swing lows across the chart (Higher Highs + Higher Lows = UPTREND; Lower Highs + Lower Lows = DOWNTREND; flat = RANGING).\n' +
+          '2) Analyze candlePsychology on the rightmost 3 candles: inspect body strength (full body momentum vs weak body exhaustion), upper/lower wicks (long lower wick = buyer rejection / support defense; long upper wick = seller rejection / resistance pushback), and engulfing or pullback-continuation patterns.\n' +
+          '3) Count rightGreenCount and rightRedCount among the rightmost 5 candles (0-5) and set priceMove (RISING or FALLING).\n' +
+          '4) Decide direction (UP or DOWN) purely from Candlestick Psychology + Trend Structure:\n' +
+          '   - Output UP when: uptrend continuation / bullish momentum / bullish engulfing / strong lower-wick buyer rejection from support / healthy red pullback finishing with buyer defense.\n' +
+          '   - Output DOWN when: downtrend continuation / bearish momentum / bearish engulfing / strong upper-wick seller rejection from resistance / weak green bounce failing under resistance.\n' +
+          '   - NEVER output DOWN just because a candle is slightly high if trend & candle psychology show strong UP momentum; conversely NEVER force UP during clear bearish breakdown or upper-wick seller rejection.\n' +
+          '5) Output confidence integer 65-95, rsi integer 15-85, emaTrend BULLISH or BEARISH, reason3Words (2-4 word Bengali candlestick psychology reason matching direction), and reason3WordsEn (English).';
         var schema = {
           type: 'OBJECT',
           properties: {
-            rightCandlesObservation: { type: 'STRING', description: '1 short sentence describing the rightmost 5 candles in the chart image from left to right' },
+            marketTrend: { type: 'STRING', description: 'Exact word UPTREND, DOWNTREND, or RANGING observed from swing highs/lows' },
+            candlePsychology: { type: 'STRING', description: '1 concise sentence describing body size, wicks/rejections, and buyer vs seller control in the rightmost 3 candles' },
             rightGreenCount: { type: 'INTEGER', description: 'Number of green/bullish candles among the rightmost 5 candles (0-5)' },
             rightRedCount: { type: 'INTEGER', description: 'Number of red/bearish candles among the rightmost 5 candles (0-5)' },
-            priceMove: { type: 'STRING', description: 'Exact word RISING if price/candles moved up, or FALLING if price/candles moved down' },
-            direction: { type: 'STRING', description: 'Exact word UP or DOWN matching the actual chart momentum' },
+            priceMove: { type: 'STRING', description: 'RISING if price trajectory moved upward, or FALLING if downward' },
+            direction: { type: 'STRING', description: 'Final trade direction: UP (for Call/Buy) or DOWN (for Put/Sell) strictly matching marketTrend and candlePsychology' },
             confidence: { type: 'INTEGER', description: 'Confidence score integer 65-95' },
-            reason3Words: { type: 'STRING', description: 'Concise 2 to 4 word Bengali technical reason' },
-            reason3WordsEn: { type: 'STRING', description: 'Concise 2 to 4 word English technical reason' },
+            reason3Words: { type: 'STRING', description: 'Concise 2 to 4 word Bengali candlestick psychology reason matching direction' },
+            reason3WordsEn: { type: 'STRING', description: 'Concise 2 to 4 word English candlestick psychology reason matching direction' },
             rsi: { type: 'INTEGER', description: 'RSI integer between 15 and 85' },
-            emaTrend: { type: 'STRING', description: 'Exact word BULLISH or BEARISH' }
+            emaTrend: { type: 'STRING', description: 'BULLISH or BEARISH' }
           },
-          required: ['rightCandlesObservation', 'rightGreenCount', 'rightRedCount', 'priceMove', 'direction', 'confidence', 'reason3Words', 'reason3WordsEn', 'rsi', 'emaTrend']
+          required: ['marketTrend', 'candlePsychology', 'rightGreenCount', 'rightRedCount', 'priceMove', 'direction', 'confidence', 'reason3Words', 'reason3WordsEn', 'rsi', 'emaTrend']
         };
 
-        function callAnalyzeModel(activeKey, modelName, isHydrogen, timeoutMs) {
+        function callAnalyzeModel(activeKey, modelName, thinkingLevel, timeoutMs) {
           var url = 'https://generativelanguage.googleapis.com/v1beta/models/' + modelName + ':generateContent?key=' + encodeURIComponent(activeKey);
-          var genCfg = isHydrogen
-            ? { responseMimeType: 'application/json', responseSchema: schema, thinkingConfig: { thinkingLevel: 'LOW' } }
-            : { temperature: 0.35, maxOutputTokens: 320, responseMimeType: 'application/json', responseSchema: schema };
+          var genCfg = thinkingLevel
+            ? { responseMimeType: 'application/json', responseSchema: schema, thinkingConfig: { thinkingLevel: thinkingLevel } }
+            : { temperature: 0.25, maxOutputTokens: 380, responseMimeType: 'application/json', responseSchema: schema };
           var reqParts = [];
           if (hasChartImage) {
             reqParts.push({
@@ -4840,14 +4933,14 @@
               if (settled || hedgeStarted) return;
               hedgeStarted = true;
               pending += 1;
-              callAnalyzeModel(activeKey, 'gemini-3.5-flash-lite', false, 2800).then(finishOk).catch(function (err2) {
+              callAnalyzeModel(activeKey, 'gemini-4-hydrogen', 'MINIMAL', 4200).then(finishOk).catch(function (err2) {
                 lastErr = err2;
                 pending -= 1;
                 if (pending <= 0 && !settled) { settled = true; reject(lastErr); }
               });
             };
-            hedgeTimer = setTimeout(startSecond, 2300);
-            callAnalyzeModel(activeKey, 'gemini-4-hydrogen', true, 4200).then(finishOk).catch(function (err1) {
+            hedgeTimer = setTimeout(startSecond, 4800);
+            callAnalyzeModel(activeKey, 'gemini-4-hydrogen', 'LOW', 7200).then(finishOk).catch(function (err1) {
               lastErr = err1;
               pending -= 1;
               if (isBadKeyErrMsg(err1 && err1.message)) {
@@ -4950,25 +5043,26 @@
           state.scanning = false;
           laser.classList.remove('run');
           var rawDir = String(sig.direction || '').toUpperCase().trim();
+          var rawMarketTrend = String(sig.marketTrend || '').toUpperCase().trim();
           var rawMove = String(sig.priceMove || '').toUpperCase().trim();
           var rawTrend = String(sig.emaTrend || '').toUpperCase().trim();
           var hasExplicitUp = /\b(UP|BUY|CALL|HIGHER)\b/.test(rawDir);
           var hasExplicitDown = /\b(DOWN|SELL|PUT|LOWER)\b/.test(rawDir);
-          var moveUp = /\b(RISING|UP|BULLISH)\b/.test(rawMove);
-          var moveDown = /\b(FALLING|DOWN|BEARISH)\b/.test(rawMove);
+          var moveUp = /\b(RISING|UP|BULLISH|UPTREND)\b/.test(rawMove);
+          var moveDown = /\b(FALLING|DOWN|BEARISH|DOWNTREND)\b/.test(rawMove);
+          var trendUp = /\b(UPTREND|BULLISH|UP)\b/.test(rawMarketTrend);
+          var trendDown = /\b(DOWNTREND|BEARISH|DOWN)\b/.test(rawMarketTrend);
           var gCnt = Number(sig.rightGreenCount);
           var rCnt = Number(sig.rightRedCount);
           var countUp = isFinite(gCnt) && isFinite(rCnt) && gCnt > rCnt;
           var countDown = isFinite(gCnt) && isFinite(rCnt) && rCnt > gCnt;
-          var strongVisualUp = countUp && moveUp && !moveDown;
-          var strongVisualDown = countDown && moveDown && !moveUp;
-          var dir = strongVisualUp
-            ? 'UP'
-            : strongVisualDown
-            ? 'DOWN'
-            : (hasExplicitUp && !hasExplicitDown)
+          var dir = (hasExplicitUp && !hasExplicitDown)
             ? 'UP'
             : (hasExplicitDown && !hasExplicitUp)
+            ? 'DOWN'
+            : (trendUp && !trendDown)
+            ? 'UP'
+            : (trendDown && !trendUp)
             ? 'DOWN'
             : (moveUp && !moveDown)
             ? 'UP'
@@ -5087,6 +5181,12 @@
           if (typeof onDone === 'function') onDone(new Error(state.scanError));
         });
     });
+    };
+    if (state.screenSharing && wasExpandedBeforeScan) {
+      setTimeout(startChartCapture, 90);
+    } else {
+      startChartCapture();
+    }
   }
 
   function lockWidgetWithNotice(errText, voiceText, clearApiStorageToo) {
