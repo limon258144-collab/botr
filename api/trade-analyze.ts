@@ -161,7 +161,7 @@ function summarizeMarketInput(payload: TradeAnalyzeRequestBody): string {
 - Visible Price: ${payload.priceText || payload.entryPrice || 'N/A'}
 - Recent Price Ticks: ${payload.priceTicks || 'N/A'}
 - 4-Slice Trajectory (S1 oldest -> S4 newest, higher % = higher price): ${payload.sliceSummary || 'N/A'} (VRange: ${payload.rangePct ?? 0}%)
-- Chart Screenshot Attached: ${hasScreenshot ? 'YES (PRIMARY SOURCE: inspect attached chart image carefully)' : 'NO (rely on 4-slice trajectory, slope, and price ticks)'}
+- Chart Screenshot Attached: ${hasScreenshot ? 'YES (PRIMARY SOURCE: inspect attached chart image carefully from left to right, especially the rightmost 5 candles)' : 'NO (rely on 4-slice trajectory, slope, and price ticks)'}
 - Chart Visual Candle Bias (-1 bear to +1 bull): ${biasNum.toFixed(3)} (${biasDesc})
 - Visual Candle Slope (-1 downtrend to +1 uptrend): ${slopeNum.toFixed(3)} (${slopeDesc})
 - Scan Timestamp: ${new Date().toISOString()}`;
@@ -310,18 +310,27 @@ export async function processTradeAnalyze(
           ? { thinkingConfig: { thinkingLevel: ThinkingLevel.LOW } }
           : {
               temperature: 0.15,
-              maxOutputTokens: 220
+              maxOutputTokens: 300
             }),
         systemInstruction:
-          'You are TRADE LENS fast short-term chart pattern analyst. Inspect the attached live chart screenshot (PRIMARY SOURCE when attached), OHLC / 4-slice trajectory (S1->S4), slope, and live price ticks quickly.\nRULES:\n1) Determine the stronger immediate directional call (UP or DOWN) completely objectively based on candlestick structure, support/resistance, trend slope, and momentum without bias toward either side. Always pick UP or DOWN immediately.\n2) Output integer confidence between 65 and 95 reflecting setup clarity.\n3) Set reason3Words to a crisp 2-to-4 word Bengali reason (UP: "বুলিশ ইএমএ ক্রস" / "সাপোর্ট লেভেল রিবাউন্ড" / "আপওয়ার্ড মোমেন্টাম"; DOWN: "বেয়ারিশ ট্রেন্ড পতন" / "রেজিস্ট্যান্স লেভেল রিজেকশন" / "সেলার চাপ বৃদ্ধি"). Set reason3WordsEn to the concise English equivalent. Return valid JSON matching the schema.',
+          'You are TRADE LENS objective short-term chart pattern analyst. Inspect the attached live chart screenshot from left to right (focusing closely on the rightmost 5-8 candles, candle colors, upper/lower wicks, and slope), plus the numeric metrics.\nCRITICAL ANTI-BIAS RULES:\n1) NEVER default to UP. Evaluate UP vs DOWN with 50/50 neutrality:\n   - If the rightmost candles are falling, forming lower highs/lower lows, rejecting resistance with upper wicks, showing dominant red candles, or negative slope/EMA5 < EMA13 -> you MUST pick DOWN.\n   - If the rightmost candles are rising, forming higher highs/higher lows, bouncing off support with lower wicks, showing dominant green candles, or positive slope/EMA5 > EMA13 -> you MUST pick UP.\n2) First write visualObservation describing the exact rightmost candles in the screenshot/metrics, then set immediateBias, then set direction matching immediateBias.\n3) Output integer confidence between 65 and 95.\n4) Set reason3Words to a crisp 2-to-4 word Bengali reason matching the chosen direction, and reason3WordsEn in English.',
         responseMimeType: 'application/json',
         responseSchema: {
           type: Type.OBJECT,
           properties: {
+            visualObservation: {
+              type: Type.STRING,
+              description: '1 short sentence describing the rightmost 5 candles in the chart image (rising green or falling red/bearish slope)'
+            },
+            immediateBias: {
+              type: Type.STRING,
+              enum: ['BEARISH', 'BULLISH'],
+              description: 'Immediate short-term directional bias from visualObservation'
+            },
             direction: {
               type: Type.STRING,
-              enum: ['UP', 'DOWN'],
-              description: 'Stronger immediate directional call UP or DOWN based on screenshot, candles, slice trajectory, and price ticks'
+              enum: ['DOWN', 'UP'],
+              description: 'Immediate trade call: DOWN when BEARISH/falling/red-dominant, UP when BULLISH/rising/green-dominant'
             },
             confidence: {
               type: Type.INTEGER,
@@ -341,11 +350,13 @@ export async function processTradeAnalyze(
             },
             emaTrend: {
               type: Type.STRING,
-              enum: ['BULLISH', 'BEARISH'],
-              description: 'Strictly BULLISH or BEARISH'
+              enum: ['BEARISH', 'BULLISH'],
+              description: 'Overall EMA/slope trend: BEARISH or BULLISH'
             }
           },
           required: [
+            'visualObservation',
+            'immediateBias',
             'direction',
             'confidence',
             'reason3Words',
@@ -369,13 +380,18 @@ export async function processTradeAnalyze(
       throw new Error('Empty signal response');
     }
 
-    const parsed = JSON.parse(rawText) as Partial<AnalyzedSignalPayload>;
+    const parsed = JSON.parse(rawText) as Partial<AnalyzedSignalPayload> & { immediateBias?: string };
     const rawDir = String(parsed.direction || '').toUpperCase();
+    const rawBias = String(parsed.immediateBias || '').toUpperCase();
     const rawTrend = String(parsed.emaTrend || '').toUpperCase();
-    const hasDownCue = /\b(DOWN|SELL|PUT|BEAR|LOWER)\b/.test(rawDir);
-    const hasUpCue = /\b(UP|BUY|CALL|BULL|HIGHER)\b/.test(rawDir);
+    const hasDownCue = /\b(DOWN|SELL|PUT|BEAR|LOWER)\b/.test(rawDir) || rawBias.includes('BEAR');
+    const hasUpCue = /\b(UP|BUY|CALL|BULL|HIGHER)\b/.test(rawDir) || rawBias.includes('BULL');
     const fallbackDown = rawTrend.includes('BEAR');
-    const direction: 'UP' | 'DOWN' = hasDownCue
+    const direction: 'UP' | 'DOWN' = /\b(DOWN|SELL|PUT|BEAR|LOWER)\b/.test(rawDir)
+      ? 'DOWN'
+      : /\b(UP|BUY|CALL|BULL|HIGHER)\b/.test(rawDir)
+      ? 'UP'
+      : hasDownCue
       ? 'DOWN'
       : hasUpCue
       ? 'UP'

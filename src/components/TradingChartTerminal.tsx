@@ -44,10 +44,14 @@ function generateInitialCandles(basePrice: number, count = 42): CandlePoint[] {
   const list: CandlePoint[] = [];
   let prev = basePrice;
   const now = Date.now();
-  const vol = basePrice * 0.0009;
+  const vol = basePrice * 0.00095;
+  let regimeBias = Math.random() < 0.5 ? -0.18 : 0.18;
   for (let i = count - 1; i >= 0; i--) {
+    if (i % 9 === 0) {
+      regimeBias = Math.random() < 0.5 ? -0.22 : 0.22;
+    }
     const open = prev;
-    const delta = (Math.random() - 0.48) * vol;
+    const delta = (Math.random() - 0.5 + regimeBias) * vol;
     const close = Number((open + delta).toFixed(basePrice > 100 ? 2 : 5));
     const high = Number(
       (Math.max(open, close) + Math.random() * vol * 0.6).toFixed(basePrice > 100 ? 2 : 5)
@@ -88,6 +92,9 @@ export const TradingChartTerminal: React.FC<TradingChartTerminalProps> = ({
   const [nonTradeNotice, setNonTradeNotice] = useState<string | null>(null);
   const priceRef = useRef<number>(assetMeta.base);
 
+  const waveDirRef = useRef<number>(Math.random() < 0.5 ? -0.16 : 0.16);
+  const waveTickRef = useRef<number>(0);
+
   useEffect(() => {
     const fresh = generateInitialCandles(assetMeta.base);
     setCandles(fresh);
@@ -101,11 +108,15 @@ export const TradingChartTerminal: React.FC<TradingChartTerminalProps> = ({
     const timer = window.setInterval(() => {
       setCandles((prev) => {
         if (prev.length === 0) return prev;
+        waveTickRef.current += 1;
+        if (waveTickRef.current % 8 === 0) {
+          waveDirRef.current = Math.random() < 0.5 ? -0.2 : 0.2;
+        }
         const last = prev[prev.length - 1];
-        const vol = assetMeta.base * 0.00075;
+        const vol = assetMeta.base * 0.0008;
         const decimals = assetMeta.base > 100 ? 2 : 5;
         const open = last.close;
-        const delta = (Math.random() - 0.49) * vol;
+        const delta = (Math.random() - 0.5 + waveDirRef.current) * vol;
         const close = Number((open + delta).toFixed(decimals));
         const high = Number(
           (Math.max(open, close) + Math.random() * vol * 0.55).toFixed(decimals)

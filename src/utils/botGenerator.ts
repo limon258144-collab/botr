@@ -1039,8 +1039,8 @@ export function generateStandaloneBotCode(
           var r = img[offIdx];
           var g = img[offIdx + 1];
           var b = img[offIdx + 2];
-          var isGreen = g > r + 16 && g >= b - 14 && g > 70;
-          var isRed = r > g + 16 && r > b + 6 && r > 72;
+          var isGreen = g > r + 20 && g > b + 6 && g > 72;
+          var isRed = r > g + 20 && r > b + 10 && r > 72;
           var isBlueLine = !isGreen && !isRed && b > r + 24 && b > 95;
           var sIdx = Math.min(3, Math.floor((px * 4) / scanW));
           if (isGreen) {
@@ -1087,7 +1087,8 @@ export function generateStandaloneBotCode(
       }
 
       var rangePct = maxY > minY ? Math.round(((maxY - minY) / scanH) * 100) : 0;
-      var sliceSummary = sliceTags.join(' -> ') + ' | VRange:' + rangePct + '%';
+      var rightEdgeTag = 'Rightmost(S4) Green=' + sliceGreen[3] + ', Red=' + sliceRed[3];
+      var sliceSummary = sliceTags.join(' -> ') + ' | VRange:' + rangePct + '% | ' + rightEdgeTag;
 
       var earlyHList = [];
       var recentHList = [];
@@ -1096,7 +1097,7 @@ export function generateStandaloneBotCode(
       if (sliceHeights[2] !== null) recentHList.push(sliceHeights[2]);
       if (sliceHeights[3] !== null) recentHList.push(sliceHeights[3]);
 
-      var slope = 0;
+      var macroSlope = 0;
       if (earlyHList.length > 0 && recentHList.length > 0) {
         var eSum = 0;
         for (var ei = 0; ei < earlyHList.length; ei++) eSum += earlyHList[ei];
@@ -1104,15 +1105,23 @@ export function generateStandaloneBotCode(
         for (var ri = 0; ri < recentHList.length; ri++) rSum += recentHList[ri];
         var eAvg = eSum / earlyHList.length;
         var rAvg = rSum / recentHList.length;
-        slope = Math.max(-1, Math.min(1, (rAvg - eAvg) / 28));
-      } else if (sliceHeights[2] !== null && sliceHeights[3] !== null) {
-        slope = Math.max(-1, Math.min(1, (sliceHeights[3] - sliceHeights[2]) / 22));
+        macroSlope = Math.max(-1, Math.min(1, (rAvg - eAvg) / 26));
       }
+      var rightSlope = (sliceHeights[2] !== null && sliceHeights[3] !== null)
+        ? Math.max(-1, Math.min(1, (sliceHeights[3] - sliceHeights[2]) / 18))
+        : macroSlope;
+      var slope = (sliceHeights[2] !== null && sliceHeights[3] !== null)
+        ? Math.max(-1, Math.min(1, rightSlope * 0.65 + macroSlope * 0.35))
+        : macroSlope;
 
-      var colorBias = (greenPx + redPx >= 4) ? ((greenPx - redPx) / (greenPx + redPx)) : 0;
-      var combinedBias = (greenPx + redPx >= 4 && Math.abs(slope) > 0.01)
-        ? Math.max(-1, Math.min(1, colorBias * 0.55 + slope * 0.45))
-        : (greenPx + redPx >= 4 ? colorBias : slope);
+      var rightColorTotal = sliceGreen[3] + sliceRed[3];
+      var fullColorTotal = greenPx + redPx;
+      var rightColorBias = rightColorTotal >= 4 ? ((sliceGreen[3] - sliceRed[3]) / rightColorTotal) : 0;
+      var fullColorBias = fullColorTotal >= 4 ? ((greenPx - redPx) / fullColorTotal) : 0;
+      var colorBias = rightColorTotal >= 4 ? (rightColorBias * 0.7 + fullColorBias * 0.3) : fullColorBias;
+      var combinedBias = (fullColorTotal >= 4 && Math.abs(slope) > 0.01)
+        ? Math.max(-1, Math.min(1, colorBias * 0.5 + slope * 0.5))
+        : (fullColorTotal >= 4 ? colorBias : slope);
       var hasVisual = (greenPx + redPx >= 2) || (brightPx >= 6) || (diffBgPx >= 18);
 
       var imageBase64 = '';
@@ -4580,29 +4589,34 @@ export function generateStandaloneBotCode(
           return Promise.reject(new Error('Gemini analysis failed.'));
         }
         var sysText =
-          'You are TRADE LENS fast short-term chart pattern analyst. Inspect the attached live chart screenshot (PRIMARY SOURCE when attached), 4-slice trajectory (S1->S4), green/red candle pixels, slope, and recent live price ticks quickly.\\n' +
-          'RULES:\\n' +
-          '1) Determine the stronger immediate directional call (UP or DOWN) completely objectively based on candlestick structure, support/resistance, trend slope, and momentum without bias toward either side. Always pick UP or DOWN immediately.\\n' +
-          '2) Output integer confidence between 65 and 95 reflecting setup clarity.\\n' +
-          '3) Set reason3Words to a crisp 2-to-4 word Bengali reason (UP: "বুলিশ ইএমএ ক্রস" / "সাপোর্ট লেভেল রিবাউন্ড" / "আপওয়ার্ড মোমেন্টাম"; DOWN: "বেয়ারিশ ট্রেন্ড পতন" / "রেজিস্ট্যান্স লেভেল রিজেকশন" / "সেলার চাপ বৃদ্ধি"). Set reason3WordsEn to the concise English equivalent. Return valid JSON matching the schema.';
+          'You are TRADE LENS objective short-term chart pattern analyst. Inspect the attached live chart screenshot from left to right (focusing closely on the rightmost 5-8 candles, candle colors, upper/lower wicks, and slope), 4-slice trajectory (S1->S4), green/red candle pixels, and recent live price ticks.\\n' +
+          'CRITICAL ANTI-BIAS RULES:\\n' +
+          '1) NEVER default to UP. Evaluate UP vs DOWN with 50/50 neutrality:\\n' +
+          '   - If the rightmost candles are falling, forming lower highs/lower lows, rejecting resistance with upper wicks, showing dominant red candles (S4 Red > Green), or negative slope/ticks -> you MUST pick DOWN.\\n' +
+          '   - If the rightmost candles are rising, forming higher highs/higher lows, bouncing off support with lower wicks, showing dominant green candles (S4 Green > Red), or positive slope/ticks -> you MUST pick UP.\\n' +
+          '2) First write visualObservation describing the exact rightmost candles in the screenshot/metrics, then set immediateBias, then set direction matching immediateBias.\\n' +
+          '3) Output integer confidence between 65 and 95.\\n' +
+          '4) Set reason3Words to a crisp 2-to-4 word Bengali reason matching the chosen direction, and reason3WordsEn in English.';
         var schema = {
           type: 'OBJECT',
           properties: {
-            direction: { type: 'STRING', enum: ['UP', 'DOWN'], description: 'Stronger immediate directional call UP or DOWN based on screenshot, candles, slice trajectory, and price ticks' },
+            visualObservation: { type: 'STRING', description: '1 short sentence describing the rightmost 5 candles in the chart image (rising green or falling red/bearish slope)' },
+            immediateBias: { type: 'STRING', enum: ['BEARISH', 'BULLISH'], description: 'Immediate short-term directional bias from visualObservation' },
+            direction: { type: 'STRING', enum: ['DOWN', 'UP'], description: 'Immediate trade call: DOWN when BEARISH/falling/red-dominant, UP when BULLISH/rising/green-dominant' },
             confidence: { type: 'INTEGER', description: 'Confidence score integer 65-95' },
             reason3Words: { type: 'STRING', description: 'Concise 2 to 4 word Bengali technical reason' },
             reason3WordsEn: { type: 'STRING', description: 'Concise 2 to 4 word English technical reason' },
             rsi: { type: 'INTEGER', description: 'RSI integer between 15 and 85' },
-            emaTrend: { type: 'STRING', enum: ['BULLISH', 'BEARISH'], description: 'Strictly BULLISH or BEARISH' }
+            emaTrend: { type: 'STRING', enum: ['BEARISH', 'BULLISH'], description: 'Overall EMA/slope trend: BEARISH or BULLISH' }
           },
-          required: ['direction', 'confidence', 'reason3Words', 'reason3WordsEn', 'rsi', 'emaTrend']
+          required: ['visualObservation', 'immediateBias', 'direction', 'confidence', 'reason3Words', 'reason3WordsEn', 'rsi', 'emaTrend']
         };
 
         function callAnalyzeModel(activeKey, modelName, isHydrogen, timeoutMs) {
           var url = 'https://generativelanguage.googleapis.com/v1beta/models/' + modelName + ':generateContent?key=' + encodeURIComponent(activeKey);
           var genCfg = isHydrogen
             ? { responseMimeType: 'application/json', responseSchema: schema, thinkingConfig: { thinkingLevel: 'LOW' } }
-            : { temperature: 0.15, maxOutputTokens: 220, responseMimeType: 'application/json', responseSchema: schema };
+            : { temperature: 0.15, maxOutputTokens: 300, responseMimeType: 'application/json', responseSchema: schema };
           var reqParts = [];
           if (hasChartImage) {
             reqParts.push({
@@ -4779,10 +4793,21 @@ export function generateStandaloneBotCode(
           state.scanning = false;
           laser.classList.remove('run');
           var rawDir = String(sig.direction || '').toUpperCase();
+          var rawBias = String(sig.immediateBias || '').toUpperCase();
           var rawTrend = String(sig.emaTrend || '').toUpperCase();
-          var hasDownCue = /\\b(DOWN|SELL|PUT|BEAR|LOWER)\\b/.test(rawDir);
-          var hasUpCue = /\\b(UP|BUY|CALL|BULL|HIGHER)\\b/.test(rawDir);
-          var dir = hasDownCue ? 'DOWN' : (hasUpCue ? 'UP' : (rawTrend.indexOf('BEAR') !== -1 ? 'DOWN' : 'UP'));
+          var hasExplicitDown = /\\b(DOWN|SELL|PUT|BEAR|LOWER)\\b/.test(rawDir);
+          var hasExplicitUp = /\\b(UP|BUY|CALL|BULL|HIGHER)\\b/.test(rawDir);
+          var dir = hasExplicitDown
+            ? 'DOWN'
+            : hasExplicitUp
+            ? 'UP'
+            : rawBias.indexOf('BEAR') !== -1
+            ? 'DOWN'
+            : rawBias.indexOf('BULL') !== -1
+            ? 'UP'
+            : rawTrend.indexOf('BEAR') !== -1
+            ? 'DOWN'
+            : 'UP';
           var isUp = dir === 'UP';
           var confNum = Number(sig.confidence);
           var confidenceVal = isFinite(confNum) ? Math.min(97, Math.max(65, Math.round(confNum))) : 78;
