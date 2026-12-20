@@ -225,8 +225,11 @@ function summarizeMarketInput(payload: TradeAnalyzeRequestBody): string {
       : slopeNum < -0.04
       ? 'Falling / Downtrend Slope'
       : 'Flat / Sideways Slope';
-  const hasScreenshot =
-    typeof payload.chartImageBase64 === 'string' && payload.chartImageBase64.trim().length > 100;
+  const rawImgCheck =
+    typeof payload.chartImageBase64 === 'string'
+      ? payload.chartImageBase64.replace(/^data:image\/[a-z0-9+.-]+;base64,/i, '').trim()
+      : '';
+  const hasScreenshot = rawImgCheck.length >= 100 && rawImgCheck.length <= 2_000_000;
 
   const isScreenShare = payload.sourceType === 'screen_share';
 
@@ -371,7 +374,7 @@ export async function processTradeAnalyze(
         ? payload.chartImageBase64.replace(/^data:image\/[a-z0-9+.-]+;base64,/i, '').trim()
         : '';
     const validImageBase64 =
-      rawImageBase64.length >= 100 && rawImageBase64.length <= 600_000 ? rawImageBase64 : '';
+      rawImageBase64.length >= 100 && rawImageBase64.length <= 2_000_000 ? rawImageBase64 : '';
     const imageMimeType =
       payload.chartImageMimeType === 'image/png' || payload.chartImageMimeType === 'image/webp'
         ? payload.chartImageMimeType
@@ -612,10 +615,12 @@ export async function processTradeAnalyze(
       if (settled || hedgeStarted) return;
       hedgeStarted = true;
       pendingCount += 1;
-      callAnalyzeModel('gemini-4-hydrogen', ThinkingLevel.MINIMAL, Math.max(2500, budgetMs - 2400))
+      callAnalyzeModel('gemini-helium', ThinkingLevel.LOW, Math.max(3000, budgetMs - 1600))
         .then(finish)
         .catch((err) => {
-          lastErr = err;
+          if (!lastErr || /timeout|aborted/i.test(String(lastErr))) {
+            lastErr = err;
+          }
           pendingCount -= 1;
           if (pendingCount <= 0 && !settled) {
             const mapped = mapGeminiError(lastErr);
@@ -629,12 +634,14 @@ export async function processTradeAnalyze(
       finish({ status: mapped.status, body: { error: mapped.message } });
     }, budgetMs);
 
-    hedgeTimer = setTimeout(startHedge, Math.min(3500, Math.floor(budgetMs * 0.58)));
+    hedgeTimer = setTimeout(startHedge, Math.min(3400, Math.floor(budgetMs * 0.52)));
 
-    callAnalyzeModel('gemini-4-hydrogen', ThinkingLevel.LOW, Math.min(5800, budgetMs))
+    callAnalyzeModel('gemini-4-hydrogen', ThinkingLevel.LOW, Math.min(6200, budgetMs))
       .then(finish)
       .catch((err) => {
-        lastErr = err;
+        if (!lastErr || /timeout|aborted/i.test(String(lastErr))) {
+          lastErr = err;
+        }
         pendingCount -= 1;
         const mapped = mapGeminiError(err);
         if (mapped.isBadKey) {

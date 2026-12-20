@@ -435,12 +435,18 @@ function buildDirectMarketPrompt(payload: DirectAnalyzePayload): string {
 - Recent 8 OHLC (open>close): ${recentSeries}`;
   }
 
+  const rawImgPrompt =
+    typeof payload.chartImageBase64 === 'string'
+      ? payload.chartImageBase64.replace(/^data:image\/[a-z0-9+.-]+;base64,/i, '').trim()
+      : '';
+  const hasPromptImg = rawImgPrompt.length >= 100 && rawImgPrompt.length <= 2_000_000;
+
   return `Live Chart Snapshot:
 - Asset: ${payload.asset}
 - Timeframe: ${payload.timeframe}
 - Trade Count: ${payload.tradeCount}
 - Visible Price: ${payload.entryPrice || 'N/A'}
-- Chart Screenshot Attached: ${payload.chartImageBase64 ? (payload.sourceType === 'screen_share' ? 'YES (LIVE SCREEN SHARE: inspect candlestick chart in center/left and ignore side UI buttons)' : 'YES (PRIMARY SOURCE: inspect rightmost 5 candles carefully)') : 'NO'}
+- Chart Screenshot Attached: ${hasPromptImg ? (payload.sourceType === 'screen_share' ? 'YES (LIVE SCREEN SHARE: inspect candlestick chart in center/left and ignore side UI buttons)' : 'YES (PRIMARY SOURCE: inspect rightmost 5 candles carefully)') : 'NO'}
 - Scan Timestamp: ${new Date().toISOString()}`;
 }
 
@@ -454,7 +460,7 @@ export async function analyzeMarketDirect(payload: DirectAnalyzePayload): Promis
     typeof payload.chartImageBase64 === 'string'
       ? payload.chartImageBase64.replace(/^data:image\/[a-z0-9+.-]+;base64,/i, '').trim()
       : '';
-  const validImg = rawImg.length >= 100 && rawImg.length <= 600_000 ? rawImg : '';
+  const validImg = rawImg.length >= 100 && rawImg.length <= 2_000_000 ? rawImg : '';
   const mimeType =
     payload.chartImageMimeType === 'image/png' || payload.chartImageMimeType === 'image/webp'
       ? payload.chartImageMimeType
@@ -508,14 +514,15 @@ export async function analyzeMarketDirect(payload: DirectAnalyzePayload): Promis
 
   const callModelOnce = async (
     activeKey: string,
-    thinkingLevel: 'LOW' | 'MINIMAL',
+    modelName: 'gemini-4-hydrogen' | 'gemini-helium',
+    thinkingLevel: 'LOW',
     timeoutMs: number
   ): Promise<DirectAnalyzeSignal> => {
     const ctrl = new AbortController();
     const timer = window.setTimeout(() => ctrl.abort(), timeoutMs);
     try {
       const res = await fetch(
-        `https://generativelanguage.googleapis.com/v1beta/models/gemini-4-hydrogen:generateContent?key=${encodeURIComponent(activeKey)}`,
+        `https://generativelanguage.googleapis.com/v1beta/models/${modelName}:generateContent?key=${encodeURIComponent(activeKey)}`,
         {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
@@ -586,10 +593,14 @@ export async function analyzeMarketDirect(payload: DirectAnalyzePayload): Promis
           ? 'UP'
           : mvDown && !mvUp
           ? 'DOWN'
+          : Number.isFinite(gCnt) && Number.isFinite(rCnt) && gCnt > rCnt
+          ? 'UP'
           : Number.isFinite(gCnt) && Number.isFinite(rCnt) && rCnt > gCnt
           ? 'DOWN'
           : rawTrend.includes('BEAR')
           ? 'DOWN'
+          : rawTrend.includes('BULL')
+          ? 'UP'
           : 'UP';
 
       const emaTrend: 'BULLISH' | 'BEARISH' =
@@ -643,10 +654,12 @@ export async function analyzeMarketDirect(payload: DirectAnalyzePayload): Promis
         if (settled || hedgeStarted) return;
         hedgeStarted = true;
         pending += 1;
-        callModelOnce(activeKey, 'MINIMAL', 4500)
+        callModelOnce(activeKey, 'gemini-helium', 'LOW', 5600)
           .then(finish)
           .catch((err) => {
-            lastErr = err;
+            if (!lastErr || /timeout|abort/i.test(String(lastErr))) {
+              lastErr = err;
+            }
             pending -= 1;
             if (pending <= 0 && !settled) {
               settled = true;
@@ -655,11 +668,13 @@ export async function analyzeMarketDirect(payload: DirectAnalyzePayload): Promis
           });
       };
 
-      hedgeTimer = window.setTimeout(startHedge, 3600);
-      callModelOnce(activeKey, 'LOW', 6800)
+      hedgeTimer = window.setTimeout(startHedge, 3400);
+      callModelOnce(activeKey, 'gemini-4-hydrogen', 'LOW', 7000)
         .then(finish)
         .catch((err) => {
-          lastErr = err;
+          if (!lastErr || /timeout|abort/i.test(String(lastErr))) {
+            lastErr = err;
+          }
           pending -= 1;
           const msg = err instanceof Error ? err.message : String(err);
           if (isBadKeyErrorText(msg)) {

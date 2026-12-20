@@ -1269,7 +1269,7 @@
     var vh = screenShareVideo.videoHeight || 0;
     if (vw < 80 || vh < 80) return null;
     try {
-      var scale = Math.min(1, 960 / vw);
+      var scale = Math.min(1, 720 / vw);
       var outW = Math.max(240, Math.round(vw * scale));
       var outH = Math.max(140, Math.round(vh * scale));
       if (!screenShareCanvas) {
@@ -1280,7 +1280,7 @@
       if (screenShareCanvas.width !== outW) screenShareCanvas.width = outW;
       if (screenShareCanvas.height !== outH) screenShareCanvas.height = outH;
       screenShareCtx.drawImage(screenShareVideo, 0, 0, outW, outH);
-      var dataUrl = screenShareCanvas.toDataURL('image/jpeg', 0.72);
+      var dataUrl = screenShareCanvas.toDataURL('image/jpeg', 0.66);
       var cIdx = dataUrl.indexOf(',');
       if (cIdx === -1) return null;
       return { base64: dataUrl.slice(cIdx + 1), mimeType: 'image/jpeg' };
@@ -1360,6 +1360,14 @@
 
   function captureChartScreenshotAsync(baseSnap, callback) {
     var screenFrame = state.screenSharing ? captureWidgetScreenFrame() : null;
+    if (screenShareMode === 'display' && screenFrame && screenFrame.base64) {
+      baseSnap.imageBase64 = screenFrame.base64;
+      baseSnap.mimeType = screenFrame.mimeType || 'image/jpeg';
+      baseSnap.hasVisualContent = true;
+      baseSnap.fromScreenShare = true;
+      callback(baseSnap);
+      return;
+    }
     if (baseSnap && baseSnap.imageBase64 && baseSnap.hasVisualContent && ((baseSnap.greenPx + baseSnap.redPx >= 24 && (baseSnap.rangePct || 0) >= 4) || !screenFrame)) {
       callback(baseSnap);
       return;
@@ -1765,7 +1773,6 @@
       lower.indexOf('quota') !== -1 ||
       lower.indexOf('rate limit') !== -1 ||
       lower.indexOf('too many requests') !== -1 ||
-      lower.indexOf('http 400') !== -1 ||
       lower.indexOf('http 429') !== -1
     );
   }
@@ -4816,18 +4823,25 @@
         ? 'Falling / Downtrend Slope'
         : 'Flat / Sideways Slope';
       var hasChartImage = !!(chartSnap && chartSnap.imageBase64);
-      var marketPrompt =
-        'Live Chart Snapshot:\n' +
-        '- Asset: ' + assetName + '\n' +
-        '- Timeframe: ' + tf + '\n' +
-        '- Trade Count: ' + count + '\n' +
-        '- Visible Price: ' + (priceText || 'N/A') + '\n' +
-        '- Recent Price Ticks: ' + (priceTicks || 'N/A') + '\n' +
-        '- 4-Slice Trajectory (S1 oldest -> S4 newest, higher % = higher price, G=green/R=red/M=mixed): ' + sliceSummary + '\n' +
-        '- Detected Candle Pixels: Green=' + (chartSnap.greenPx || 0) + ', Red=' + (chartSnap.redPx || 0) + '\n' +
-        '- Chart Screenshot Attached: ' + (hasChartImage ? 'YES (PRIMARY SOURCE: inspect the attached candlestick chart visual structure carefully)' : 'NO (rely on 4-slice trajectory, candle pixels, slope, and price ticks)') + '\n' +
-        '- Combined Bias (-1 bear to +1 bull): ' + canvasBias.toFixed(3) + ' (' + biasDesc + ', ' + slopeDesc + ')\n' +
-        '- Scan Timestamp: ' + new Date().toISOString();
+      var isLiveScreenFrame = !!(chartSnap && chartSnap.fromScreenShare && hasChartImage);
+      var marketPrompt = isLiveScreenFrame
+        ? ('Live Screen Share Snapshot:\n' +
+          '- Asset: ' + assetName + '\n' +
+          '- Timeframe: ' + tf + '\n' +
+          '- Trade Count: ' + count + '\n' +
+          '- Chart Screenshot Attached: YES (LIVE SCREEN SHARE PRIMARY SOURCE: inspect the candlestick chart visible on the shared screen from left to right, focusing on the rightmost 5 candles; ignore side Buy/Sell buttons or overlays)\n' +
+          '- Scan Timestamp: ' + new Date().toISOString())
+        : ('Live Chart Snapshot:\n' +
+          '- Asset: ' + assetName + '\n' +
+          '- Timeframe: ' + tf + '\n' +
+          '- Trade Count: ' + count + '\n' +
+          '- Visible Price: ' + (priceText || 'N/A') + '\n' +
+          '- Recent Price Ticks: ' + (priceTicks || 'N/A') + '\n' +
+          '- 4-Slice Trajectory (S1 oldest -> S4 newest, higher % = higher price, G=green/R=red/M=mixed): ' + sliceSummary + '\n' +
+          '- Detected Candle Pixels: Green=' + (chartSnap.greenPx || 0) + ', Red=' + (chartSnap.redPx || 0) + '\n' +
+          '- Chart Screenshot Attached: ' + (hasChartImage ? 'YES (PRIMARY SOURCE: inspect the attached candlestick chart visual structure carefully)' : 'NO (rely on 4-slice trajectory, candle pixels, slope, and price ticks)') + '\n' +
+          '- Combined Bias (-1 bear to +1 bull): ' + canvasBias.toFixed(3) + ' (' + biasDesc + ', ' + slopeDesc + ')\n' +
+          '- Scan Timestamp: ' + new Date().toISOString());
 
       function analyzeDirectGemini(tokens) {
         if (!tokens || !tokens.length) {
@@ -4937,15 +4951,19 @@
               if (settled || hedgeStarted) return;
               hedgeStarted = true;
               pending += 1;
-              callAnalyzeModel(activeKey, 'gemini-4-hydrogen', 'MINIMAL', 4200).then(finishOk).catch(function (err2) {
-                lastErr = err2;
+              callAnalyzeModel(activeKey, 'gemini-helium', 'LOW', 5600).then(finishOk).catch(function (err2) {
+                if (!lastErr || /timeout|abort/i.test(String(lastErr))) {
+                  lastErr = err2;
+                }
                 pending -= 1;
                 if (pending <= 0 && !settled) { settled = true; reject(lastErr); }
               });
             };
-            hedgeTimer = setTimeout(startSecond, 4800);
+            hedgeTimer = setTimeout(startSecond, 3600);
             callAnalyzeModel(activeKey, 'gemini-4-hydrogen', 'LOW', 7200).then(finishOk).catch(function (err1) {
-              lastErr = err1;
+              if (!lastErr || /timeout|abort/i.test(String(lastErr))) {
+                lastErr = err1;
+              }
               pending -= 1;
               if (isBadKeyErrMsg(err1 && err1.message)) {
                 settled = true;
@@ -5002,13 +5020,13 @@
         asset: assetName,
         timeframe: tf,
         tradeCount: count,
-        canvasBias: canvasBias,
-        canvasSlope: canvasSlope,
-        sliceSummary: sliceSummary,
-        rangePct: rangePct,
-        priceTicks: priceTicks,
+        canvasBias: isLiveScreenFrame ? 0 : canvasBias,
+        canvasSlope: isLiveScreenFrame ? 0 : canvasSlope,
+        sliceSummary: isLiveScreenFrame ? '' : sliceSummary,
+        rangePct: isLiveScreenFrame ? 0 : rangePct,
+        priceTicks: isLiveScreenFrame ? '' : priceTicks,
         priceText: priceText,
-        sourceType: (chartSnap && chartSnap.fromScreenShare) ? 'screen_share' : 'chart',
+        sourceType: isLiveScreenFrame ? 'screen_share' : 'chart',
         chartImageBase64: hasChartImage ? chartSnap.imageBase64 : undefined,
         chartImageMimeType: hasChartImage ? chartSnap.mimeType : undefined
       });
@@ -5016,11 +5034,15 @@
       function postAnalyzeFallback(attempt) {
         var tryIdx = attempt || 0;
         console.log('[TRADE LENS][Widget] /api/trade-analyze fallback with user key ending in:', formatKeyTails(state.apiKey));
+        var fbCtrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
+        var fbTimer = fbCtrl ? setTimeout(function () { try { fbCtrl.abort(); } catch (e) {} }, 10500) : null;
         return fetch(ANALYZE_API_URL, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: payloadStr
+          body: payloadStr,
+          signal: fbCtrl ? fbCtrl.signal : undefined
         }).then(function (res) {
+          if (fbTimer) clearTimeout(fbTimer);
           return res.json().catch(function () { return {}; }).then(function (data) {
             if (!res.ok || !data.signal) {
               if ((res.status === 500 || res.status === 502 || res.status === 503 || res.status === 504) && tryIdx < 1) {
@@ -5031,6 +5053,7 @@
             return data.signal;
           });
         }).catch(function (err) {
+          if (fbTimer) clearTimeout(fbTimer);
           if (tryIdx < 1 && isTransientWidgetErr(err && err.message)) {
             return delayMsPromise(750).then(function () { return postAnalyzeFallback(tryIdx + 1); });
           }
@@ -5187,7 +5210,7 @@
     });
     };
     if (state.screenSharing && wasExpandedBeforeScan) {
-      setTimeout(startChartCapture, 90);
+      setTimeout(startChartCapture, 140);
     } else {
       startChartCapture();
     }

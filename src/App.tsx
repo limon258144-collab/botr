@@ -1371,8 +1371,12 @@ export default function App() {
 
         const autoNote =
           langSnapshot === 'bn'
-            ? `আমরা এই ${direction === 'UP' ? 'UP (BUY)' : 'DOWN (SELL)'} ট্রেডটা "${signal.reason3Words}"-এর জন্য নিছি (${signal.asset}, ${signal.timeframe}, কনফিডেন্স ${signal.confidence}%)।`
-            : `We took this ${direction} trade for "${signal.reason3WordsEn}" (${signal.asset}, ${signal.timeframe}, ${signal.confidence}% confidence).`;
+            ? actuallyExecuted
+              ? `আমরা এই ${direction === 'UP' ? 'UP (BUY)' : 'DOWN (SELL)'} ট্রেডটা "${signal.reason3Words}"-এর জন্য নিছি (${signal.asset}, ${signal.timeframe}, কনফিডেন্স ${signal.confidence}%)।`
+              : `এনালাইসিস (${signal.asset}, ${signal.timeframe}): ${direction === 'UP' ? 'UP (BUY)' : 'DOWN (SELL)'} সিগন্যাল — "${signal.reason3Words}" (কনফিডেন্স ${signal.confidence}%)।`
+            : actuallyExecuted
+            ? `We took this ${direction} trade for "${signal.reason3WordsEn}" (${signal.asset}, ${signal.timeframe}, ${signal.confidence}% confidence).`
+            : `Analysis (${signal.asset}, ${signal.timeframe}): ${direction} signal — "${signal.reason3WordsEn}" (${signal.confidence}% confidence).`;
 
         setChatMessages((prev) => [
           ...prev.slice(-24),
