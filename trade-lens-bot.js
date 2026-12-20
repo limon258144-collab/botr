@@ -2439,7 +2439,7 @@
         : state.liveStatus === 'connecting'
         ? '⚡ কানেক্ট হচ্ছে...'
         : state.liveSpeaking
-        ? '🔊 Gemini বলছে...'
+        ? '🔊 TRADE LENS বলছে...'
         : state.micListening
         ? '🎙️ শুনছি (বাংলায় বলুন)'
         : '🎤 লাইভ · যা খুশি বলুন';
@@ -4186,7 +4186,7 @@
           '</div>' +
           '<div style="border-radius:6px;padding:3.5px 5px;border:1px solid ' + (isLiveTalk ? 'rgba(34,211,238,0.5)' : 'rgba(255,255,255,0.14)') + ';background:' + (isLiveTalk ? 'linear-gradient(90deg,#0b2342,#131d44,#1d123b)' : '#080f1f') + '">' +
             '<div style="display:flex;align-items:center;justify-content:space-between;gap:3px">' +
-              '<div id="tl-talk-status" style="font-size:8.5px;font-weight:800;color:#fff;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">' + (!isLiveTalk ? '🔇 মিউট · অন করুন' : state.liveStatus === 'connecting' ? '⚡ কানেক্ট হচ্ছে...' : state.liveSpeaking ? '🔊 Gemini বলছে...' : state.micListening ? '🎙️ শুনছি (বাংলায় বলুন)' : '🎤 লাইভ · যা খুশি বলুন') + '</div>' +
+              '<div id="tl-talk-status" style="font-size:8.5px;font-weight:800;color:#fff;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">' + (!isLiveTalk ? '🔇 মিউট · অন করুন' : state.liveStatus === 'connecting' ? '⚡ কানেক্ট হচ্ছে...' : state.liveSpeaking ? '🔊 TRADE LENS বলছে...' : state.micListening ? '🎙️ শুনছি (বাংলায় বলুন)' : '🎤 লাইভ · যা খুশি বলুন') + '</div>' +
               '<button id="tl-talk-toggle" class="tl-paste-btn" style="flex-shrink:0;padding:1px 5px;font-size:7px;' + (isLiveTalk ? 'background:rgba(239,68,68,0.2);border-color:rgba(239,68,68,0.6);color:#fca5a5' : 'background:linear-gradient(180deg,#38bdf8,#0284c7);color:#04101f;border-color:#67e8f9') + '">' +
                 (isLiveTalk ? 'মিউট' : 'অন করুন') +
               '</button>' +

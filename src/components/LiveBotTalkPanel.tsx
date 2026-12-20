@@ -571,7 +571,7 @@ export const LiveBotTalkPanel: React.FC<LiveBotTalkPanelProps> = ({
     : isLiveSpeaking
     ? lang === 'bn'
       ? compact
-        ? 'Gemini বলছে...'
+        ? 'TRADE LENS বলছে...'
         : 'Gemini বাংলায় কথা বলছে...'
       : 'Gemini Speaking...'
     : !listening
