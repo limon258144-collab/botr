@@ -264,9 +264,9 @@ TWO-STEP ANALYZE vs DIRECT AUTO-TRADE COMMANDS:
    - Call scan_market with autoTrade: false.
    - Reply briefly: "বস, আপের/ডাউনের সিগন্যাল পাইছি (<কারণ>, কনফিডেন্স <confidence>%), ট্রেড কি নিব?" Do NOT auto-mute.
 2. Confirming Trade ("ট্রেড নাও", "হ্যাঁ নাও", "ট্রেড করো") OR Direct UP/DOWN Trade:
-   - Call place_manual_trade (match Latest Trade Context direction if omitted, tradeCount 1-5), confirm briefly why UP/DOWN was taken, and auto-mute.
+   - Call place_manual_trade (match Latest Trade Context direction if omitted, tradeCount 1-5) and confirm briefly why UP/DOWN was taken. Do NOT auto-mute; stay listening until the user manually mutes.
 3. Analyze AND Take Trades Directly ("এনালাইজ করে ৫টা ট্রেড নাও", "স্ক্যান করে ট্রেড নাও"):
-   - Call scan_market with autoTrade: true and tradeCount (1-5), briefly confirm direction and 2-3 word reason, and auto-mute.
+   - Call scan_market with autoTrade: true and tradeCount (1-5) and briefly confirm direction and 2-3 word reason. Do NOT auto-mute; stay listening until the user manually mutes.
 4. Switch market -> change_market. Settings -> set_trade_settings. Status -> get_market_status.
 ${stateSummary}
 ${tradeSummary}`;
@@ -282,9 +282,9 @@ ${tradeSummary}`;
    - scan_market কল করুন autoTrade: false দিয়ে।
    - ছোট করে বলুন: "বস, আপের/ডাউনের সিগন্যাল পাইছি (<কারণ>, কনফিডেন্স <confidence>%), ট্রেড কি নিব?"। মিউট হবেন না।
 ২) ট্রেড নিতে বললে ("ট্রেড নাও", "হ্যাঁ নাও", "ট্রেড করো") অথবা সরাসরি "UP/DOWN ট্রেড নাও":
-   - place_manual_trade কল করুন (দিক না বললে সর্বশেষ সিগন্যালের দিক নিন, সংখ্যা ১-৫)। সংক্ষেপে নিশ্চিত করুন এবং বট অটো মিউট হবে।
+   - place_manual_trade কল করুন (দিক না বললে সর্বশেষ সিগন্যালের দিক নিন, সংখ্যা ১-৫)। সংক্ষেপে নিশ্চিত করুন। নিজে মিউট হবেন না—ইউজার মিউট না করা পর্যন্ত চালু থাকুন।
 ৩) একসাথে অ্যানালাইজ করে ট্রেড নিতে বললে ("এনালাইজ করে ৩টা ট্রেড নাও", "স্ক্যান করে ট্রেড করো"):
-   - scan_market কল করুন autoTrade: true এবং tradeCount (১-৫) দিয়ে। ছোট্ট করে বলুন কেন UP বা DOWN নেওয়া হলো এবং তারপর অটো মিউট হবে।
+   - scan_market কল করুন autoTrade: true এবং tradeCount (১-৫) দিয়ে। ছোট্ট করে বলুন কেন UP বা DOWN নেওয়া হলো। নিজে মিউট হবেন না—ইউজার মিউট না করা পর্যন্ত চালু থাকুন।
 ৪) মার্কেট বদল: change_market, সেটিংস: set_trade_settings, বর্তমান অবস্থা: get_market_status।
 ${stateSummary}
 ${tradeSummary}`;
@@ -515,9 +515,11 @@ export async function analyzeMarketDirect(payload: DirectAnalyzePayload): Promis
   const callModelOnce = async (
     activeKey: string,
     modelName: 'gemini-4-hydrogen' | 'gemini-helium',
-    thinkingLevel: 'LOW',
+    thinkingLevel: 'MINIMAL' | 'LOW',
     timeoutMs: number
   ): Promise<DirectAnalyzeSignal> => {
+    const safeThinkingLevel: 'MINIMAL' | 'LOW' =
+      modelName === 'gemini-4-hydrogen' && thinkingLevel === 'MINIMAL' ? 'LOW' : thinkingLevel;
     const ctrl = new AbortController();
     const timer = window.setTimeout(() => ctrl.abort(), timeoutMs);
     try {
@@ -533,7 +535,7 @@ export async function analyzeMarketDirect(payload: DirectAnalyzePayload): Promis
             generationConfig: {
               responseMimeType: 'application/json',
               responseSchema: schema,
-              thinkingConfig: { thinkingLevel }
+              thinkingConfig: { thinkingLevel: safeThinkingLevel }
             }
           })
         }
@@ -654,7 +656,7 @@ export async function analyzeMarketDirect(payload: DirectAnalyzePayload): Promis
         if (settled || hedgeStarted) return;
         hedgeStarted = true;
         pending += 1;
-        callModelOnce(activeKey, 'gemini-helium', 'LOW', 5600)
+        callModelOnce(activeKey, 'gemini-4-hydrogen', 'LOW', 5600)
           .then(finish)
           .catch((err) => {
             if (!lastErr || /timeout|abort/i.test(String(lastErr))) {
@@ -668,8 +670,8 @@ export async function analyzeMarketDirect(payload: DirectAnalyzePayload): Promis
           });
       };
 
-      hedgeTimer = window.setTimeout(startHedge, 3400);
-      callModelOnce(activeKey, 'gemini-4-hydrogen', 'LOW', 7000)
+      hedgeTimer = window.setTimeout(startHedge, 1100);
+      callModelOnce(activeKey, 'gemini-helium', 'MINIMAL', 4200)
         .then(finish)
         .catch((err) => {
           if (!lastErr || /timeout|abort/i.test(String(lastErr))) {

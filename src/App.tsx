@@ -131,8 +131,8 @@ async function captureTerminalChartScreenshot(): Promise<{
     if (!cloned.getAttribute('xmlns')) {
       cloned.setAttribute('xmlns', 'http://www.w3.org/2000/svg');
     }
-    cloned.setAttribute('width', '760');
-    cloned.setAttribute('height', '320');
+    cloned.setAttribute('width', '560');
+    cloned.setAttribute('height', '240');
     const serialized = new XMLSerializer().serializeToString(cloned);
     const svgUrl = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(serialized);
 
@@ -143,7 +143,7 @@ async function captureTerminalChartScreenshot(): Promise<{
           settled = true;
           resolve(null);
         }
-      }, 350);
+      }, 180);
 
       const img = new Image();
       img.onload = () => {
@@ -152,8 +152,8 @@ async function captureTerminalChartScreenshot(): Promise<{
         window.clearTimeout(timer);
         try {
           const canvas = document.createElement('canvas');
-          canvas.width = 760;
-          canvas.height = 320;
+          canvas.width = 560;
+          canvas.height = 240;
           const ctx = canvas.getContext('2d');
           if (!ctx) {
             resolve(null);
@@ -162,7 +162,7 @@ async function captureTerminalChartScreenshot(): Promise<{
           ctx.fillStyle = '#0c1324';
           ctx.fillRect(0, 0, canvas.width, canvas.height);
           ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
-          const dataUrl = canvas.toDataURL('image/jpeg', 0.74);
+          const dataUrl = canvas.toDataURL('image/jpeg', 0.58);
           const idx = dataUrl.indexOf(',');
           resolve(
             idx !== -1 ? { base64: dataUrl.slice(idx + 1), mimeType: 'image/jpeg' } : null
@@ -188,23 +188,9 @@ async function captureTerminalChartScreenshot(): Promise<{
 const VALID_TIMEFRAMES: Timeframe[] = ['5s', '10s', '15s', '20s', '30s', '1m'];
 
 function shouldToolCallsAutoMute(
-  calls: Array<{ name: string; args?: Record<string, unknown> }>
+  _calls: Array<{ name: string; args?: Record<string, unknown> }>
 ): boolean {
-  return calls.some((c) => {
-    if (
-      c.name === 'place_manual_trade' ||
-      c.name === 'change_market' ||
-      c.name === 'set_trade_settings'
-    ) {
-      return true;
-    }
-    if (c.name === 'scan_market') {
-      const rawAuto = c.args?.autoTrade;
-      const rawCnt = Number(c.args?.tradeCount);
-      return typeof rawAuto === 'boolean' ? rawAuto : Number.isFinite(rawCnt) && rawCnt >= 1;
-    }
-    return false;
-  });
+  return false;
 }
 
 function buildLiveChartSummary(candles: CandlePoint[], livePrice: number): string {
@@ -324,7 +310,7 @@ export default function App() {
     {
       id: 'bot-welcome',
       sender: 'bot',
-      text: 'হ্যালো বস! আমি ট্রেড লেন্স Gemini লাইভ বট। ভয়েস অন করে ট্রেডিং, চার্ট বা যেকোনো সাধারণ কথা বলুন—সব কথার উত্তর সম্পূর্ণ বাংলায় পাবেন। শুধু "মার্কেট এনালাইজ করো" বললে সিগন্যাল দেখে ট্রেড নিব কি না জিজ্ঞেস করব, আর "এনালাইজ করে কয়টা ট্রেড নাও" বা "ট্রেড নাও" বললে ট্রেড নিয়ে অটো মিউট হব।',
+      text: 'হ্যালো বস! আমি ট্রেড লেন্স Gemini লাইভ বট। ভয়েস অন করে ট্রেডিং, চার্ট বা যেকোনো সাধারণ কথা বলুন—সব কথার উত্তর সম্পূর্ণ বাংলায় পাবেন। শুধু "মার্কেট এনালাইজ করো" বললে সিগন্যাল দেখে ট্রেড নিব কি না জিজ্ঞেস করব, আর "এনালাইজ করে কয়টা ট্রেড নাও" বা "ট্রেড নাও" বললে ট্রেড নিয়েও ভয়েস চালু রাখব যতক্ষণ না আপনি নিজে মিউট করেন।',
       timestamp: Date.now()
     }
   ]);
@@ -1316,32 +1302,32 @@ export default function App() {
           }
         };
 
-        const aiSignal = await fetchSignal(0).catch(async (serverErr) => {
-          const msg = serverErr instanceof Error ? serverErr.message : String(serverErr);
+        const aiSignal = await analyzeMarketDirect({
+          apiKey: snap.confirmedApiKey,
+          lang: langSnapshot,
+          asset: assetSnapshot,
+          timeframe: tfSnapshot,
+          tradeCount: count,
+          ...(isExternalScreenShare
+            ? { sourceType: 'screen_share' }
+            : {
+                entryPrice: priceSnapshot,
+                candles: candlesSnapshot,
+                sourceType: 'chart'
+              }),
+          ...(chartSnap
+            ? {
+                chartImageBase64: chartSnap.base64,
+                chartImageMimeType: chartSnap.mimeType
+              }
+            : {})
+        }).catch(async (directErr) => {
+          const msg = directErr instanceof Error ? directErr.message : String(directErr);
           if (isNonFallbackAuthOrQuotaError(msg)) {
-            throw serverErr;
+            throw directErr;
           }
-          console.warn('[TRADE LENS][Client] /api/trade-analyze fallback to direct Gemini:', msg);
-          return analyzeMarketDirect({
-            apiKey: snap.confirmedApiKey,
-            lang: langSnapshot,
-            asset: assetSnapshot,
-            timeframe: tfSnapshot,
-            tradeCount: count,
-            ...(isExternalScreenShare
-              ? { sourceType: 'screen_share' }
-              : {
-                  entryPrice: priceSnapshot,
-                  candles: candlesSnapshot,
-                  sourceType: 'chart'
-                }),
-            ...(chartSnap
-              ? {
-                  chartImageBase64: chartSnap.base64,
-                  chartImageMimeType: chartSnap.mimeType
-                }
-              : {})
-          });
+          console.warn('[TRADE LENS][Client] Direct Gemini fallback to /api/trade-analyze:', msg);
+          return fetchSignal(0);
         });
         const direction: SignalDirection = aiSignal.direction === 'DOWN' ? 'DOWN' : 'UP';
         const tradable = true;
@@ -1367,7 +1353,7 @@ export default function App() {
         setIsScanning(false);
         setActiveSignal(signal);
         setLastTradeContext(signal);
-        setCooldownSeconds(2);
+        setCooldownSeconds(1);
 
         const autoNote =
           langSnapshot === 'bn'
@@ -1426,11 +1412,11 @@ export default function App() {
                     count
                   );
                 }
-              }, (i - 1) * 180);
+              }, (i - 1) * 65);
             }
 
             await new Promise((resolve) =>
-              window.setTimeout(resolve, (Math.max(1, count) - 1) * 180 + 450)
+              window.setTimeout(resolve, (Math.max(1, count) - 1) * 65 + 120)
             );
           } finally {
             setIsExecutingTrades(false);
@@ -1506,7 +1492,7 @@ export default function App() {
             autoOverride,
             true,
             effectiveAsset,
-            !autoOverride
+            true
           );
           responses.push({
             id: call.id,
@@ -1619,11 +1605,11 @@ export default function App() {
                 } else {
                   recordTradeExecution(dir, latestPriceRef.current, 'AUTO', tf, i, count);
                 }
-              }, (i - 1) * 180);
+              }, (i - 1) * 65);
             }
 
             await new Promise((resolve) =>
-              window.setTimeout(resolve, (Math.max(1, count) - 1) * 180 + 450)
+              window.setTimeout(resolve, (Math.max(1, count) - 1) * 65 + 120)
             );
           } finally {
             setIsExecutingTrades(false);

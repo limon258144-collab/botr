@@ -427,7 +427,7 @@ export async function processTradeAnalyze(
             },
             candlePsychology: {
               type: Type.STRING,
-              description: '1 concise sentence describing body size, wicks/rejections, and buyer vs seller control in the rightmost 3 candles'
+              description: 'Short 4-8 word summary of body/wick/rejection in rightmost 3 candles'
             },
             rightGreenCount: {
               type: Type.INTEGER,
@@ -615,7 +615,7 @@ export async function processTradeAnalyze(
       if (settled || hedgeStarted) return;
       hedgeStarted = true;
       pendingCount += 1;
-      callAnalyzeModel('gemini-helium', ThinkingLevel.LOW, Math.max(3000, budgetMs - 1600))
+      callAnalyzeModel('gemini-4-hydrogen', ThinkingLevel.LOW, Math.max(3000, budgetMs - 900))
         .then(finish)
         .catch((err) => {
           if (!lastErr || /timeout|aborted/i.test(String(lastErr))) {
@@ -634,9 +634,9 @@ export async function processTradeAnalyze(
       finish({ status: mapped.status, body: { error: mapped.message } });
     }, budgetMs);
 
-    hedgeTimer = setTimeout(startHedge, Math.min(3400, Math.floor(budgetMs * 0.52)));
+    hedgeTimer = setTimeout(startHedge, Math.min(1100, Math.floor(budgetMs * 0.35)));
 
-    callAnalyzeModel('gemini-4-hydrogen', ThinkingLevel.LOW, Math.min(6200, budgetMs))
+    callAnalyzeModel('gemini-helium', ThinkingLevel.MINIMAL, Math.min(4200, budgetMs))
       .then(finish)
       .catch((err) => {
         if (!lastErr || /timeout|aborted/i.test(String(lastErr))) {

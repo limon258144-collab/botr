@@ -777,8 +777,8 @@ export const LiveBotTalkPanel: React.FC<LiveBotTalkPanelProps> = ({
                 <ShieldCheck className="h-2.5 w-2.5 shrink-0 text-[#34d399]" />
                 <span className="truncate">
                   {lang === 'bn'
-                    ? 'মার্কেট ও চার্ট কথোপকথন · কমান্ড দিলে অটো মিউট'
-                    : 'Market & chart chat · Auto-mutes on trade command'}
+                    ? 'মার্কেট ও চার্ট কথোপকথন · মিউট না করা পর্যন্ত চালু'
+                    : 'Market & chart chat · Active until manually muted'}
                 </span>
               </p>
             </div>

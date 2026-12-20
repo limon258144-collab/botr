@@ -118,7 +118,7 @@ export function generateStandaloneBotCode(
     chatMessages: [
       {
         sender: 'bot',
-        text: 'হ্যালো বস! আমি ট্রেড লেন্স বট। ট্রেডিং, মার্কেট চার্ট বা যেকোনো কথা মন খুলে বাংলায় বলুন—প্রতিটা কথার উত্তর পাবেন। মার্কেট এনালাইজ করতে বললে সিগন্যাল জানাবো, আর ট্রেড নেওয়ার কমান্ড দিলে ট্রেড নিয়ে অটো মিউট হয়ে যাবো।'
+        text: 'হ্যালো বস! আমি ট্রেড লেন্স বট। ট্রেডিং, মার্কেট চার্ট বা যেকোনো কথা মন খুলে বাংলায় বলুন—প্রতিটা কথার উত্তর পাবেন। মার্কেট এনালাইজ করতে বললে সিগন্যাল জানাবো, আর ট্রেড নেওয়ার কমান্ড দিলেও আপনি নিজে মিউট না করা পর্যন্ত ভয়েস চালু থাকবে।'
       }
     ]
   };
@@ -1299,7 +1299,7 @@ export function generateStandaloneBotCode(
     var vh = screenShareVideo.videoHeight || 0;
     if (vw < 80 || vh < 80) return null;
     try {
-      var scale = Math.min(1, 720 / vw);
+      var scale = Math.min(1, 560 / vw);
       var outW = Math.max(240, Math.round(vw * scale));
       var outH = Math.max(140, Math.round(vh * scale));
       if (!screenShareCanvas) {
@@ -1310,7 +1310,7 @@ export function generateStandaloneBotCode(
       if (screenShareCanvas.width !== outW) screenShareCanvas.width = outW;
       if (screenShareCanvas.height !== outH) screenShareCanvas.height = outH;
       screenShareCtx.drawImage(screenShareVideo, 0, 0, outW, outH);
-      var dataUrl = screenShareCanvas.toDataURL('image/jpeg', 0.66);
+      var dataUrl = screenShareCanvas.toDataURL('image/jpeg', 0.58);
       var cIdx = dataUrl.indexOf(',');
       if (cIdx === -1) return null;
       return { base64: dataUrl.slice(cIdx + 1), mimeType: 'image/jpeg' };
@@ -1442,13 +1442,13 @@ export function generateStandaloneBotCode(
         finished = true;
         try { URL.revokeObjectURL(blobUrl); } catch (re) {}
         callback(baseSnap);
-      }, 280);
+      }, 180);
       img.onload = function () {
         if (finished) return;
         finished = true;
         clearTimeout(timer);
         try {
-          var scale = Math.min(1, 768 / Math.max(1, r.width));
+          var scale = Math.min(1, 560 / Math.max(1, r.width));
           var w = Math.max(240, Math.round(r.width * scale));
           var h = Math.max(140, Math.round(r.height * scale));
           var cv = document.createElement('canvas');
@@ -1459,7 +1459,7 @@ export function generateStandaloneBotCode(
             ctx.fillStyle = '#0c1324';
             ctx.fillRect(0, 0, w, h);
             ctx.drawImage(img, 0, 0, w, h);
-            var url = cv.toDataURL('image/jpeg', 0.72);
+            var url = cv.toDataURL('image/jpeg', 0.58);
             var cIdx = url.indexOf(',');
             if (cIdx !== -1) {
               baseSnap.imageBase64 = url.slice(cIdx + 1);
@@ -2060,24 +2060,7 @@ export function generateStandaloneBotCode(
     return rawAsset || detectQuotexAssetName();
   }
 
-  function shouldWidgetToolCallsAutoMute(calls) {
-    if (!Array.isArray(calls)) return false;
-    for (var i = 0; i < calls.length; i++) {
-      var c = calls[i];
-      if (!c) continue;
-      if (c.name === 'place_manual_trade' || c.name === 'change_market' || c.name === 'set_trade_settings') {
-        return true;
-      }
-      if (c.name === 'scan_market') {
-        var args = c.args || {};
-        if (typeof args.autoTrade === 'boolean') {
-          if (args.autoTrade) return true;
-        } else {
-          var cnt = parseInt(args.tradeCount, 10);
-          if (cnt >= 1 && cnt <= 5) return true;
-        }
-      }
-    }
+  function shouldWidgetToolCallsAutoMute() {
     return false;
   }
 
@@ -2197,9 +2180,9 @@ export function generateStandaloneBotCode(
       '   - scan_market টুল কল করুন autoTrade: false দিয়ে।\\n' +
       '   - তারপর সংক্ষেপে বলুন: "বস, আপের/ডাউনের সিগন্যাল পাইছি (<কারণ>, <confidence>%)—ট্রেড নিব?"। এই সময় বট মিউট হবে না।\\n' +
       '২) ইউজার যখন বলে "আচ্ছা ট্রেড নাও", "হ্যাঁ নাও", "ট্রেড করো" অথবা সরাসরি "UP/DOWN ট্রেড নাও":\\n' +
-      '   - সাথে সাথে place_manual_trade কল করুন। ছোট্ট করে নিশ্চিত করে বলুন এবং অটো মিউট হবে।\\n' +
+      '   - সাথে সাথে place_manual_trade কল করুন। ছোট্ট করে নিশ্চিত করে বলুন। নিজে মিউট হবেন না—ইউজার মিউট না করা পর্যন্ত কথা শোনা চালু থাকবে।\\n' +
       '৩) একসাথে অ্যানালাইজ করে ট্রেড নিতে বললে ("মার্কেট এনালাইজ করে ট্রেড নাও"):\\n' +
-      '   - scan_market কল করুন autoTrade: true এবং tradeCount (১-৫) দিয়ে। সংক্ষেপে কী জন্য নিলেন বলে অটো মিউট হবে।\\n' +
+      '   - scan_market কল করুন autoTrade: true এবং tradeCount (১-৫) দিয়ে। সংক্ষেপে কী জন্য নিলেন বলুন এবং মিউট না হয়ে শোনা চালু রাখুন।\\n' +
       '৪) মার্কেট বদল: change_market; সেটিংস বদল: set_trade_settings; বর্তমান অবস্থা: get_market_status।\\n' +
       stateSummary + '\\n' + tradeSummary
     );
@@ -2267,7 +2250,7 @@ export function generateStandaloneBotCode(
             responses.push({ id: call.id, name: call.name, response: { ok: false, error: 'স্ক্যান সম্পন্ন হয়নি।' } });
           }
           next();
-        }, true, effectiveAuto, Boolean(options.keepMic) || !effectiveAuto);
+        }, true, effectiveAuto, true);
         return;
       }
 
@@ -2315,10 +2298,10 @@ export function generateStandaloneBotCode(
               playFx(980, 1480, 0.06);
               var targetBtn = findSafeTradeButton(dir);
               if (targetBtn) triggerSafeClick(targetBtn);
-            }, step * 180);
+            }, step * 65);
           })(t);
         }
-        var manualDoneDelay = (Math.max(1, tCnt) - 1) * 180 + 450;
+        var manualDoneDelay = (Math.max(1, tCnt) - 1) * 65 + 120;
         setTimeout(function () {
           if (wasOpenManual) {
             state.expanded = true;
@@ -4895,7 +4878,7 @@ export function generateStandaloneBotCode(
           type: 'OBJECT',
           properties: {
             marketTrend: { type: 'STRING', description: 'Exact word UPTREND, DOWNTREND, or RANGING observed from swing highs/lows' },
-            candlePsychology: { type: 'STRING', description: '1 concise sentence describing body size, wicks/rejections, and buyer vs seller control in the rightmost 3 candles' },
+            candlePsychology: { type: 'STRING', description: 'Short 4-8 word summary of body/wick/rejection in rightmost 3 candles' },
             rightGreenCount: { type: 'INTEGER', description: 'Number of green/bullish candles among the rightmost 5 candles (0-5)' },
             rightRedCount: { type: 'INTEGER', description: 'Number of red/bearish candles among the rightmost 5 candles (0-5)' },
             priceMove: { type: 'STRING', description: 'RISING if price trajectory moved upward, or FALLING if downward' },
@@ -4981,7 +4964,7 @@ export function generateStandaloneBotCode(
               if (settled || hedgeStarted) return;
               hedgeStarted = true;
               pending += 1;
-              callAnalyzeModel(activeKey, 'gemini-helium', 'LOW', 5600).then(finishOk).catch(function (err2) {
+              callAnalyzeModel(activeKey, 'gemini-4-hydrogen', 'LOW', 5800).then(finishOk).catch(function (err2) {
                 if (!lastErr || /timeout|abort/i.test(String(lastErr))) {
                   lastErr = err2;
                 }
@@ -4989,8 +4972,8 @@ export function generateStandaloneBotCode(
                 if (pending <= 0 && !settled) { settled = true; reject(lastErr); }
               });
             };
-            hedgeTimer = setTimeout(startSecond, 3600);
-            callAnalyzeModel(activeKey, 'gemini-4-hydrogen', 'LOW', 7200).then(finishOk).catch(function (err1) {
+            hedgeTimer = setTimeout(startSecond, 1100);
+            callAnalyzeModel(activeKey, 'gemini-helium', 'MINIMAL', 4500).then(finishOk).catch(function (err1) {
               if (!lastErr || /timeout|abort/i.test(String(lastErr))) {
                 lastErr = err1;
               }
@@ -5171,7 +5154,7 @@ export function generateStandaloneBotCode(
                   playFx(980, 1480, 0.06);
                   var targetBtn = findSafeTradeButton(dir);
                   if (targetBtn) triggerSafeClick(targetBtn);
-                }, idx * 180);
+                }, idx * 65);
               })(t);
             }
           }
@@ -5210,9 +5193,9 @@ export function generateStandaloneBotCode(
             popup.style.display = 'none';
           }, 3400);
 
-          state.cooldown = 2;
+          state.cooldown = 1;
           renderPanel();
-          var finishDelayMs = shouldExecute ? ((Math.max(1, count) - 1) * 180 + 450) : 350;
+          var finishDelayMs = shouldExecute ? ((Math.max(1, count) - 1) * 65 + 120) : 100;
           setTimeout(function () {
             if (wasExpandedBeforeScan) {
               state.expanded = true;
@@ -5240,7 +5223,7 @@ export function generateStandaloneBotCode(
     });
     };
     if (state.screenSharing && wasExpandedBeforeScan) {
-      setTimeout(startChartCapture, 140);
+      setTimeout(startChartCapture, 50);
     } else {
       startChartCapture();
     }

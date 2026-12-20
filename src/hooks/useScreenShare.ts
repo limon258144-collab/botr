@@ -22,8 +22,8 @@ export function useScreenShare() {
       if (!cloned.getAttribute('xmlns')) {
         cloned.setAttribute('xmlns', 'http://www.w3.org/2000/svg');
       }
-      cloned.setAttribute('width', '760');
-      cloned.setAttribute('height', '320');
+      cloned.setAttribute('width', '560');
+      cloned.setAttribute('height', '240');
       const serialized = new XMLSerializer().serializeToString(cloned);
       const svgUrl = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(serialized);
 
@@ -34,7 +34,7 @@ export function useScreenShare() {
             settled = true;
             resolve(null);
           }
-        }, 400);
+        }, 180);
 
         const img = new Image();
         img.onload = () => {
@@ -47,8 +47,8 @@ export function useScreenShare() {
               canvas = document.createElement('canvas');
               canvasRef.current = canvas;
             }
-            canvas.width = 760;
-            canvas.height = 320;
+            canvas.width = 560;
+            canvas.height = 240;
             const ctx = canvas.getContext('2d');
             if (!ctx) {
               resolve(null);
@@ -57,7 +57,7 @@ export function useScreenShare() {
             ctx.fillStyle = '#0c1324';
             ctx.fillRect(0, 0, canvas.width, canvas.height);
             ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
-            const dataUrl = canvas.toDataURL('image/jpeg', 0.74);
+            const dataUrl = canvas.toDataURL('image/jpeg', 0.58);
             const idx = dataUrl.indexOf(',');
             resolve(
               idx !== -1 ? { base64: dataUrl.slice(idx + 1), mimeType: 'image/jpeg' } : null
@@ -209,7 +209,7 @@ export function useScreenShare() {
     }
 
     try {
-      const maxWidth = 720;
+      const maxWidth = 560;
       const scale = Math.min(1, maxWidth / video.videoWidth);
       const outW = Math.max(320, Math.round(video.videoWidth * scale));
       const outH = Math.max(180, Math.round(video.videoHeight * scale));
@@ -225,7 +225,7 @@ export function useScreenShare() {
       if (!ctx) return null;
 
       ctx.drawImage(video, 0, 0, outW, outH);
-      const dataUrl = canvas.toDataURL('image/jpeg', 0.66);
+      const dataUrl = canvas.toDataURL('image/jpeg', 0.58);
       const idx = dataUrl.indexOf(',');
       if (idx === -1) return null;
       return { base64: dataUrl.slice(idx + 1), mimeType: 'image/jpeg' };
