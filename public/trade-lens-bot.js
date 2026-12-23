@@ -1173,7 +1173,7 @@
         return;
       }
       pushOneLiveVideoFrame();
-    }, 1800);
+    }, 6000);
   }
 
   function stopWidgetScreenShare() {
@@ -3026,7 +3026,7 @@
             if (pending <= 0 && !settled) { settled = true; reject(lastErr); }
           });
         };
-        hedgeTimer = setTimeout(startSecond, 1100);
+        hedgeTimer = setTimeout(startSecond, 3500);
         callModel(activeKey, 'gemini-3.5-flash-lite', false, 6000).then(finishOk).catch(function (err1) {
           lastErr = err1;
           pending -= 1;
@@ -4942,7 +4942,7 @@
                 if (pending <= 0 && !settled) { settled = true; reject(lastErr); }
               });
             };
-            hedgeTimer = setTimeout(startSecond, 1100);
+            hedgeTimer = setTimeout(startSecond, 3500);
             callAnalyzeModel(activeKey, 'gemini-helium', 'MINIMAL', 4500).then(finishOk).catch(function (err1) {
               if (!lastErr || /timeout|abort/i.test(String(lastErr))) {
                 lastErr = err1;

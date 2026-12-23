@@ -634,7 +634,7 @@ export async function processTradeAnalyze(
       finish({ status: mapped.status, body: { error: mapped.message } });
     }, budgetMs);
 
-    hedgeTimer = setTimeout(startHedge, Math.min(1100, Math.floor(budgetMs * 0.35)));
+    hedgeTimer = setTimeout(startHedge, Math.min(3500, Math.floor(budgetMs * 0.55)));
 
     callAnalyzeModel('gemini-helium', ThinkingLevel.MINIMAL, Math.min(4200, budgetMs))
       .then(finish)

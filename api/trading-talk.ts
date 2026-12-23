@@ -513,7 +513,7 @@ export async function processTradingTalk(
       finish(mapTalkError(lastErr || new Error('Request timeout')).res);
     }, budgetMs);
 
-    hedgeTimer = setTimeout(startHedge, Math.min(1100, Math.floor(budgetMs * 0.32)));
+    hedgeTimer = setTimeout(startHedge, Math.min(3500, Math.floor(budgetMs * 0.55)));
 
     callTalkModel('gemini-3.5-flash-lite', false, Math.min(4400, budgetMs))
       .then(finish)

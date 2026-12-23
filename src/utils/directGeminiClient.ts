@@ -670,7 +670,7 @@ export async function analyzeMarketDirect(payload: DirectAnalyzePayload): Promis
           });
       };
 
-      hedgeTimer = window.setTimeout(startHedge, 1100);
+      hedgeTimer = window.setTimeout(startHedge, 3500);
       callModelOnce(activeKey, 'gemini-helium', 'MINIMAL', 4200)
         .then(finish)
         .catch((err) => {
@@ -939,7 +939,7 @@ export async function tradingTalkDirect(payload: DirectTalkPayload): Promise<Dir
               }
             });
         };
-        hedgeTimer = window.setTimeout(startHedge, 1100);
+        hedgeTimer = window.setTimeout(startHedge, 3500);
         callTalkOnce(key, 'gemini-3.5-flash-lite', 5800)
           .then(finish)
           .catch((e1) => {

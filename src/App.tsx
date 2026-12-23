@@ -1064,7 +1064,7 @@ export default function App() {
       }
     };
     pushFrame();
-    const timer = window.setInterval(pushFrame, 1800);
+    const timer = window.setInterval(pushFrame, 6000);
     return () => window.clearInterval(timer);
   }, [talkActive, talkMuted, screenSharing, geminiLive.liveStatus]);
 
