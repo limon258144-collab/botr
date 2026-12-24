@@ -83,6 +83,7 @@ export function generateStandaloneBotCode(
     verifying: false,
     timeframe: '5s',
     tradeCount: 1,
+    tradeAmount: 10,
     autoTrade: true,
     soundEnabled: true,
     stdPinOpen: false,
@@ -2024,40 +2025,412 @@ export function generateStandaloneBotCode(
     stopMediaRecCapture(discardRecorded !== false);
   }
 
-  function trySwitchQuotexMarket(rawAsset) {
-    var clean = (rawAsset || '').toString().trim().toLowerCase();
+  function getWidgetScreenShareState() {
+    if (!state.screenSharing) return 'off';
+    return screenShareMode === 'display' ? 'display' : 'dom';
+  }
+
+  function isSafeQuotexControlEl(el) {
+    if (!el) return false;
+    if (el.closest && el.closest('#tl-root, #tl-root-host')) return false;
     try {
-      var tabs = Array.prototype.slice.call(
-        document.querySelectorAll('[class*="asset"], [class*="pair"], [class*="tab"]')
-      );
-      var pairEls = [];
-      for (var i = 0; i < tabs.length; i++) {
-        var el = tabs[i];
-        var txt = (el.innerText || '').trim().split('\\n')[0].trim();
-        if (txt && txt.length >= 4 && txt.length <= 24 && txt.indexOf('/') !== -1) {
-          pairEls.push({ el: el, name: txt });
+      var r = el.getBoundingClientRect();
+      if (!r || r.width < 12 || r.height < 12) return false;
+      var st = window.getComputedStyle(el);
+      if (st.display === 'none' || st.visibility === 'hidden' || st.opacity === '0' || st.pointerEvents === 'none') return false;
+    } catch (e) {
+      return false;
+    }
+    var blockedRe = /deposit|withdraw|withdrawal|bonus|promo|cashier|wallet|support|live\\s?chat|profile|tournament|top\\s?up|logout|sign\\s?out|ডেপোজিট|উইথড্র|বোনাস/i;
+    var lbl = ((el.innerText || '') + ' ' + ((el.getAttribute && el.getAttribute('aria-label')) || '') + ' ' + ((el.getAttribute && el.getAttribute('title')) || '')).slice(0, 120);
+    if (blockedRe.test(lbl)) return false;
+    return true;
+  }
+
+  function compactAssetKey(name) {
+    return (name || '').toString().toLowerCase().replace(/\\(otc\\)|\\botc\\b|[^a-z0-9]/g, '');
+  }
+
+  function extractPairInfo(el) {
+    if (!el || !isSafeQuotexControlEl(el)) return null;
+    var rawTxt = (el.innerText || el.textContent || '').replace(/\\s+/g, ' ').trim();
+    if (!rawTxt || rawTxt.length < 5 || rawTxt.length > 96) return null;
+    var pm = rawTxt.match(/([A-Z]{2,6}\\s*\\/\\s*[A-Z]{2,6}(?:\\s*\\(OTC\\)|\\s+OTC)?)/i);
+    if (!pm) return null;
+    var pairName = pm[1].replace(/\\s*\\/\\s*/g, '/').replace(/\\s+/g, ' ').trim();
+    if (/^(http|https|am|pm)/i.test(pairName)) return null;
+    var payout = 0;
+    var pctMatch = rawTxt.match(/(\\d{2,3})\\s*%/);
+    if (pctMatch) {
+      var pv = parseInt(pctMatch[1], 10);
+      if (pv >= 10 && pv <= 100) payout = pv;
+    }
+    if (!payout && el.parentElement && isSafeQuotexControlEl(el.parentElement)) {
+      var parentTxt = (el.parentElement.innerText || '').replace(/\\s+/g, ' ').trim();
+      if (parentTxt.length <= 120) {
+        var pp = parentTxt.match(/(\\d{2,3})\\s*%/);
+        if (pp) {
+          var ppv = parseInt(pp[1], 10);
+          if (ppv >= 10 && ppv <= 100) payout = ppv;
         }
       }
-      if (pairEls.length > 0) {
-        if (!clean || /next|change|switch|পরের|চেঞ্জ|পরিবর্তন|অন্য/.test(clean)) {
-          var current = detectQuotexAssetName();
-          for (var j = 0; j < pairEls.length; j++) {
-            if (pairEls[j].name !== current) {
-              triggerSafeClick(pairEls[j].el);
-              return pairEls[j].name;
-            }
+    }
+    return {
+      el: el,
+      name: pairName,
+      key: compactAssetKey(pairName),
+      payout: payout,
+      isOtc: /otc/i.test(pairName)
+    };
+  }
+
+  function collectQuotexPairCandidates() {
+    var selectors = '[role="option"], [role="listitem"], [role="menuitem"], [role="tab"], [class*="assets-table"] [class*="item"], [class*="assets-table"] tr, [class*="asset-select"] [class*="item"], [class*="pair-list"] *, [class*="dropdown"] [class*="item"], [class*="tab"], button, [class*="asset"], [class*="pair"]';
+    var nodes = [];
+    try {
+      nodes = Array.prototype.slice.call(document.querySelectorAll(selectors));
+    } catch (e) {}
+    var byKey = {};
+    var order = [];
+    for (var i = 0; i < nodes.length && i < 900; i++) {
+      var el = nodes[i];
+      var info = extractPairInfo(el);
+      if (!info || !info.key) continue;
+      var tag = (el.tagName || '').toUpperCase();
+      var clickScore = (tag === 'BUTTON' || tag === 'TR' || tag === 'LI' || el.getAttribute('role') === 'option' || el.getAttribute('role') === 'tab' || /item|row|tab/i.test(typeof el.className === 'string' ? el.className : '')) ? 2 : 1;
+      var fullKey = info.key + (info.isOtc ? '_otc' : '');
+      var prev = byKey[fullKey];
+      if (!prev || info.payout > prev.payout || (info.payout === prev.payout && clickScore > prev._score)) {
+        info._score = clickScore;
+        if (!prev) order.push(fullKey);
+        byKey[fullKey] = info;
+      }
+    }
+    var list = [];
+    for (var j = 0; j < order.length; j++) {
+      list.push(byKey[order[j]]);
+    }
+    return list;
+  }
+
+  function pickBestPairCandidate(list, rawClean, prevAsset, wantBest, wantNext) {
+    if (!list || !list.length) return null;
+    var prevKey = compactAssetKey(prevAsset);
+    if (!wantBest && !wantNext && rawClean) {
+      var wantOtc = /otc/i.test(rawClean);
+      var targetKey = compactAssetKey(rawClean);
+      if (targetKey) {
+        var exactMatches = [];
+        for (var i = 0; i < list.length; i++) {
+          if (list[i].key.indexOf(targetKey) !== -1 || targetKey.indexOf(list[i].key) !== -1) {
+            exactMatches.push(list[i]);
           }
-        } else {
-          for (var k = 0; k < pairEls.length; k++) {
-            if (pairEls[k].name.toLowerCase().indexOf(clean.replace(/\\(otc\\)/g, '').trim()) !== -1) {
-              triggerSafeClick(pairEls[k].el);
-              return pairEls[k].name;
-            }
+        }
+        if (exactMatches.length > 0) {
+          exactMatches.sort(function (a, b) {
+            if (wantOtc && a.isOtc !== b.isOtc) return a.isOtc ? -1 : 1;
+            return b.payout - a.payout;
+          });
+          return exactMatches[0];
+        }
+      }
+      return null;
+    }
+
+    var others = [];
+    for (var k = 0; k < list.length; k++) {
+      if (!prevKey || list[k].key !== prevKey) others.push(list[k]);
+    }
+    if (others.length === 0) return null;
+    if (wantBest) {
+      others.sort(function (a, b) {
+        if (b.payout !== a.payout) return b.payout - a.payout;
+        if (a.isOtc !== b.isOtc) return a.isOtc ? -1 : 1;
+        return 0;
+      });
+      return others[0];
+    }
+    return others[0];
+  }
+
+  function findQuotexAssetOpener(prevAsset) {
+    var prevKey = compactAssetKey(prevAsset);
+    var openerSelectors = '[class*="tab__add"], [class*="add-tab"], [class*="asset-select"] button, [class*="select-asset"], [class*="pair-select"], [class*="tabs"] [class*="plus"], button[aria-label*="asset" i], button[title*="asset" i], button[aria-label*="add" i], [class*="asset-select"], [class*="current-asset"], [class*="tab"][class*="active"]';
+    try {
+      var els = Array.prototype.slice.call(document.querySelectorAll(openerSelectors));
+      for (var i = 0; i < els.length; i++) {
+        var el = els[i];
+        if (!isSafeQuotexControlEl(el)) continue;
+        var r = el.getBoundingClientRect();
+        if (r.top > window.innerHeight * 0.45) continue;
+        var cls = (typeof el.className === 'string' ? el.className : '').toLowerCase();
+        var txt = (el.innerText || '').trim();
+        if (/add|plus/.test(cls) || txt === '+') return el;
+      }
+      for (var j = 0; j < els.length; j++) {
+        var el2 = els[j];
+        if (!isSafeQuotexControlEl(el2)) continue;
+        var r2 = el2.getBoundingClientRect();
+        if (r2.top > window.innerHeight * 0.35) continue;
+        var info2 = extractPairInfo(el2);
+        if (info2 && (!prevKey || info2.key === prevKey)) return el2;
+      }
+      for (var m = 0; m < els.length; m++) {
+        var el3 = els[m];
+        if (isSafeQuotexControlEl(el3) && el3.getBoundingClientRect().top <= window.innerHeight * 0.35) {
+          return el3;
+        }
+      }
+    } catch (e) {}
+    return null;
+  }
+
+  function trySwitchQuotexMarket(rawAsset, onDone) {
+    var done = typeof onDone === 'function' ? onDone : function () {};
+    var clean = (rawAsset || '').toString().trim().toLowerCase();
+    var prevAsset = detectQuotexAssetName();
+    var wantBest = !clean || /\\b(best|good|high|payout|top)\\b|ভালো|সেরা|হাই|বেশি|পেআউট/.test(clean);
+    var wantNext = !wantBest && /\\b(next|change|switch|other|another)\\b|পরের|চেঞ্জ|পরিবর্তন|অন্য/.test(clean);
+
+    function finishPicked(picked) {
+      if (!picked || !picked.el) {
+        done({
+          ok: false,
+          changed: false,
+          previousAsset: prevAsset,
+          selectedAsset: prevAsset,
+          appliedOnPage: false,
+          reason: 'পেজে মার্কেট পেয়ার লিস্ট বা ওই মার্কেট পাওয়া যায়নি।'
+        });
+        return;
+      }
+      try {
+        triggerSafeClick(picked.el);
+      } catch (e) {
+        done({
+          ok: false,
+          changed: false,
+          previousAsset: prevAsset,
+          selectedAsset: prevAsset,
+          appliedOnPage: false,
+          reason: 'মার্কেট পেয়ারে ক্লিক করা যায়নি।'
+        });
+        return;
+      }
+      setTimeout(function () {
+        var afterName = detectQuotexAssetName();
+        var chosen = picked.name || afterName || prevAsset;
+        done({
+          ok: true,
+          changed: compactAssetKey(chosen) !== compactAssetKey(prevAsset) || compactAssetKey(afterName) !== compactAssetKey(prevAsset),
+          previousAsset: prevAsset,
+          selectedAsset: chosen,
+          payout: picked.payout > 0 ? picked.payout : undefined,
+          appliedOnPage: true
+        });
+      }, 280);
+    }
+
+    try {
+      var initialList = collectQuotexPairCandidates();
+      var hasDropdownChoices = false;
+      for (var d = 0; d < initialList.length; d++) {
+        if (initialList[d].payout > 0 && compactAssetKey(initialList[d].name) !== compactAssetKey(prevAsset)) {
+          hasDropdownChoices = true;
+          break;
+        }
+      }
+      var directPick = pickBestPairCandidate(initialList, clean, prevAsset, wantBest, wantNext);
+      if (directPick && (!wantBest || hasDropdownChoices)) {
+        finishPicked(directPick);
+        return;
+      }
+
+      var opener = findQuotexAssetOpener(prevAsset);
+      if (opener) {
+        try {
+          triggerSafeClick(opener);
+        } catch (e) {}
+        setTimeout(function () {
+          var openedList = collectQuotexPairCandidates();
+          var openedPick = pickBestPairCandidate(openedList, clean, prevAsset, wantBest, wantNext) || directPick;
+          if (!openedPick) {
+            try { document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); } catch (e) {}
+          }
+          finishPicked(openedPick);
+        }, 420);
+        return;
+      }
+
+      finishPicked(directPick);
+    } catch (e) {
+      finishPicked(null);
+    }
+  }
+
+  var TF_OPTION_LABELS = {
+    '5s': ['00:05', '00:00:05', '5s', '5 s', '5 sec', 's5'],
+    '10s': ['00:10', '00:00:10', '10s', '10 s', '10 sec', 's10'],
+    '15s': ['00:15', '00:00:15', '15s', '15 s', '15 sec', 's15'],
+    '20s': ['00:20', '00:00:20', '20s', '20 s', '20 sec', 's20'],
+    '30s': ['00:30', '00:00:30', '30s', '30 s', '30 sec', 's30'],
+    '1m': ['01:00', '00:01:00', '1m', '1 m', '1 min', 'm1', '60s']
+  };
+
+  function findTimeframeOptionEl(tf) {
+    var labels = TF_OPTION_LABELS[tf] || [tf];
+    var els = [];
+    try {
+      els = Array.prototype.slice.call(
+        document.querySelectorAll('[class*="time"] *, [class*="expir"] *, [class*="duration"] *, [class*="dropdown"] button, [class*="dropdown"] li, [class*="dropdown"] div, [class*="popover"] button, [class*="popover"] div, [role="option"], [role="menuitem"], [class*="deal"] button, [class*="trading"] button')
+      );
+    } catch (e) {}
+    var best = null;
+    var bestScore = -1;
+    for (var i = 0; i < els.length && i < 700; i++) {
+      var el = els[i];
+      if (!isSafeQuotexControlEl(el)) continue;
+      if (el.children && el.children.length > 2) continue;
+      var txt = (el.innerText || el.textContent || '').replace(/\\s+/g, ' ').trim().toLowerCase();
+      if (!txt || txt.length > 12) continue;
+      var matched = false;
+      for (var j = 0; j < labels.length; j++) {
+        if (txt === labels[j]) {
+          matched = true;
+          break;
+        }
+      }
+      if (!matched) continue;
+      var score = 1;
+      if (el.closest('[class*="dropdown"], [class*="popover"], [class*="menu"], [class*="list"], [role="listbox"]')) score += 4;
+      if (el.closest('[class*="time"], [class*="expir"], [class*="duration"]')) score += 3;
+      var tag = (el.tagName || '').toUpperCase();
+      if (tag === 'BUTTON' || tag === 'LI' || el.getAttribute('role') === 'option') score += 2;
+      if (score > bestScore) {
+        bestScore = score;
+        best = el;
+      }
+    }
+    return best;
+  }
+
+  function findTimeframeTriggerEl() {
+    try {
+      var els = Array.prototype.slice.call(
+        document.querySelectorAll('[class*="time"] input, [class*="time"] button, [class*="expir"] input, [class*="expir"] button, [class*="duration"] button, [class*="deal"] [class*="control"], [class*="trading"] [class*="control"], [class*="time-select"], [class*="input-control"]')
+      );
+      for (var i = 0; i < els.length && i < 300; i++) {
+        var el = els[i];
+        if (!isSafeQuotexControlEl(el)) continue;
+        var val = (el.value || el.innerText || '').replace(/\\s+/g, ' ').trim();
+        var ctx = (
+          (el.className || '') + ' ' +
+          ((el.parentElement && el.parentElement.innerText) || '') + ' ' +
+          ((el.getAttribute && el.getAttribute('aria-label')) || '')
+        ).toLowerCase();
+        if (/^\\d{2}:\\d{2}(:\\d{2})?$/.test(val) || /^\\d+\\s*(s|m|sec|min)$/i.test(val)) {
+          if (/time|expir|duration|timer|টাইম|সময়/.test(ctx) || el.closest('[class*="time"], [class*="expir"], [class*="duration"]')) {
+            return el;
           }
         }
       }
     } catch (e) {}
-    return rawAsset || detectQuotexAssetName();
+    return null;
+  }
+
+  function trySetQuotexTimeframe(tf, onDone) {
+    var done = typeof onDone === 'function' ? onDone : function () {};
+    var cleanTf = (tf || '').toString().trim();
+    if (!TF_OPTION_LABELS[cleanTf]) {
+      done({ ok: false, appliedOnPage: false, timeframe: cleanTf });
+      return;
+    }
+    var directOpt = findTimeframeOptionEl(cleanTf);
+    if (directOpt) {
+      try { triggerSafeClick(directOpt); } catch (e) {}
+      done({ ok: true, appliedOnPage: true, timeframe: cleanTf });
+      return;
+    }
+    var trigger = findTimeframeTriggerEl();
+    if (!trigger) {
+      done({ ok: false, appliedOnPage: false, timeframe: cleanTf });
+      return;
+    }
+    try { triggerSafeClick(trigger); } catch (e) {}
+    setTimeout(function () {
+      var opt = findTimeframeOptionEl(cleanTf);
+      if (opt) {
+        try { triggerSafeClick(opt); } catch (e) {}
+        done({ ok: true, appliedOnPage: true, timeframe: cleanTf });
+        return;
+      }
+      try { document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); } catch (e) {}
+      done({ ok: false, appliedOnPage: false, timeframe: cleanTf });
+    }, 320);
+  }
+
+  function trySetQuotexTradeAmount(amount) {
+    var num = Math.round(Number(amount));
+    if (!isFinite(num) || num < 1 || num > 50000) {
+      return { ok: false, appliedOnPage: false, tradeAmount: state.tradeAmount };
+    }
+    try {
+      var inputs = Array.prototype.slice.call(document.querySelectorAll('input'));
+      var best = null;
+      var bestScore = -999;
+      for (var i = 0; i < inputs.length; i++) {
+        var el = inputs[i];
+        if (!isSafeQuotexControlEl(el)) continue;
+        if (el.disabled || el.readOnly) continue;
+        var type = (el.getAttribute('type') || 'text').toLowerCase();
+        if (type === 'hidden' || type === 'password' || type === 'email' || type === 'search' || type === 'checkbox' || type === 'radio' || type === 'file') continue;
+        var val = (el.value || '').trim();
+        var parentTxt = (el.parentElement && el.parentElement.innerText) || '';
+        var grandTxt = (el.parentElement && el.parentElement.parentElement && el.parentElement.parentElement.innerText) || '';
+        var meta = (
+          (el.name || '') + ' ' +
+          (el.id || '') + ' ' +
+          (typeof el.className === 'string' ? el.className : '') + ' ' +
+          (el.getAttribute('placeholder') || '') + ' ' +
+          (el.getAttribute('aria-label') || '') + ' ' +
+          parentTxt.slice(0, 80) + ' ' +
+          grandTxt.slice(0, 100)
+        ).toLowerCase();
+        if (/search|time|expir|email|pass|promo|coupon|login|phone|otp|খুঁজ/.test(meta)) continue;
+        if (/^\\d{2}:\\d{2}/.test(val)) continue;
+        var score = 0;
+        if (el.closest('[class*="deal"], [class*="trading"], [class*="trade-"], [class*="amount"], [class*="invest"], [class*="stake"], [class*="sum"]')) score += 5;
+        if (/invest|amount|stake|sum|ডলার|\\$|usd|investment/.test(meta)) score += 4;
+        if (/^\\$?\\s*\\d{1,6}(?:[.,]\\d{1,2})?\\s*\\$?$/.test(val)) score += 3;
+        var r = el.getBoundingClientRect();
+        if (r.left > window.innerWidth * 0.55) score += 2;
+        if (score > bestScore) {
+          bestScore = score;
+          best = el;
+        }
+      }
+      if (!best || bestScore < 3) {
+        return { ok: false, appliedOnPage: false, tradeAmount: num };
+      }
+      try { best.focus(); } catch (e) {}
+      var strVal = String(num);
+      var nativeSetter = null;
+      try {
+        var desc = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value');
+        if (desc && typeof desc.set === 'function') nativeSetter = desc.set;
+      } catch (e) {}
+      if (nativeSetter) {
+        nativeSetter.call(best, strVal);
+      } else {
+        best.value = strVal;
+      }
+      try { best.dispatchEvent(new Event('input', { bubbles: true })); } catch (e) {}
+      try { best.dispatchEvent(new Event('change', { bubbles: true })); } catch (e) {}
+      try { best.dispatchEvent(new Event('blur', { bubbles: true })); } catch (e) {}
+      return { ok: true, appliedOnPage: true, tradeAmount: num };
+    } catch (e) {
+      return { ok: false, appliedOnPage: false, tradeAmount: num };
+    }
   }
 
   function shouldWidgetToolCallsAutoMute() {
@@ -2092,13 +2465,13 @@ export function generateStandaloneBotCode(
     {
       name: 'change_market',
       description:
-        'Switch the active trading market/pair on the chart terminal or cycle to the next market.',
+        'Switch the active trading market/pair on the chart terminal. Use "best" when the user asks for a good/high-payout market, a specific pair name (e.g. "EUR/USD", "GBP/JPY", "BTC/USD"), or "next" to cycle.',
       parameters: {
         type: 'OBJECT',
         properties: {
           asset: {
             type: 'STRING',
-            description: 'Target asset symbol or alias (e.g. "EUR/USD", "GBP/JPY", "BTC/USD", "XAU/USD", "next")'
+            description: 'Target asset symbol/alias (e.g. "EUR/USD", "GBP/JPY", "BTC/USD", "XAU/USD"), "best" for highest-payout/good market, or "next".'
           }
         },
         required: ['asset']
@@ -2107,14 +2480,14 @@ export function generateStandaloneBotCode(
     {
       name: 'set_trade_settings',
       description:
-        'Update trading bot settings: timeframe (5s, 10s, 15s, 20s, 30s, 1m), trade count (1-5), auto-trade ON/OFF, or trade amount in USD.',
+        'Update trading bot settings and Quotex page controls: timeframe (5s, 10s, 15s, 20s, 30s, 1m), trade count (1-5), auto-trade ON/OFF, or trade amount in USD (dollar).',
       parameters: {
         type: 'OBJECT',
         properties: {
           timeframe: { type: 'STRING', description: 'Timeframe: 5s, 10s, 15s, 20s, 30s, or 1m' },
           tradeCount: { type: 'INTEGER', description: 'Number of trades from 1 to 5' },
           autoTrade: { type: 'BOOLEAN', description: 'Enable (true) or disable (false) auto-trade' },
-          tradeAmount: { type: 'NUMBER', description: 'Trade amount in USD' }
+          tradeAmount: { type: 'NUMBER', description: 'Trade amount in USD / dollar' }
         }
       }
     },
@@ -2138,7 +2511,7 @@ export function generateStandaloneBotCode(
     },
     {
       name: 'get_market_status',
-      description: 'Fetch the current active market pair, live price, timeframe, trade count, auto-trade mode, and last trade analysis.',
+      description: 'Fetch the current active market pair, live price, timeframe, trade count, trade amount, auto-trade mode, screen share status, and last trade analysis.',
       parameters: { type: 'OBJECT', properties: {} }
     }
   ];
@@ -2147,14 +2520,22 @@ export function generateStandaloneBotCode(
     var assetName = detectQuotexAssetName();
     var priceTxt = detectQuotexPriceText() || 'N/A';
     var chartSum = buildQuotexChartSummary();
+    var shareMode = getWidgetScreenShareState();
+    var shareLine =
+      shareMode === 'display'
+        ? 'ON (Real desktop screen-share video is active — YES, you can see the shared screen.)'
+        : shareMode === 'dom'
+          ? 'PHONE/FALLBACK MODE (Mobile browsers do NOT support full screen share — desktop/laptop only. You CANNOT see the full phone screen, BUT you CAN still analyze the open page chart!)'
+          : 'OFF (Screen share is OFF — you CANNOT see the user screen right now.)';
     var stateSummary =
       'Active Terminal State:\\n' +
       '- Selected Market: ' + assetName + '\\n' +
       '- Live Price: ' + priceTxt + '\\n' +
       '- Timeframe: ' + state.timeframe + '\\n' +
       '- Trade Count: ' + state.tradeCount + '\\n' +
+      '- Trade Amount: $' + state.tradeAmount + '\\n' +
       '- Auto Trade: ' + (state.autoTrade ? 'ON' : 'OFF') + '\\n' +
-      '- Live Screen Share: ' + (state.screenSharing ? 'ON (Real-time screen video frames are streaming to you — describe/analyze what you see!)' : 'OFF') + '\\n' +
+      '- Screen Share Status: ' + shareLine + '\\n' +
       '- ' + chartSum;
 
     var lt = state.lastTrade;
@@ -2172,9 +2553,13 @@ export function generateStandaloneBotCode(
 
     return (
       'আপনি TRADE LENS ভয়েস-কন্ট্রোলড এআই ট্রেডিং পার্টনার।\\n' +
-      'কথাবার্তার মূল নিয়ম (অত্যন্ত গুরুত্বপূর্ণ):\\n' +
-      '- ইউজার ভয়েস কন্ট্রোলে যা-ই বলুক—মার্কেট, ট্রেডিং চার্ট, স্ক্রিন শেয়ার বা যেকোনো কথা—প্রতিটা কথার উত্তর দিন। স্ক্রিন শেয়ার চালু থাকলে আপনি স্ক্রিন দেখতে পাবেন।\\n' +
-      '- সব কথার উত্তর হালকা-পাতলা, সংক্ষিপ্ত ও স্বাভাবিক বাংলায় দিন ("বস" সম্বোধন করুন), ১-২টি ছোট বাক্যে—দীর্ঘ বক্তৃতা দেবেন না। কোনো মার্কডাউন বা ইমোজি দেবেন না।\\n\\n' +
+      'কথাবার্তা ও সততার মূল নিয়ম (অত্যন্ত গুরুত্বপূর্ণ):\\n' +
+      '- ইউজার ভয়েস কন্ট্রোলে যা-ই বলুক—প্রতিটা কথার উত্তর হালকা-পাতলা, সংক্ষিপ্ত ও স্বাভাবিক বাংলায় দিন ("বস" সম্বোধন করুন), ১-২টি ছোট বাক্যে। কোনো মার্কডাউন বা ইমোজি দেবেন না।\\n' +
+      '- কখনো মিথ্যা বলবেন না বা না দেখে দেখার ভান করবেন না:\\n' +
+      '  • Screen Share Status যদি ON (display) হয়: হ্যাঁ, আপনি শেয়ার করা স্ক্রিন দেখতে পাচ্ছেন।\\n' +
+      '  • Screen Share Status যদি PHONE/FALLBACK MODE (dom) হয়: সত্যি করে বলুন যে ফোনে ফুল স্ক্রিন শেয়ার হয় না, এটা শুধু ডেস্কটপ/ল্যাপটপে হয়—তবে আমি ওপেন থাকা পেজের চার্ট এনালাইজ করতে পারি।\\n' +
+      '  • Screen Share Status যদি OFF হয়: সত্যি করে বলুন যে স্ক্রিন শেয়ার বন্ধ আছে, তাই এখন স্ক্রিন দেখতে পাচ্ছি না।\\n' +
+      '  • কোনো কিছু দেখতে না পারলে বা কোনো টুল ok: false / appliedOnPage: false দিলে সরাসরি বলুন "আমি এটা দেখতে পাচ্ছি না" বা "আমি এটা পেজে করতে পারছি না"—বানিয়ে বলবেন না।\\n\\n' +
       'অ্যানালাইজ ও ট্রেড নেওয়ার ২টি আলাদা কমান্ড নিয়ম:\\n' +
       '১) শুধু মার্কেট এনালাইজ করতে বললে (যেমন: "মার্কেটটা এনালাইজ করো", "সিগন্যাল চেক করো"—ট্রেড নিতে বলেনি):\\n' +
       '   - scan_market টুল কল করুন autoTrade: false দিয়ে।\\n' +
@@ -2183,7 +2568,7 @@ export function generateStandaloneBotCode(
       '   - সাথে সাথে place_manual_trade কল করুন। ছোট্ট করে নিশ্চিত করে বলুন। নিজে মিউট হবেন না—ইউজার মিউট না করা পর্যন্ত কথা শোনা চালু থাকবে।\\n' +
       '৩) একসাথে অ্যানালাইজ করে ট্রেড নিতে বললে ("মার্কেট এনালাইজ করে ট্রেড নাও"):\\n' +
       '   - scan_market কল করুন autoTrade: true এবং tradeCount (১-৫) দিয়ে। সংক্ষেপে কী জন্য নিলেন বলুন এবং মিউট না হয়ে শোনা চালু রাখুন।\\n' +
-      '৪) মার্কেট বদল: change_market; সেটিংস বদল: set_trade_settings; বর্তমান অবস্থা: get_market_status।\\n' +
+      '৪) ভালো/অন্য মার্কেটে যেতে বললে: change_market ("best" বা নির্দিষ্ট পেয়ার); টাইমফ্রেম/ডলার/সেটিংস বদল: set_trade_settings; বর্তমান অবস্থা: get_market_status।\\n' +
       stateSummary + '\\n' + tradeSummary
     );
   }
@@ -2255,31 +2640,95 @@ export function generateStandaloneBotCode(
       }
 
       if (call.name === 'change_market') {
-        var switched = trySwitchQuotexMarket(args.asset);
-        playFx(620, 920, 0.06);
-        messages.push('বস, মার্কেট পরিবর্তন করে ' + switched + ' সিলেক্ট করা হয়েছে।');
-        responses.push({ id: call.id, name: call.name, response: { ok: true, selectedAsset: switched } });
-        setTimeout(next, 350);
+        trySwitchQuotexMarket(args.asset, function (res) {
+          if (res && res.ok && res.appliedOnPage) {
+            playFx(620, 920, 0.06);
+            var payoutTxt = res.payout ? (' (' + res.payout + '%)') : '';
+            messages.push('বস, মার্কেট পরিবর্তন করে ' + res.selectedAsset + payoutTxt + ' সিলেক্ট করা হয়েছে।');
+          } else {
+            messages.push('বস, আমি পেজে মার্কেট পেয়ার লিস্ট খুঁজে পাইনি, তাই মার্কেট পরিবর্তন করতে পারিনি।');
+          }
+          responses.push({
+            id: call.id,
+            name: call.name,
+            response: res || { ok: false, changed: false, appliedOnPage: false }
+          });
+          setTimeout(next, 260);
+        });
         return;
       }
 
       if (call.name === 'set_trade_settings') {
+        var requestedTf = '';
         if (typeof args.timeframe === 'string' && TIMEFRAMES.indexOf(args.timeframe.trim()) !== -1) {
-          state.timeframe = args.timeframe.trim();
+          requestedTf = args.timeframe.trim();
+          state.timeframe = requestedTf;
         }
         var cNum = parseInt(args.tradeCount, 10);
         if (cNum >= 1 && cNum <= 5) state.tradeCount = cNum;
         if (typeof args.autoTrade === 'boolean') state.autoTrade = args.autoTrade;
-        playFx(480, 760, 0.07);
-        messages.push('বস, সেটিংস আপডেট হয়েছে: ' + state.timeframe + ', ' + state.tradeCount + 'x, অটো ' + (state.autoTrade ? 'ON' : 'OFF') + '।');
-        responses.push({
-          id: call.id,
-          name: call.name,
-          response: { ok: true, timeframe: state.timeframe, tradeCount: state.tradeCount, autoTrade: state.autoTrade }
-        });
-        next();
+
+        var requestedAmt = null;
+        var amtRes = null;
+        if (args.tradeAmount !== undefined && args.tradeAmount !== null && args.tradeAmount !== '') {
+          var parsedAmt = Math.round(Number(args.tradeAmount));
+          if (isFinite(parsedAmt) && parsedAmt >= 1 && parsedAmt <= 50000) {
+            requestedAmt = parsedAmt;
+            state.tradeAmount = parsedAmt;
+            amtRes = trySetQuotexTradeAmount(parsedAmt);
+          }
+        }
+
+        function finishSettings(tfRes) {
+          playFx(480, 760, 0.07);
+          var notes = [];
+          var pageUpdated = true;
+          if (requestedTf) {
+            if (tfRes && tfRes.appliedOnPage) {
+              notes.push('পেজে টাইমফ্রেম ' + requestedTf + ' করা হয়েছে');
+            } else {
+              pageUpdated = false;
+              notes.push('বটে টাইমফ্রেম ' + requestedTf + ' সেট হয়েছে, কিন্তু পেজের টাইম বক্স খুঁজে পাইনি');
+            }
+          }
+          if (requestedAmt !== null) {
+            if (amtRes && amtRes.appliedOnPage) {
+              notes.push('পেজে ডলার $' + requestedAmt + ' সেট করা হয়েছে');
+            } else {
+              pageUpdated = false;
+              notes.push('বটে ডলার $' + requestedAmt + ' সেট হয়েছে, কিন্তু পেজের ডলার বক্স খুঁজে পাইনি');
+            }
+          }
+          if (notes.length > 0) {
+            messages.push('বস, ' + notes.join(', ') + '।');
+          } else {
+            messages.push('বস, সেটিংস আপডেট হয়েছে: ' + state.timeframe + ', ' + state.tradeCount + 'x, $' + state.tradeAmount + ', অটো ' + (state.autoTrade ? 'ON' : 'OFF') + '।');
+          }
+          responses.push({
+            id: call.id,
+            name: call.name,
+            response: {
+              ok: pageUpdated,
+              appliedOnPage: pageUpdated,
+              timeframe: state.timeframe,
+              timeframeAppliedOnPage: tfRes ? Boolean(tfRes.appliedOnPage) : undefined,
+              tradeCount: state.tradeCount,
+              tradeAmount: state.tradeAmount,
+              tradeAmountAppliedOnPage: amtRes ? Boolean(amtRes.appliedOnPage) : undefined,
+              autoTrade: state.autoTrade
+            }
+          });
+          next();
+        }
+
+        if (requestedTf) {
+          trySetQuotexTimeframe(requestedTf, finishSettings);
+        } else {
+          finishSettings(null);
+        }
         return;
       }
+
 
       if (call.name === 'place_manual_trade') {
         var rawDir = typeof args.direction === 'string' ? args.direction.trim().toUpperCase() : '';
@@ -2327,7 +2776,8 @@ export function generateStandaloneBotCode(
       if (call.name === 'get_market_status') {
         var curA = detectQuotexAssetName();
         var curP = detectQuotexPriceText() || 'N/A';
-        messages.push('বস, এখন ' + curA + ' মার্কেট চলছে, দাম ' + curP + ', টাইমফ্রেম ' + state.timeframe + ', ট্রেড ' + state.tradeCount + 'x।');
+        var curShare = getWidgetScreenShareState();
+        messages.push('বস, এখন ' + curA + ' মার্কেট চলছে, দাম ' + curP + ', টাইমফ্রেম ' + state.timeframe + ', ডলার $' + state.tradeAmount + ', ট্রেড ' + state.tradeCount + 'x।');
         responses.push({
           id: call.id,
           name: call.name,
@@ -2337,7 +2787,9 @@ export function generateStandaloneBotCode(
             livePrice: curP,
             timeframe: state.timeframe,
             tradeCount: state.tradeCount,
+            tradeAmount: state.tradeAmount,
             autoTrade: state.autoTrade,
+            screenShareState: curShare,
             lastTrade: state.lastTrade
           }
         });
@@ -3162,7 +3614,9 @@ export function generateStandaloneBotCode(
           price: livePriceTxt || undefined,
           timeframe: state.timeframe,
           tradeCount: state.tradeCount,
+          tradeAmount: state.tradeAmount,
           autoTrade: state.autoTrade,
+          screenShareState: getWidgetScreenShareState(),
           candleSummary: buildQuotexChartSummary()
         },
         history: historyPayload
@@ -3381,7 +3835,9 @@ export function generateStandaloneBotCode(
             price: livePriceTxt || undefined,
             timeframe: state.timeframe,
             tradeCount: state.tradeCount,
+            tradeAmount: state.tradeAmount,
             autoTrade: state.autoTrade,
+            screenShareState: getWidgetScreenShareState(),
             candleSummary: buildQuotexChartSummary()
           },
           history: historyPayload

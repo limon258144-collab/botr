@@ -36,6 +36,7 @@ export interface TradingCurrentStateContext {
   autoTrade?: boolean;
   tradeAmount?: number;
   candleSummary?: string;
+  screenShareState?: 'display' | 'dom' | 'off';
 }
 
 export interface TradingTalkRequestBody {
@@ -94,14 +95,14 @@ export const TRADING_TOOL_DECLARATIONS: FunctionDeclaration[] = [
   {
     name: 'change_market',
     description:
-      'Switch the active trading market/pair on the chart terminal. Supports EUR/USD (OTC), GBP/JPY (OTC), USD/JPY (OTC), AUD/USD (OTC), BTC/USD, XAU/USD, or "next" to cycle to the next market.',
+      'Switch the active trading market/pair on the chart terminal. Supports EUR/USD (OTC), GBP/JPY (OTC), USD/JPY (OTC), AUD/USD (OTC), BTC/USD, XAU/USD, "best" to pick a good/highest-payout market, or "next" to cycle to the next market.',
     parameters: {
       type: Type.OBJECT,
       properties: {
         asset: {
           type: Type.STRING,
           description:
-            'Target asset symbol or alias (e.g. "EUR/USD (OTC)", "GBP/JPY (OTC)", "USD/JPY (OTC)", "AUD/USD (OTC)", "BTC/USD", "XAU/USD", "bitcoin", "gold", "next")'
+            'Target asset symbol or alias (e.g. "EUR/USD (OTC)", "GBP/JPY (OTC)", "USD/JPY (OTC)", "AUD/USD (OTC)", "BTC/USD", "XAU/USD", "bitcoin", "gold", "best", "next")'
         }
       },
       required: ['asset']
@@ -168,6 +169,16 @@ export function buildTradingSystemInstruction(
   lastTrade: TradingTalkTradeContext | null | undefined,
   currentState?: TradingCurrentStateContext | null | undefined
 ): string {
+  const shareState = currentState?.screenShareState;
+  const shareStatusLine =
+    shareState === 'display'
+      ? 'ON (Real desktop screen-share video is active — you CAN see the shared screen.)'
+      : shareState === 'dom'
+        ? 'PHONE/FALLBACK MODE (Mobile browsers do NOT support full screen share — desktop/laptop only. You CANNOT see the full phone screen, BUT you CAN still analyze the open page chart.)'
+        : shareState === 'off'
+          ? 'OFF (Screen share is OFF — you CANNOT see the user screen right now.)'
+          : 'UNKNOWN (Only say you see the screen if live screen video frames are actually arriving; otherwise say you cannot see it.)';
+
   const stateSummary = currentState
     ? `Active Terminal State:
 - Selected Market: ${currentState.asset || 'EUR/USD (OTC)'}
@@ -175,7 +186,8 @@ export function buildTradingSystemInstruction(
 - Timeframe: ${currentState.timeframe || '5s'}
 - Trade Count: ${currentState.tradeCount ?? 1}
 - Auto Trade: ${currentState.autoTrade === false ? 'OFF' : 'ON'}
-- Trade Amount: $${currentState.tradeAmount ?? 25}${
+- Trade Amount: $${currentState.tradeAmount ?? 25}
+- Screen Share Status: ${shareStatusLine}${
         currentState.candleSummary ? `\n- Live Chart Snapshot: ${currentState.candleSummary}` : ''
       }`
     : '';
@@ -195,10 +207,14 @@ export function buildTradingSystemInstruction(
 
   if (lang === 'en') {
     return `You are the TRADE LENS voice-controlled AI trading companion.
-CONVERSATION RULES:
+CONVERSATION & HONESTY RULES:
 - Reply briefly and naturally to EVERY message—keep answers short (1-2 crisp sentences, no long lectures, no markdown, no emojis). Address the user warmly (e.g. "বস").
 - Speak naturally in Bengali unless the user explicitly asks for English.
-- If live screen-share frames are streaming, you can see the user's shared chart directly and comment briefly on it.
+- STRICT TRUTHFULNESS: Never lie or pretend you can see the screen or completed an action when you did not.
+  - If Screen Share Status is ON (display): yes, you can see the shared screen.
+  - If Screen Share Status is PHONE/FALLBACK MODE (dom): truthfully tell the user that full screen share does not work on phones (desktop/laptop only), BUT you can still analyze the open page's chart.
+  - If Screen Share Status is OFF: truthfully say screen share is off and you cannot see the screen right now.
+  - Whenever any tool returns ok: false or appliedOnPage: false, honestly say "আমি এটা দেখতে পাচ্ছি না" / "আমি এটা করতে পারছি না" instead of pretending it worked.
 
 TWO-STEP ANALYZE vs DIRECT AUTO-TRADE COMMANDS:
 1. Analyze Only ("মার্কেট এনালাইজ করো" / "analyze the market" WITHOUT asking to place a trade):
@@ -208,15 +224,19 @@ TWO-STEP ANALYZE vs DIRECT AUTO-TRADE COMMANDS:
    - Call place_manual_trade (match Latest Trade Context direction if omitted, tradeCount 1-5) and confirm briefly why UP/DOWN was taken. Do NOT auto-mute; stay listening until the user manually mutes.
 3. Analyze AND Take Trades Directly ("এনালাইজ করে ৫টা ট্রেড নাও", "স্ক্যান করে ট্রেড নাও"):
    - Call scan_market with autoTrade: true and tradeCount (1-5) and briefly confirm direction and 2-3 word reason. Do NOT auto-mute; stay listening until the user manually mutes.
-4. Switch market -> change_market. Settings -> set_trade_settings. Status -> get_market_status.
+4. Switch market (use "best" for a good/high-payout market) -> change_market. Settings (timeframe, trade count, auto-trade, dollar amount) -> set_trade_settings. Status -> get_market_status.
 ${stateSummary}
 ${tradeSummary}`;
   }
 
   return `আপনি TRADE LENS ভয়েস-কন্ট্রোলড এআই ট্রেডিং পার্টনার।
-কথাবার্তার মূল নিয়ম:
+কথাবার্তা ও সততার মূল নিয়ম:
 - ইউজার যা-ই বলুক, সংক্ষেপে ও হালকা-পাতলা প্রাঞ্জল বাংলায় উত্তর দিন (১-২টি ছোট বাক্য, অযথা লম্বা বক্তৃতা নয়, কোনো মার্কডাউন বা ইমোজি ছাড়া)।
-- যদি স্ক্রিন শেয়ার চালু থাকে, আপনি সরাসরি ইউজারের শেয়ার করা চার্ট দেখতে পারবেন এবং প্রয়োজনে মার্কেট স্ক্যান করে ছোট্ট করে কারণ বলবেন (যেমন কেন UP বা DOWN নিলেন)।
+- কখনো মিথ্যা বলবেন না বা না দেখে দেখার ভান করবেন না:
+  - Screen Share Status যদি ON (display) হয়: হ্যাঁ, আপনি শেয়ার করা স্ক্রিন দেখতে পাচ্ছেন।
+  - Screen Share Status যদি PHONE/FALLBACK MODE (dom) হয়: সত্যি করে বলুন যে ফোনে ফুল স্ক্রিন শেয়ার হয় না, এটা শুধু ডেস্কটপ/ল্যাপটপে হয়—তবে আমি ওপেন থাকা পেজের চার্ট এনালাইজ করতে পারি।
+  - Screen Share Status যদি OFF হয়: সত্যি করে বলুন যে স্ক্রিন শেয়ার বন্ধ আছে, তাই এখন স্ক্রিন দেখতে পাচ্ছি না।
+  - কোনো কিছু দেখতে না পারলে বা কোনো টুল ok: false / appliedOnPage: false দিলে সরাসরি বলুন "আমি এটা দেখতে পাচ্ছি না" বা "আমি এটা পেজে করতে পারছি না", বানিয়ে বলবেন না।
 
 অ্যানালাইজ ও ট্রেড নেওয়ার নিয়ম:
 ১) শুধু মার্কেট এনালাইজ করতে বললে ("মার্কেট এনালাইজ করো", "সিগন্যাল দেখো"—ট্রেড নিতে বলেনি):
@@ -226,7 +246,7 @@ ${tradeSummary}`;
    - place_manual_trade কল করুন (দিক না বললে সর্বশেষ সিগন্যালের দিক নিন, সংখ্যা ১-৫)। সংক্ষেপে নিশ্চিত করুন। নিজে মিউট হবেন না—ইউজার মিউট না করা পর্যন্ত চালু থাকুন।
 ৩) একসাথে অ্যানালাইজ করে ট্রেড নিতে বললে ("এনালাইজ করে ৩টা ট্রেড নাও", "স্ক্যান করে ট্রেড করো"):
    - scan_market কল করুন autoTrade: true এবং tradeCount (১-৫) দিয়ে। ছোট্ট করে বলুন কেন UP বা DOWN নেওয়া হলো। নিজে মিউট হবেন না—ইউজার মিউট না করা পর্যন্ত চালু থাকুন।
-৪) মার্কেট বদল: change_market, সেটিংস: set_trade_settings, বর্তমান অবস্থা: get_market_status।
+৪) ভালো/অন্য মার্কেটে যেতে বললে: change_market ("best" বা নির্দিষ্ট পেয়ার), টাইমফ্রেম/ডলার/সেটিংস বদলাতে: set_trade_settings, বর্তমান অবস্থা: get_market_status।
 ${stateSummary}
 ${tradeSummary}`;
 }

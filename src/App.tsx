@@ -219,7 +219,11 @@ function buildLiveChartSummary(candles: CandlePoint[], livePrice: number): strin
 function resolveMarketSymbol(rawAsset: unknown, currentAsset: string): string {
   const clean = typeof rawAsset === 'string' ? rawAsset.trim().toLowerCase() : '';
   const symbols = ASSETS.map((a) => a.symbol);
-  if (!clean || /\b(next|change|switch)\b|পরের|চেঞ্জ|পরিবর্তন|অন্য/.test(clean)) {
+  if (!clean || /\b(best|good|high|payout|top)\b|ভালো|সেরা|হাই|বেশি|পেআউট/.test(clean)) {
+    const candidates = ASSETS.filter((a) => a.symbol !== currentAsset).sort((a, b) => b.payout - a.payout);
+    if (candidates.length > 0) return candidates[0].symbol;
+  }
+  if (/\b(next|change|switch)\b|পরের|চেঞ্জ|পরিবর্তন|অন্য/.test(clean)) {
     const idx = symbols.indexOf(currentAsset);
     return symbols[(idx + 1) % symbols.length];
   }
@@ -1026,9 +1030,13 @@ export default function App() {
       tradeCount: selectedTradeCount || 1,
       autoTrade,
       tradeAmount,
+      screenShareState: (screenSharing ? (screenMode === 'display' ? 'display' : 'dom') : 'off') as
+        | 'display'
+        | 'dom'
+        | 'off',
       candleSummary: buildLiveChartSummary(latestCandlesRef.current, latestPriceRef.current)
     }),
-    [selectedAsset, selectedTimeframe, selectedTradeCount, autoTrade, tradeAmount]
+    [selectedAsset, selectedTimeframe, selectedTradeCount, autoTrade, tradeAmount, screenSharing, screenMode]
   );
 
   const geminiLive = useGeminiLive({
@@ -1834,6 +1842,10 @@ export default function App() {
             tradeCount: selectedTradeCount || 1,
             autoTrade,
             tradeAmount,
+            screenShareState: (screenSharing ? (screenMode === 'display' ? 'display' : 'dom') : 'off') as
+              | 'display'
+              | 'dom'
+              | 'off',
             candleSummary: buildLiveChartSummary(latestCandlesRef.current, latestPriceRef.current)
           },
           history: recentHistory
@@ -1902,6 +1914,10 @@ export default function App() {
               tradeCount: selectedTradeCount || 1,
               autoTrade,
               tradeAmount,
+              screenShareState: (screenSharing ? (screenMode === 'display' ? 'display' : 'dom') : 'off') as
+                | 'display'
+                | 'dom'
+                | 'off',
               candleSummary: buildLiveChartSummary(latestCandlesRef.current, latestPriceRef.current)
             },
             history: recentHistory
@@ -2034,6 +2050,10 @@ export default function App() {
             tradeCount: selectedTradeCount || 1,
             autoTrade,
             tradeAmount,
+            screenShareState: (screenSharing ? (screenMode === 'display' ? 'display' : 'dom') : 'off') as
+              | 'display'
+              | 'dom'
+              | 'off',
             candleSummary: buildLiveChartSummary(
               latestCandlesRef.current,
               latestPriceRef.current
@@ -2108,6 +2128,10 @@ export default function App() {
               tradeCount: selectedTradeCount || 1,
               autoTrade,
               tradeAmount,
+              screenShareState: (screenSharing ? (screenMode === 'display' ? 'display' : 'dom') : 'off') as
+                | 'display'
+                | 'dom'
+                | 'off',
               candleSummary: buildLiveChartSummary(
                 latestCandlesRef.current,
                 latestPriceRef.current

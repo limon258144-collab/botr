@@ -29,6 +29,7 @@ export interface LiveCurrentStateContext {
   autoTrade?: boolean;
   tradeAmount?: number;
   candleSummary?: string;
+  screenShareState?: 'display' | 'dom' | 'off';
 }
 
 interface UseGeminiLiveOptions {
