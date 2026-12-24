@@ -58,7 +58,8 @@ export function obfuscateBotCode(sourceCode: string, bookmarkletSafe = false): s
     unicodeEscapeSequence: false
   });
 
-  const obfuscated = `${PROTECTED_BANNER}\n${result.getObfuscatedCode()}`;
+  const rawObf = result.getObfuscatedCode().replace(/\r?\n/g, '');
+  const obfuscated = `${PROTECTED_BANNER}${rawObf}`;
   if (obfuscationCache.size >= 24) {
     const firstKey = obfuscationCache.keys().next().value;
     if (firstKey) obfuscationCache.delete(firstKey);
