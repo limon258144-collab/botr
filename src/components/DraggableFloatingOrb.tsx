@@ -1058,7 +1058,7 @@ export const DraggableFloatingOrb: React.FC<DraggableFloatingOrbProps> = ({
               ) : (
                 /* Unlocked Cockpit Controls (Ultra Compact) */
                 <div className="space-y-1">
-                  {scanError && (
+                  {false && scanError && (
                     <div className="rounded-[5px] border border-[#ef4444]/40 bg-[#ef4444]/15 px-1.5 py-0.5 text-[7.5px] font-semibold text-red-200">
                       <span>{scanError}</span>
                       {!hasApiAccess && (

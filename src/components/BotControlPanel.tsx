@@ -582,7 +582,7 @@ export const BotControlPanel: React.FC<BotControlPanelProps> = ({
         </>
       )}
 
-      {scanError && (
+      {false && scanError && (
         <div className="mt-3 flex items-center gap-2 rounded-xl border border-[#ef4444]/40 bg-[#ef4444]/10 px-3.5 py-2.5 text-xs font-medium text-red-200">
           <ShieldAlert className="h-4 w-4 shrink-0 text-[#ef4444]" />
           <span>{scanError}</span>
@@ -666,7 +666,7 @@ export const BotControlPanel: React.FC<BotControlPanelProps> = ({
                   </button>
                 </div>
               )}
-              {screenError && (
+              {false && screenError && (
                 <p className="text-[11px] font-medium text-[#fbbf24]">{screenError}</p>
               )}
               <LiveBotTalkPanel

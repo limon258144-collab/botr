@@ -181,7 +181,7 @@ export function useScreenShare() {
         return activateDomChartWatch();
       }
       if (/cancel|abort|notallowed|permission|denied/i.test(msg)) {
-        setScreenError('স্ক্রিন শেয়ারের অনুমতি দেওয়া হয়নি।');
+        setScreenError(null);
       } else {
         return activateDomChartWatch();
       }

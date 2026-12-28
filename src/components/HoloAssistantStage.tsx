@@ -556,7 +556,7 @@ export const HoloAssistantStage: React.FC<HoloAssistantStageProps> = ({
           </div>
         )}
 
-        {combinedError && (
+        {false && combinedError && (
           <p className="rounded-xl border border-[#ef4444]/45 bg-[#ef4444]/10 px-3 py-1.5 text-center text-[11px] font-medium text-red-200">
             {combinedError}
           </p>

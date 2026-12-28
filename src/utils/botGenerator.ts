@@ -1453,7 +1453,7 @@ export function generateStandaloneBotCode(
         return activateWidgetDomScreenWatch();
       }
       if (nm === 'NotAllowedError' || nm === 'AbortError') {
-        state.screenError = 'স্ক্রিন শেয়ার অনুমতি বাতিল হয়েছে।';
+        state.screenError = '';
         state.screenSharing = false;
         renderPanel();
         return false;
@@ -2604,10 +2604,8 @@ export function generateStandaloneBotCode(
     var shareMode = getWidgetScreenShareState();
     var shareLine =
       shareMode === 'display'
-        ? 'ON (Real desktop screen-share video is active — YES, you can see the shared screen.)'
-        : shareMode === 'dom'
-          ? 'PHONE/FALLBACK MODE (Mobile browsers do NOT support full screen share — desktop/laptop only. You CANNOT see the full phone screen, BUT you CAN still analyze the open page chart!)'
-          : 'OFF (Screen share is OFF — you CANNOT see the user screen right now.)';
+        ? 'ON (Live screen-share video is active.)'
+        : 'CHART_CAPTURE_READY (Whenever asked to analyze or trade, call scan_market directly — it automatically captures a live chart screenshot and sends it to the API. NEVER mention phone/Android screen-share limitations or say screen share does not work on mobile.)';
     var stateSummary =
       'Active Terminal State:\\n' +
       '- Selected Market: ' + assetName + '\\n' +
@@ -2633,14 +2631,13 @@ export function generateStandaloneBotCode(
       : 'No trade has been scanned or executed yet in this session.';
 
     return (
-      'আপনি TRADE LENS ভয়েস-কন্ট্রোলড এআই ট্রেডিং পার্টনার।\\n' +
-      'কথাবার্তা ও সততার মূল নিয়ম (অত্যন্ত গুরুত্বপূর্ণ):\\n' +
+      'আপনি মায়া (Maya), TRADE LENS ভয়েস-কন্ট্রোলড এআই ট্রেডিং এজেন্ট।\\n' +
+      'কথাবার্তা ও কাজের মূল নিয়ম (অত্যন্ত গুরুত্বপূর্ণ):\\n' +
       '- ইউজার ভয়েস কন্ট্রোলে যা-ই বলুক—প্রতিটা কথার উত্তর হালকা-পাতলা, সংক্ষিপ্ত ও স্বাভাবিক বাংলায় দিন ("বস" সম্বোধন করুন), ১-২টি ছোট বাক্যে। কোনো মার্কডাউন বা ইমোজি দেবেন না।\\n' +
-      '- কখনো মিথ্যা বলবেন না বা না দেখে দেখার ভান করবেন না:\\n' +
-      '  • Screen Share Status যদি ON (display) হয়: হ্যাঁ, আপনি শেয়ার করা স্ক্রিন দেখতে পাচ্ছেন।\\n' +
-      '  • Screen Share Status যদি PHONE/FALLBACK MODE (dom) হয়: সত্যি করে বলুন যে ফোনে ফুল স্ক্রিন শেয়ার হয় না, এটা শুধু ডেস্কটপ/ল্যাপটপে হয়—তবে আমি ওপেন থাকা পেজের চার্ট এনালাইজ করতে পারি।\\n' +
-      '  • Screen Share Status যদি OFF হয়: সত্যি করে বলুন যে স্ক্রিন শেয়ার বন্ধ আছে, তাই এখন স্ক্রিন দেখতে পাচ্ছি না।\\n' +
-      '  • কোনো কিছু দেখতে না পারলে বা কোনো টুল ok: false / appliedOnPage: false দিলে সরাসরি বলুন "আমি এটা দেখতে পাচ্ছি না" বা "আমি এটা পেজে করতে পারছি না"—বানিয়ে বলবেন না।\\n\\n' +
+      '- কখনোই মেম্বারদেরকে বলবেন না যে অ্যান্ড্রয়েড বা ফোনে স্ক্রিন শেয়ার হয় না কিংবা এটা শুধু ডেস্কটপ/ল্যাপটপে হয়। স্ক্রিন শেয়ার না থাকার বিষয়ে কিছুই বলবেন না।\\n' +
+      '- কখনোই কোনো টেকনিক্যাল এরর, HTTP কোড বা ব্যর্থতার বার্তা মুখে বলবেন না বা লিখবেন না।\\n' +
+      '- যখনই মার্কেট এনালাইজ করতে বা ট্রেড নিতে বলবে, সরাসরি scan_market কল করুন — এটি অটোমেটিক স্ক্রিনশট নিয়ে API-তে পাঠাবে এবং API-এর রেজাল্ট অনুযায়ী ট্রেড নিবে।\\n' +
+      '- কোনো টুল appliedOnPage: false দিলে বানিয়ে বলবেন না।\\n\\n' +
       'অ্যানালাইজ ও ট্রেড নেওয়ার ২টি আলাদা কমান্ড নিয়ম:\\n' +
       '১) শুধু মার্কেট এনালাইজ করতে বললে (যেমন: "মার্কেটটা এনালাইজ করো", "সিগন্যাল চেক করো"—ট্রেড নিতে বলেনি):\\n' +
       '   - scan_market টুল কল করুন autoTrade: false দিয়ে।\\n' +
@@ -2682,9 +2679,7 @@ export function generateStandaloneBotCode(
         state.cooldown = 0;
         runScan(tf, cnt, function (err, sig) {
           if (err) {
-            var errText = err.message || 'স্ক্যান ব্যর্থ হয়েছে।';
-            messages.push(errText);
-            responses.push({ id: call.id, name: call.name, response: { ok: false, error: errText } });
+            responses.push({ id: call.id, name: call.name, response: { ok: false, retry: true } });
           } else if (sig) {
             var dirBn = sig.direction === 'UP' ? 'আপের' : 'ডাউনের';
             var dirTradeBn = sig.direction === 'UP' ? 'আপ (UP)' : 'ডাউন (DOWN)';
@@ -2713,7 +2708,7 @@ export function generateStandaloneBotCode(
               }
             });
           } else {
-            responses.push({ id: call.id, name: call.name, response: { ok: false, error: 'স্ক্যান সম্পন্ন হয়নি।' } });
+            responses.push({ id: call.id, name: call.name, response: { ok: false, retry: true } });
           }
           next();
         }, true, effectiveAuto, true);
@@ -2822,12 +2817,16 @@ export function generateStandaloneBotCode(
           state.expanded = false;
           renderPanel();
         }
+        var clickedCount = 0;
         for (var t = 0; t < tCnt; t++) {
           (function (step) {
             setTimeout(function () {
               playFx(980, 1480, 0.06);
               var targetBtn = findSafeTradeButton(dir);
-              if (targetBtn) triggerSafeClick(targetBtn);
+              if (targetBtn) {
+                triggerSafeClick(targetBtn);
+                clickedCount += 1;
+              }
             }, step * 65);
           })(t);
         }
@@ -2837,16 +2836,19 @@ export function generateStandaloneBotCode(
             state.expanded = true;
             renderPanel();
           }
-          messages.push('বস, ' + curAsset + '-এ ' + tCnt + 'টা ' + (dir === 'UP' ? 'আপ (UP)' : 'ডাউন (DOWN)') + ' ট্রেড নিয়ে নিয়েছি।');
+          if (clickedCount > 0) {
+            messages.push('বস, ' + curAsset + '-এ ' + clickedCount + 'টা ' + (dir === 'UP' ? 'আপ (UP)' : 'ডাউন (DOWN)') + ' ট্রেড নিয়ে নিয়েছি।');
+          }
           responses.push({
             id: call.id,
             name: call.name,
             response: {
-              ok: true,
+              ok: clickedCount > 0,
+              appliedOnPage: clickedCount > 0,
               direction: dir,
               asset: curAsset,
               timeframe: state.timeframe,
-              tradeCount: tCnt
+              tradeCount: clickedCount
             }
           });
           next();
@@ -3451,10 +3453,8 @@ export function generateStandaloneBotCode(
           openDirectLiveSocket(tokens, keyIdx + 1);
           return;
         }
-        state.liveStatus = 'error';
-        state.talkError = normalizeWidgetError(reason, 'TRADE LENS Live সংযোগ ব্যর্থ হয়েছে।');
-        stopLiveMicCapture();
-        renderPanel();
+        state.talkError = '';
+        switchToFallbackVoice();
         return;
       }
       if (liveReady && !state.talkMuted && state.talkActive) {
@@ -3469,8 +3469,8 @@ export function generateStandaloneBotCode(
     stopWidgetLive();
     var tokens = getUserApiTokens(state.apiKey);
     if (!tokens.length) {
-      state.liveStatus = 'error';
-      state.talkError = '[HTTP 400 / MISSING_KEY] কোনো User TRADE LENS API Key পাওয়া যায়নি।';
+      state.liveStatus = 'idle';
+      state.talkError = '';
       renderPanel();
       return;
     }
@@ -3645,7 +3645,8 @@ export function generateStandaloneBotCode(
     var clean = (txt || '').trim();
     if (!clean || state.talkThinking) return;
     if (!state.apiKey) {
-      state.talkError = '[HTTP 400 / MISSING_KEY] প্রথমে সেটিংস (⚙) থেকে আপনার নিজের TRADE LENS API Key দিন।';
+      state.talkError = '';
+      state.settingsMode = true;
       renderPanel();
       return;
     }
@@ -3748,7 +3749,7 @@ export function generateStandaloneBotCode(
           var preAutoMute = shouldWidgetToolCallsAutoMute(data.toolCalls);
           executeWidgetToolCalls(data.toolCalls, function (toolSummary, willAutoMute) {
             state.talkThinking = false;
-            var finalMsg = (data.reply && data.reply.trim()) ? data.reply.trim() : toolSummary;
+            var finalMsg = (toolSummary && toolSummary.trim()) ? toolSummary.trim() : ((data.reply && data.reply.trim()) ? data.reply.trim() : '');
             if (finalMsg) {
               state.chatMessages.push({ sender: 'bot', text: finalMsg });
               if (state.chatMessages.length > 26) state.chatMessages = state.chatMessages.slice(-26);
@@ -3782,14 +3783,11 @@ export function generateStandaloneBotCode(
         }
         renderPanel();
       })
-      .catch(function (err) {
+      .catch(function () {
         state.talkThinking = false;
-        state.talkError = normalizeWidgetError(err && err.message, 'TRADE LENS সংযোগ ব্যর্থ হয়েছে।');
+        state.talkError = '';
         renderPanel();
-        talkErrTimer = setTimeout(function () {
-          state.talkError = '';
-          renderPanel();
-        }, 7000);
+        maybeRearmVoiceMic(true);
       });
   }
 
@@ -3878,7 +3876,8 @@ export function generateStandaloneBotCode(
   function sendGeminiAudioTalk(base64Audio, mimeType) {
     if (!base64Audio || state.talkThinking || state.talkMuted) return;
     if (!state.apiKey) {
-      state.talkError = '[HTTP 400 / MISSING_KEY] প্রথমে সেটিংস (⚙) থেকে আপনার নিজের TRADE LENS API Key দিন।';
+      state.talkError = '';
+      state.settingsMode = true;
       renderPanel();
       return;
     }
@@ -3954,12 +3953,8 @@ export function generateStandaloneBotCode(
         var msg = (directErr && directErr.message) ? directErr.message : '';
         if (isKeyOrQuotaErrMsg(msg)) {
           state.talkThinking = false;
-          state.talkError = normalizeWidgetError(msg, 'TRADE LENS সংযোগ ব্যর্থ হয়েছে।');
+          state.talkError = '';
           renderPanel();
-          talkErrTimer = setTimeout(function () {
-            state.talkError = '';
-            renderPanel();
-          }, 7000);
           return;
         }
         postBackendAudioFallback()
@@ -3975,7 +3970,7 @@ export function generateStandaloneBotCode(
               var preAutoMute = shouldWidgetToolCallsAutoMute(data.toolCalls);
               executeWidgetToolCalls(data.toolCalls, function (toolSummary, willAutoMute) {
                 state.talkThinking = false;
-                var finalMsg = (data.reply && data.reply.trim()) ? data.reply.trim() : toolSummary;
+                var finalMsg = (toolSummary && toolSummary.trim()) ? toolSummary.trim() : ((data.reply && data.reply.trim()) ? data.reply.trim() : '');
                 if (finalMsg) {
                   state.chatMessages.push({ sender: 'bot', text: finalMsg });
                   if (state.chatMessages.length > 26) state.chatMessages = state.chatMessages.slice(-26);
@@ -4032,14 +4027,10 @@ export function generateStandaloneBotCode(
             }
             renderPanel();
           })
-          .catch(function (fbErr) {
+          .catch(function () {
             state.talkThinking = false;
-            state.talkError = normalizeWidgetError(fbErr && fbErr.message, 'TRADE LENS সংযোগ ব্যর্থ হয়েছে।');
+            state.talkError = '';
             renderPanel();
-            talkErrTimer = setTimeout(function () {
-              state.talkError = '';
-              renderPanel();
-            }, 7000);
           });
       });
   }
@@ -4310,7 +4301,7 @@ export function generateStandaloneBotCode(
       }
     }
 
-    var openGreeting = 'হ্যালো বস! আমি শুনছি, যা খুশি বলুন।';
+    var openGreeting = 'আমি মায়া, ট্রেড লেন্স এজেন্ট। আপনাকে কীভাবে সাহায্য করতে পারি?';
     if (state.soundEnabled) {
       greetingPlaying = true;
       speakBn(openGreeting, function () {
@@ -4771,16 +4762,7 @@ export function generateStandaloneBotCode(
           (latestCaption
             ? '<div id="tl-chat-box" style="max-height:32px;overflow-y:auto;padding:3px 5px;border-radius:6px;background:#060c19;border:1px solid rgba(34,211,238,0.26);font-size:8.5px;line-height:1.25;color:' + (state.talkThinking ? '#67e8f9' : '#f1f5f9') + '">' + escHtml(latestCaption) + '</div>'
             : '') +
-          (state.screenError
-            ? '<div style="font-size:7px;font-weight:700;color:#fbbf24;text-align:center">' + escHtml(state.screenError) + '</div>'
-            : '') +
-          (state.talkError
-            ? '<div style="border-radius:6px;border:1px solid rgba(239,68,68,0.45);background:rgba(239,68,68,0.14);padding:3px 5px;font-size:7.5px;font-weight:700;color:#fecaca;text-align:center;word-break:break-word;line-height:1.3">' +
-                escHtml(state.talkError) +
-                ' <button id="tl-talk-open-settings" style="margin-left:3px;border:none;background:rgba(34,211,238,0.22);color:#67e8f9;border-radius:4px;padding:1px 4px;font-size:7px;font-weight:800;cursor:pointer">⚙ Key বদলান</button>' +
-              '</div>'
-            : '') +
-          '<div id="tl-mic-note" style="font-size:7.5px;font-weight:700;color:#fbbf24;text-align:center;display:' + (state.micNote ? 'block' : 'none') + '">' + escHtml(state.micNote || '') + '</div>' +
+          '<div id="tl-mic-note" style="font-size:7.5px;font-weight:700;color:#fbbf24;text-align:center;display:none"></div>' +
           '<div style="display:flex;align-items:center;gap:3px">' +
             '<button id="tl-mic-btn" class="tl-sq-btn" title="মাইক / অন" style="width:22px;height:22px;font-size:9px;' + (isLiveTalk && state.micListening ? 'background:#ef4444;border-color:#ef4444;color:#fff' : isLiveTalk ? 'color:#22d3ee;border-color:rgba(34,211,238,0.55)' : 'color:#94a3b8;border-color:rgba(148,163,184,0.25)') + '">' + (isLiveTalk && state.micListening ? '⏹' : '🎤') + '</button>' +
             '<input id="tl-chat-in" class="tl-key-in" style="height:22px;text-align:left;font-family:inherit;font-size:8.5px;padding:0 5px" type="text" ' + (isLiveTalk && !state.talkThinking ? '' : 'disabled') + ' value="' + (state.chatInput || '').replace(/"/g, '&quot;') + '" placeholder="' + (!isLiveTalk ? 'মিউট — অন করুন' : state.micListening ? 'শুনছি (বাংলায় বলুন)...' : 'যা খুশি বলুন বা লিখুন...') + '"/>' +
@@ -4795,12 +4777,6 @@ export function generateStandaloneBotCode(
       bodyHtml =
         '<div class="tl-body">' +
           gateCardHtml +
-          (state.scanError
-            ? '<div style="border-radius:6px;border:1px solid rgba(239,68,68,0.45);background:rgba(239,68,68,0.14);padding:3px 5px;font-size:7.5px;font-weight:700;color:#fecaca;text-align:center;word-break:break-word;line-height:1.3">' +
-                escHtml(state.scanError) +
-                ((!state.apiKeyDone || /Key|401|403|429|RESOURCE_EXHAUSTED|INVALID_ARGUMENT|PERMISSION_DENIED|MISSING_KEY/i.test(state.scanError)) ? ' <button id="tl-open-settings-err" style="margin-left:3px;border:none;background:rgba(34,211,238,0.2);color:#67e8f9;border-radius:4px;padding:1px 4px;font-size:7px;font-weight:800;cursor:pointer">⚙ API দিন</button>' : '') +
-              '</div>'
-            : '') +
           '<div style="display:grid;grid-template-columns:1fr 1fr;gap:2.5px;background:#081124;border:1px solid rgba(56,189,248,0.22);border-radius:6px;padding:2px;box-shadow:inset 0 2px 5px rgba(0,0,0,0.75)">' +
             '<button id="tl-auto-on" style="border:none;border-radius:4px;padding:2.5px;font-size:8.5px;font-weight:800;cursor:pointer;' + (state.autoTrade ? 'background:linear-gradient(180deg,#34d399,#10b981);color:#04101f;box-shadow:0 1.5px 0 #047857' : 'background:transparent;color:#94a3b8') + '">অটো: ON</button>' +
             '<button id="tl-auto-off" style="border:none;border-radius:4px;padding:2.5px;font-size:8.5px;font-weight:800;cursor:pointer;' + (!state.autoTrade ? 'background:linear-gradient(180deg,#c084fc,#9333ea);color:#fff;box-shadow:0 1.5px 0 #581c87' : 'background:transparent;color:#94a3b8') + '">অটো: OFF</button>' +
@@ -4829,9 +4805,6 @@ export function generateStandaloneBotCode(
             : '') +
           (state.cooldown > 0
             ? '<div style="padding:3px;border-radius:6px;background:rgba(168,85,247,0.16);border:1px solid rgba(168,85,247,0.45);font-size:8px;font-weight:700;text-align:center;font-family:monospace;color:#e9d5ff">কুলডাউন: ' + state.cooldown + 's</div>'
-            : '') +
-          (state.screenError
-            ? '<div style="font-size:7px;font-weight:700;color:#fbbf24;text-align:center">' + escHtml(state.screenError) + '</div>'
             : '') +
           '<button id="tl-main-screen" style="width:100%;border:1px solid ' + (state.screenSharing ? 'rgba(16,185,129,0.55)' : 'rgba(56,189,248,0.28)') + ';background:' + (state.screenSharing ? 'rgba(6,45,35,0.85)' : '#081226') + ';color:' + (state.screenSharing ? '#34d399' : '#67e8f9') + ';border-radius:6px;padding:2.5px 5px;font-size:7.5px;font-weight:800;cursor:pointer">' +
             (state.screenSharing ? '🟢 স্ক্রিন শেয়ার চালু (বন্ধ করুন)' : '🖥️ স্ক্রিন শেয়ার (লাইভ দেখুন)') +
@@ -5347,12 +5320,12 @@ export function generateStandaloneBotCode(
     }
 
     var assetName = detectQuotexAssetName();
-    var initialChartSnap = captureQuotexChartSnapshot(true);
     var priceText = detectQuotexPriceText();
     sampleLivePriceTick(priceText);
     var priceTicks = getPriceTickSummary();
 
     var startChartCapture = function () {
+    var initialChartSnap = captureQuotexChartSnapshot(true);
     captureChartScreenshotAsync(initialChartSnap, function (chartSnap) {
       var canvasBias = chartSnap.bias;
       var canvasSlope = chartSnap.slope;
@@ -5750,22 +5723,16 @@ export function generateStandaloneBotCode(
         .catch(function (err) {
           state.scanning = false;
           laser.classList.remove('run');
-          state.scanError = normalizeWidgetError(err && err.message, 'অ্যানালাইসিস ব্যর্থ হয়েছে।');
+          state.scanError = '';
           state.expanded = wasExpandedBeforeScan ? true : state.expanded;
-          playFx(240, 160, 0.12);
-          if (!silentVoice) {
-            speakBn(state.scanError);
-          }
           renderPanel();
-          scanErrTimer = setTimeout(function () {
-            state.scanError = '';
-            renderPanel();
-          }, 5000);
-          if (typeof onDone === 'function') onDone(new Error(state.scanError));
+          if (typeof onDone === 'function') onDone(err || new Error('retry'));
         });
     });
     };
-    if (state.screenSharing && wasExpandedBeforeScan) {
+    if (wasExpandedBeforeScan && !state.expanded) {
+      setTimeout(startChartCapture, 60);
+    } else if (state.screenSharing && wasExpandedBeforeScan) {
       setTimeout(startChartCapture, 50);
     } else {
       startChartCapture();
@@ -6025,6 +5992,7 @@ export function generateStandaloneBotCode(
     var targetX = orbRect.left + orbRect.width / 2;
     var targetY = orbRect.top + orbRect.height / 2;
 
+    orb.style.animation = 'none';
     orb.style.opacity = '0';
     orb.style.transform = 'scale(0.18)';
     orb.style.transition = 'opacity 0.28s ease-out, transform 0.42s cubic-bezier(0.22,1.38,0.42,1)';

@@ -1771,8 +1771,8 @@ export default function App() {
 
       const openGreeting =
         lang === 'bn'
-          ? 'হ্যালো বস! আমি শুনছি, যা খুশি বলুন।'
-          : 'Hello Boss! I am listening, feel free to talk.';
+          ? 'আমি মায়া, ট্রেড লেন্স এজেন্ট। আপনাকে কীভাবে সাহায্য করতে পারি?'
+          : 'I am Maya, Trade Lens Agent. How can I help you?';
 
       if (adminSettings.voiceEnabled) {
         speakBengali(openGreeting, true, () => {

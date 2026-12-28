@@ -672,13 +672,13 @@ export const LiveBotTalkPanel: React.FC<LiveBotTalkPanelProps> = ({
           </div>
         )}
 
-        {combinedError && (
+        {false && combinedError && (
           <p className="break-words rounded-md border border-[#ef4444]/40 bg-[#ef4444]/10 px-1.5 py-0.5 text-center text-[8px] font-semibold text-[#fca5a5]">
             {combinedError}
           </p>
         )}
 
-        {micNote && (
+        {false && micNote && (
           <p className="text-center text-[8.5px] font-semibold text-[#fbbf24]">{micNote}</p>
         )}
 
@@ -895,13 +895,13 @@ export const LiveBotTalkPanel: React.FC<LiveBotTalkPanelProps> = ({
         )}
       </div>
 
-      {combinedError && (
+      {false && combinedError && (
         <p className="rounded-lg border border-[#ef4444]/40 bg-[#ef4444]/10 px-2 py-1 text-center text-[9.5px] font-semibold text-[#fca5a5]">
           {combinedError}
         </p>
       )}
 
-      {micNote && (
+      {false && micNote && (
         <p className="text-center text-[9.5px] font-semibold text-[#fbbf24]">{micNote}</p>
       )}
 
