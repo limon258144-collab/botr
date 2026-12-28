@@ -417,7 +417,6 @@ export async function processTradeAnalyze(
           '   - Output DOWN when: downtrend continuation / bearish momentum / bearish engulfing / strong upper-wick seller rejection from resistance / weak green bounce failing under resistance.\n' +
           '   - NEVER output DOWN just because a candle is slightly high if the overall trend and candle psychology show strong UP momentum; conversely NEVER force UP during clear bearish breakdown or upper-wick seller rejection.\n' +
           '5) Output confidence (65-95), rsi (15-85), emaTrend (BULLISH or BEARISH), and concise 2-4 word Bengali reason3Words + English reason3WordsEn describing the exact candlestick psychology setup.',
-        maxOutputTokens: 120,
         responseMimeType: 'application/json',
         responseSchema: {
           type: Type.OBJECT,
@@ -633,8 +632,12 @@ export async function processTradeAnalyze(
     const buildBackendFallback = (): TradeAnalyzeResult => {
       const b = typeof payload.canvasBias === 'number' ? payload.canvasBias : 0;
       const s = typeof payload.canvasSlope === 'number' ? payload.canvasSlope : 0;
-      const score = b * 0.6 + s * 0.4;
-      const direction: 'UP' | 'DOWN' = score >= 0 ? 'UP' : 'DOWN';
+      const score = b * 0.55 + s * 0.45;
+      if (Math.abs(score) < 0.01) {
+        const mapped = mapGeminiError(lastErr || new Error('Request timeout'));
+        return { status: mapped.status, body: { error: mapped.message } };
+      }
+      const direction: 'UP' | 'DOWN' = score > 0 ? 'UP' : 'DOWN';
       const strength = Math.min(1, Math.abs(score));
       return {
         status: 200,
@@ -643,10 +646,10 @@ export async function processTradeAnalyze(
             direction,
             tradable: true,
             riskStatus: 'SAFE',
-            confidence: Math.round(72 + strength * 19),
+            confidence: Math.round(70 + strength * 21),
             reason3Words: direction === 'UP' ? (s > 0.08 ? 'আপট্রেন্ড মোমেন্টাম' : 'বুলিশ ক্যান্ডেল চাপ') : (s < -0.08 ? 'ডাউনট্রেন্ড মোমেন্টাম' : 'বেয়ারিশ ক্যান্ডেল চাপ'),
             reason3WordsEn: direction === 'UP' ? 'Bullish Price Action' : 'Bearish Price Action',
-            rsi: direction === 'UP' ? Math.round(44 + strength * 14) : Math.round(56 - strength * 14),
+            rsi: direction === 'UP' ? Math.round(45 + strength * 14) : Math.round(55 - strength * 14),
             emaTrend: direction === 'UP' ? 'BULLISH' : 'BEARISH'
           }
         }
@@ -655,11 +658,11 @@ export async function processTradeAnalyze(
 
     deadlineTimer = setTimeout(() => {
       finish(buildBackendFallback());
-    }, Math.min(budgetMs, 2500));
+    }, Math.min(budgetMs, 4100));
 
-    hedgeTimer = setTimeout(startHedge, 700);
+    hedgeTimer = setTimeout(startHedge, 850);
 
-    callAnalyzeModel('gemini-helium', ThinkingLevel.MINIMAL, Math.min(2350, budgetMs))
+    callAnalyzeModel('gemini-helium', ThinkingLevel.MINIMAL, Math.min(3600, budgetMs))
       .then(finish)
       .catch((err) => {
         if (!lastErr || /timeout|aborted/i.test(String(lastErr))) {
@@ -683,7 +686,7 @@ export async function processTradeAnalyze(
   };
 
   const overallStart = Date.now();
-  const TOTAL_BUDGET_MS = 2600;
+  const TOTAL_BUDGET_MS = 4200;
   let lastResult: TradeAnalyzeResult = {
     status: 500,
     body: { error: 'TRADE LENS analysis failed.' }

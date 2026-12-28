@@ -1123,8 +1123,8 @@ export function generateStandaloneBotCode(
           var r = img[offIdx];
           var g = img[offIdx + 1];
           var b = img[offIdx + 2];
-          var isGreen = g > r + 20 && g > b + 6 && g > 72;
-          var isRed = r > g + 20 && r > b + 10 && r > 72;
+          var isGreen = g > r + 14 && g > b + 4 && g > 64;
+          var isRed = r > g + 14 && r > b + 6 && r > 64;
           var isBlueLine = !isGreen && !isRed && b > r + 24 && b > 95;
           var sIdx = Math.min(3, Math.floor((px * 4) / scanW));
           if (isGreen) {
@@ -1229,6 +1229,10 @@ export function generateStandaloneBotCode(
         slope: slope,
         greenPx: greenPx,
         redPx: redPx,
+        rightGreen: sliceGreen[3],
+        rightRed: sliceRed[3],
+        s3Pct: sliceHeights[2],
+        s4Pct: sliceHeights[3],
         sliceSummary: sliceSummary,
         rangePct: rangePct,
         imageBase64: imageBase64,
@@ -5419,26 +5423,27 @@ export function generateStandaloneBotCode(
         }
         var isScreenShareSrc = !!(chartSnap && chartSnap.fromScreenShare);
         var sysText =
-          'Fast Price Action analyst. Read rightmost 5 candles from chart screenshot' +
-          (isScreenShareSrc ? ' (ignore side UI buttons)' : ' and snapshot metrics') +
-          '. ZERO bias toward UP or DOWN. Decide UP or DOWN strictly from trend & candle body/wick rejection. Return concise JSON only: direction (UP or DOWN), confidence (65-95), reason3Words (2-3 word Bengali reason matching direction), rsi (15-85), emaTrend (BULLISH or BEARISH).';
+          'Strict Price Action analyst. Inspect the chart screenshot from left to right, focusing on the rightmost 5 candles' +
+          (isScreenShareSrc ? ' (ignore side UI buttons)' : ' and live metrics') +
+          '. ZERO bias toward UP or DOWN. If swing highs/lows are descending or rightmost candles are predominantly RED/falling, output marketTrend="DOWNTREND" and direction="DOWN" with a short Bengali bearish reason (e.g. "ডাউনট্রেন্ড চাপ" or "বেয়ারিশ রিজেকশন"). If ascending or GREEN/rising, output marketTrend="UPTREND" and direction="UP" with a short Bengali bullish reason (e.g. "আপট্রেন্ড চাপ" or "বুলিশ রিজেকশন"). NEVER output UP when the market is clearly falling. Return JSON only: marketTrend (UPTREND/DOWNTREND/RANGING), direction (UP/DOWN), confidence (65-95), reason3Words (2-3 word Bengali reason matching direction), rsi (15-85), emaTrend (BULLISH/BEARISH).';
         var schema = {
           type: 'OBJECT',
           properties: {
+            marketTrend: { type: 'STRING' },
             direction: { type: 'STRING' },
             confidence: { type: 'INTEGER' },
             reason3Words: { type: 'STRING' },
             rsi: { type: 'INTEGER' },
             emaTrend: { type: 'STRING' }
           },
-          required: ['direction', 'confidence', 'reason3Words', 'rsi', 'emaTrend']
+          required: ['marketTrend', 'direction', 'confidence', 'reason3Words', 'rsi', 'emaTrend']
         };
 
         function callAnalyzeModel(activeKey, modelName, thinkingLevel, timeoutMs) {
           var url = 'https://generativelanguage.googleapis.com/v1beta/models/' + modelName + ':generateContent?key=' + encodeURIComponent(activeKey);
           var genCfg = thinkingLevel
-            ? { maxOutputTokens: 120, responseMimeType: 'application/json', responseSchema: schema, thinkingConfig: { thinkingLevel: thinkingLevel } }
-            : { temperature: 0.2, maxOutputTokens: 120, responseMimeType: 'application/json', responseSchema: schema };
+            ? { responseMimeType: 'application/json', responseSchema: schema, thinkingConfig: { thinkingLevel: thinkingLevel } }
+            : { temperature: 0.2, maxOutputTokens: 320, responseMimeType: 'application/json', responseSchema: schema };
           var reqParts = [];
           if (hasChartImage) {
             reqParts.push({
@@ -5506,7 +5511,7 @@ export function generateStandaloneBotCode(
               if (settled || hedgeStarted) return;
               hedgeStarted = true;
               pending += 1;
-              callAnalyzeModel(activeKey, 'gemini-4-hydrogen', 'LOW', 2200).then(finishOk).catch(function (err2) {
+              callAnalyzeModel(activeKey, 'gemini-4-hydrogen', 'LOW', 3900).then(finishOk).catch(function (err2) {
                 if (!lastErr || /timeout|abort/i.test(String(lastErr))) {
                   lastErr = err2;
                 }
@@ -5514,8 +5519,8 @@ export function generateStandaloneBotCode(
                 if (pending <= 0 && !settled) { settled = true; reject(lastErr); }
               });
             };
-            hedgeTimer = setTimeout(startSecond, 700);
-            callAnalyzeModel(activeKey, 'gemini-helium', 'MINIMAL', 2350).then(finishOk).catch(function (err1) {
+            hedgeTimer = setTimeout(startSecond, 850);
+            callAnalyzeModel(activeKey, 'gemini-helium', 'MINIMAL', 3600).then(finishOk).catch(function (err1) {
               if (!lastErr || /timeout|abort/i.test(String(lastErr))) {
                 lastErr = err1;
               }
@@ -5563,18 +5568,41 @@ export function generateStandaloneBotCode(
       }
 
       function buildInstantChartSignal() {
-        var score = canvasBias * 0.6 + canvasSlope * 0.4;
-        var isUpInst = score >= 0;
+        var tickDelta = 0;
+        if (priceTickBuffer && priceTickBuffer.length >= 2) {
+          var ptStart = priceTickBuffer[Math.max(0, priceTickBuffer.length - 8)].price;
+          var ptEnd = priceTickBuffer[priceTickBuffer.length - 1].price;
+          if (ptStart > 0) {
+            tickDelta = Math.max(-1, Math.min(1, (ptEnd - ptStart) / (ptStart * 0.0003)));
+          }
+        }
+        var rg = Number(chartSnap && chartSnap.rightGreen) || 0;
+        var rr = Number(chartSnap && chartSnap.rightRed) || 0;
+        var rightDom = (rg + rr >= 4) ? ((rg - rr) / (rg + rr)) : 0;
+        var s3 = (chartSnap && typeof chartSnap.s3Pct === 'number') ? chartSnap.s3Pct : null;
+        var s4 = (chartSnap && typeof chartSnap.s4Pct === 'number') ? chartSnap.s4Pct : null;
+        var sliceMove = (s3 !== null && s4 !== null) ? Math.max(-1, Math.min(1, (s4 - s3) / 14)) : 0;
+
+        var hasRealData = (rg + rr >= 4) || (Math.abs(canvasSlope) > 0.02) || (Math.abs(canvasBias) > 0.02) || (Math.abs(tickDelta) > 0.02) || (Math.abs(sliceMove) > 0.02);
+        var score = hasRealData
+          ? (sliceMove * 0.3 + canvasSlope * 0.28 + rightDom * 0.24 + tickDelta * 0.18 + canvasBias * 0.12)
+          : ((state.lastTrade && state.lastTrade.direction === 'DOWN') ? -0.15 : (canvasSlope < 0 ? -0.15 : 0));
+
+        if (!hasRealData && score === 0) {
+          return null;
+        }
+        var isUpInst = score > 0;
         var strength = Math.min(1, Math.abs(score));
-        var confInst = Math.round(72 + strength * 19);
+        var confInst = Math.round(70 + strength * 21);
         return {
           direction: isUpInst ? 'UP' : 'DOWN',
+          marketTrend: isUpInst ? 'UPTREND' : 'DOWNTREND',
           confidence: confInst,
           reason3Words: isUpInst
-            ? (canvasSlope > 0.08 ? 'আপট্রেন্ড মোমেন্টাম' : 'বুলিশ ক্যান্ডেল চাপ')
-            : (canvasSlope < -0.08 ? 'ডাউনট্রেন্ড মোমেন্টাম' : 'বেয়ারিশ ক্যান্ডেল চাপ'),
+            ? (sliceMove > 0.08 || canvasSlope > 0.08 ? 'আপট্রেন্ড মোমেন্টাম' : 'বুলিশ ক্যান্ডেল চাপ')
+            : (sliceMove < -0.08 || canvasSlope < -0.08 ? 'ডাউনট্রেন্ড মোমেন্টাম' : 'বেয়ারিশ ক্যান্ডেল চাপ'),
           reason3WordsEn: isUpInst ? 'Bullish Price Action' : 'Bearish Price Action',
-          rsi: isUpInst ? Math.round(44 + strength * 14) : Math.round(56 - strength * 14),
+          rsi: isUpInst ? Math.round(45 + strength * 14) : Math.round(55 - strength * 14),
           emaTrend: isUpInst ? 'BULLISH' : 'BEARISH'
         };
       }
@@ -5583,7 +5611,7 @@ export function generateStandaloneBotCode(
       var fastDeadlineTimer = null;
 
       function applyResolvedSignal(sig) {
-        if (scanResolved) return;
+        if (scanResolved || !sig) return;
         scanResolved = true;
         if (fastDeadlineTimer) {
           clearTimeout(fastDeadlineTimer);
@@ -5592,18 +5620,25 @@ export function generateStandaloneBotCode(
         state.scanning = false;
         laser.classList.remove('run');
         var rawDir = String(sig.direction || '').toUpperCase().trim();
+        var rawMt = String(sig.marketTrend || '').toUpperCase().trim();
         var rawTrend = String(sig.emaTrend || '').toUpperCase().trim();
         var hasExplicitUp = /\\b(UP|BUY|CALL|HIGHER)\\b/.test(rawDir);
         var hasExplicitDown = /\\b(DOWN|SELL|PUT|LOWER)\\b/.test(rawDir);
+        var mtUp = /\\b(UPTREND|BULLISH|UP)\\b/.test(rawMt);
+        var mtDown = /\\b(DOWNTREND|BEARISH|DOWN)\\b/.test(rawMt);
         var dir = (hasExplicitUp && !hasExplicitDown)
           ? 'UP'
           : (hasExplicitDown && !hasExplicitUp)
           ? 'DOWN'
+          : (mtDown && !mtUp)
+          ? 'DOWN'
+          : (mtUp && !mtDown)
+          ? 'UP'
           : rawTrend.indexOf('BEAR') !== -1
           ? 'DOWN'
           : rawTrend.indexOf('BULL') !== -1
           ? 'UP'
-          : (canvasBias < 0 || canvasSlope < 0)
+          : (canvasSlope < 0 || canvasBias < 0)
           ? 'DOWN'
           : 'UP';
         var isUp = dir === 'UP';
@@ -5617,7 +5652,7 @@ export function generateStandaloneBotCode(
           timeframe: tf,
           tradeCount: count,
           asset: assetName,
-          reason3Words: sig.reason3Words || (isUp ? 'বুলিশ ক্যান্ডেল চাপ' : 'বেয়ারিশ ক্যান্ডেল চাপ'),
+          reason3Words: sig.reason3Words || (isUp ? 'আপট্রেন্ড মোমেন্টাম' : 'ডাউনট্রেন্ড মোমেন্টাম'),
           reason3WordsEn: sig.reason3WordsEn || (isUp ? 'Bullish Price Action' : 'Bearish Price Action'),
           rsi: sig.rsi || (isUp ? 44 : 58),
           emaTrend: sig.emaTrend || (isUp ? 'BULLISH' : 'BEARISH'),
@@ -5692,16 +5727,31 @@ export function generateStandaloneBotCode(
         }, finishDelayMs);
       }
 
-      // Hard 2.55s guarantee: NEVER hang or show blank — always deliver signal + trade under 3 seconds!
-      fastDeadlineTimer = setTimeout(function () {
-        applyResolvedSignal(buildInstantChartSignal());
-      }, 2550);
+      function finishWithErrorFallback() {
+        var inst = buildInstantChartSignal();
+        if (inst) {
+          applyResolvedSignal(inst);
+          return;
+        }
+        if (scanResolved) return;
+        scanResolved = true;
+        if (fastDeadlineTimer) {
+          clearTimeout(fastDeadlineTimer);
+          fastDeadlineTimer = null;
+        }
+        state.scanning = false;
+        laser.classList.remove('run');
+        state.expanded = wasExpandedBeforeScan ? true : state.expanded;
+        renderPanel();
+        if (typeof onDone === 'function') onDone(new Error('retry'), null);
+      }
+
+      // Allow real Gemini Vision API up to 4.2s to finish accurately (never aborting real DOWN/UP readings with a blind fallback)
+      fastDeadlineTimer = setTimeout(finishWithErrorFallback, 4200);
 
       analyzeDirectGemini(getUserApiTokens(state.apiKey))
         .then(applyResolvedSignal)
-        .catch(function () {
-          applyResolvedSignal(buildInstantChartSignal());
-        });
+        .catch(finishWithErrorFallback);
     });
     };
     if (wasExpandedBeforeScan && !state.expanded) {

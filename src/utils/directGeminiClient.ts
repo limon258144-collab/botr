@@ -487,18 +487,19 @@ export async function analyzeMarketDirect(payload: DirectAnalyzePayload): Promis
     : [{ text: marketPrompt }];
 
   const sysInstruction =
-    'Fast Price Action analyst. Read rightmost 5 candles from chart image/metrics. ZERO bias toward UP or DOWN. Decide UP or DOWN strictly from trend & candle body/wick rejection. Return concise JSON only: direction (UP or DOWN), confidence (65-95), reason3Words (2-3 word Bengali reason matching direction), rsi (15-85), emaTrend (BULLISH or BEARISH).';
+    'Strict Price Action analyst. Inspect chart image/metrics focusing on the rightmost 5 candles. ZERO bias toward UP or DOWN. If swing highs/lows are descending or rightmost candles are predominantly RED/falling, output marketTrend="DOWNTREND" and direction="DOWN" with a short Bengali bearish reason (e.g. "ডাউনট্রেন্ড চাপ" or "বেয়ারিশ রিজেকশন"). If ascending or GREEN/rising, output marketTrend="UPTREND" and direction="UP" with a short Bengali bullish reason (e.g. "আপট্রেন্ড চাপ" or "বুলিশ রিজেকশন"). NEVER output UP when the market is clearly falling. Return JSON only: marketTrend (UPTREND/DOWNTREND/RANGING), direction (UP/DOWN), confidence (65-95), reason3Words (2-3 word Bengali reason matching direction), rsi (15-85), emaTrend (BULLISH/BEARISH).';
 
   const schema = {
     type: 'OBJECT',
     properties: {
+      marketTrend: { type: 'STRING' },
       direction: { type: 'STRING' },
       confidence: { type: 'INTEGER' },
       reason3Words: { type: 'STRING' },
       rsi: { type: 'INTEGER' },
       emaTrend: { type: 'STRING' }
     },
-    required: ['direction', 'confidence', 'reason3Words', 'rsi', 'emaTrend']
+    required: ['marketTrend', 'direction', 'confidence', 'reason3Words', 'rsi', 'emaTrend']
   };
 
   const callModelOnce = async (
@@ -522,7 +523,6 @@ export async function analyzeMarketDirect(payload: DirectAnalyzePayload): Promis
             contents: [{ role: 'user', parts }],
             systemInstruction: { parts: [{ text: sysInstruction }] },
             generationConfig: {
-              maxOutputTokens: 120,
               responseMimeType: 'application/json',
               responseSchema: schema,
               thinkingConfig: { thinkingLevel: safeThinkingLevel }
@@ -646,7 +646,7 @@ export async function analyzeMarketDirect(payload: DirectAnalyzePayload): Promis
         if (settled || hedgeStarted) return;
         hedgeStarted = true;
         pending += 1;
-        callModelOnce(activeKey, 'gemini-4-hydrogen', 'LOW', 2200)
+        callModelOnce(activeKey, 'gemini-4-hydrogen', 'LOW', 3900)
           .then(finish)
           .catch((err) => {
             if (!lastErr || /timeout|abort/i.test(String(lastErr))) {
@@ -660,8 +660,8 @@ export async function analyzeMarketDirect(payload: DirectAnalyzePayload): Promis
           });
       };
 
-      hedgeTimer = window.setTimeout(startHedge, 700);
-      callModelOnce(activeKey, 'gemini-helium', 'MINIMAL', 2350)
+      hedgeTimer = window.setTimeout(startHedge, 850);
+      callModelOnce(activeKey, 'gemini-helium', 'MINIMAL', 3600)
         .then(finish)
         .catch((err) => {
           if (!lastErr || /timeout|abort/i.test(String(lastErr))) {
@@ -686,65 +686,62 @@ export async function analyzeMarketDirect(payload: DirectAnalyzePayload): Promis
         });
     });
 
-  const buildFastFallback = (): DirectAnalyzeSignal => {
+  const buildFastFallback = (): DirectAnalyzeSignal | null => {
     const recent = Array.isArray(payload.candles) ? payload.candles.slice(-6) : [];
-    let bias = 0;
-    let slope = 0;
-    if (recent.length >= 2) {
-      let bull = 0;
-      let bear = 0;
-      for (const c of recent) {
-        if (c.close >= c.open) bull += 1;
-        else bear += 1;
-      }
-      bias = (bull - bear) / recent.length;
-      const first = recent[0].open;
-      const last = recent[recent.length - 1].close;
-      const span = Math.max(Math.abs(first) * 0.0005, 1e-6);
-      slope = Math.max(-1, Math.min(1, (last - first) / span));
+    if (recent.length < 2) return null;
+    let bull = 0;
+    let bear = 0;
+    for (const c of recent) {
+      if (c.close >= c.open) bull += 1;
+      else bear += 1;
     }
+    const bias = (bull - bear) / recent.length;
+    const first = recent[0].open;
+    const last = recent[recent.length - 1].close;
+    const span = Math.max(Math.abs(first) * 0.0005, 1e-6);
+    const slope = Math.max(-1, Math.min(1, (last - first) / span));
     const score = bias * 0.55 + slope * 0.45;
-    const direction: SignalDirection = score >= 0 ? 'UP' : 'DOWN';
+    if (Math.abs(score) < 0.01) return null;
+    const direction: SignalDirection = score > 0 ? 'UP' : 'DOWN';
     const strength = Math.min(1, Math.abs(score));
     return {
       direction,
       tradable: true,
       riskStatus: 'SAFE',
-      confidence: Math.round(72 + strength * 19),
+      confidence: Math.round(70 + strength * 21),
       reason3Words: direction === 'UP' ? (slope > 0.08 ? 'আপট্রেন্ড মোমেন্টাম' : 'বুলিশ ক্যান্ডেল চাপ') : (slope < -0.08 ? 'ডাউনট্রেন্ড মোমেন্টাম' : 'বেয়ারিশ ক্যান্ডেল চাপ'),
       reason3WordsEn: direction === 'UP' ? 'Bullish Price Action' : 'Bearish Price Action',
-      rsi: direction === 'UP' ? Math.round(44 + strength * 14) : Math.round(56 - strength * 14),
+      rsi: direction === 'UP' ? Math.round(45 + strength * 14) : Math.round(55 - strength * 14),
       emaTrend: direction === 'UP' ? 'BULLISH' : 'BEARISH'
     };
   };
 
-  const deadlinePromise = new Promise<DirectAnalyzeSignal>((resolve) => {
-    window.setTimeout(() => resolve(buildFastFallback()), 2550);
-  });
+  const badKeys = new Set<string>();
+  const maxWaves = Math.max(1, Math.min(2, tokens.length));
+  let lastErr: unknown = new Error('TRADE LENS analysis failed.');
 
-  const raceAllKeys = async (): Promise<DirectAnalyzeSignal> => {
-    const badKeys = new Set<string>();
-    const maxWaves = Math.max(1, Math.min(2, tokens.length));
-    for (let wave = 0; wave < maxWaves; wave++) {
-      const candidates = tokens.filter((k) => !badKeys.has(k));
-      if (candidates.length === 0) break;
-      const activeKey = candidates[wave % candidates.length];
-      try {
-        return await hedgeKeyOnce(activeKey);
-      } catch (err) {
-        const msg = err instanceof Error ? err.message : String(err);
-        if (isBadKeyErrorText(msg)) {
-          badKeys.add(activeKey);
-          continue;
-        }
-        if (candidates.length > 1) continue;
-        return buildFastFallback();
+  for (let wave = 0; wave < maxWaves; wave++) {
+    const candidates = tokens.filter((k) => !badKeys.has(k));
+    if (candidates.length === 0) break;
+    const activeKey = candidates[wave % candidates.length];
+    try {
+      return await hedgeKeyOnce(activeKey);
+    } catch (err) {
+      lastErr = err;
+      const msg = err instanceof Error ? err.message : String(err);
+      if (isBadKeyErrorText(msg)) {
+        badKeys.add(activeKey);
+        continue;
       }
+      if (candidates.length > 1) continue;
+      const fb = buildFastFallback();
+      if (fb) return fb;
+      throw err;
     }
-    return buildFastFallback();
-  };
-
-  return Promise.race([raceAllKeys(), deadlinePromise]);
+  }
+  const fbLast = buildFastFallback();
+  if (fbLast) return fbLast;
+  throw lastErr instanceof Error ? lastErr : new Error(String(lastErr));
 }
 
 export async function tradingTalkDirect(payload: DirectTalkPayload): Promise<DirectTalkResponse> {
