@@ -572,8 +572,8 @@ export const LiveBotTalkPanel: React.FC<LiveBotTalkPanelProps> = ({
     ? lang === 'bn'
       ? compact
         ? 'TRADE LENS বলছে...'
-        : 'Gemini বাংলায় কথা বলছে...'
-      : 'Gemini Speaking...'
+        : 'TRADE LENS বাংলায় কথা বলছে...'
+      : 'TRADE LENS Speaking...'
     : !listening
     ? lang === 'bn'
       ? compact
@@ -664,7 +664,7 @@ export const LiveBotTalkPanel: React.FC<LiveBotTalkPanelProps> = ({
           <div className="max-h-11 overflow-y-auto rounded-md border border-[#22d3ee]/25 bg-[#060c19] px-2 py-1 text-[9.5px] leading-snug text-slate-100">
             {isThinking ? (
               <span className="font-semibold text-[#67e8f9]">
-                {lang === 'bn' ? 'Gemini কাজ করছে...' : 'Gemini working...'}
+                {lang === 'bn' ? 'TRADE LENS কাজ করছে...' : 'TRADE LENS working...'}
               </span>
             ) : (
               <span>{lastBotOrUserMsg?.text}</span>
@@ -889,7 +889,7 @@ export const LiveBotTalkPanel: React.FC<LiveBotTalkPanelProps> = ({
         {isThinking && (
           <div className="flex justify-start">
             <div className="rounded-lg border border-[#22d3ee]/30 bg-[#0f1d38] px-3 py-2 text-xs font-semibold text-[#67e8f9]">
-              {lang === 'bn' ? 'Gemini ভাবছে...' : 'Gemini is thinking...'}
+              {lang === 'bn' ? 'TRADE LENS ভাবছে...' : 'TRADE LENS is thinking...'}
             </div>
           </div>
         )}

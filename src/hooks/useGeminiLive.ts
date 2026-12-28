@@ -296,7 +296,7 @@ export function useGeminiLive({
       setLiveError(
         langRef.current === 'bn'
           ? 'মাইক্রোফোন সাপোর্ট পাওয়া যায়নি—লিখে কথা বলুন।'
-          : 'Microphone unavailable—type to talk with Gemini Live.'
+          : 'Microphone unavailable—type to talk with TRADE LENS Live.'
       );
       return;
     }
@@ -393,7 +393,7 @@ export function useGeminiLive({
         .filter(Boolean);
       if (activeTokens.length === 0) {
         setLiveError(
-          '[HTTP 400 / MISSING_KEY] কোনো User Gemini API Key পাওয়া যায়নি। সেটিংস থেকে আপনার নিজের Key দিন।'
+          '[HTTP 400 / MISSING_KEY] কোনো User TRADE LENS API Key পাওয়া যায়নি। সেটিংস থেকে আপনার নিজের Key দিন।'
         );
         setLiveStatus('error');
         return;
@@ -834,7 +834,7 @@ export function useGeminiLive({
 
         if (msg.type === 'error') {
           clearConnectTimer();
-          const errText = msg.error || '[HTTP 500] Gemini Live error';
+          const errText = msg.error || '[HTTP 500] TRADE LENS Live error';
           console.warn('[TRADE LENS][Client] /ws/gemini-live error:', errText);
           const isKeyOrQuotaError = isNonFallbackAuthOrQuotaError(errText);
 

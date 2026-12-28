@@ -1728,7 +1728,7 @@ export function generateStandaloneBotCode(
           if (typeof muteTalkSession === 'function') {
             muteTalkSession(false);
           }
-          state.apiKeyError = 'অ্যাডমিন প্যানেল থেকে আপনার API Key রিমুভ করা হয়েছে। নতুন Gemini API Key দিন।';
+          state.apiKeyError = 'অ্যাডমিন প্যানেল থেকে আপনার API Key রিমুভ করা হয়েছে। নতুন TRADE LENS API Key দিন।';
           speakBn('অ্যাডমিন প্যানেল থেকে আপনার এপিআই কী রিমুভ করা হয়েছে। নতুন এপিআই কী দিন।');
           renderPanel();
         }
@@ -1848,7 +1848,7 @@ export function generateStandaloneBotCode(
 
   function verifyKeyDirectGemini(tokens, idx) {
     if (idx >= tokens.length) {
-      return Promise.reject(new Error('[HTTP 400] Gemini API Key verification failed.'));
+      return Promise.reject(new Error('[HTTP 400] TRADE LENS API Key verification failed.'));
     }
     var candidate = tokens[idx];
     var url = 'https://generativelanguage.googleapis.com/v1beta/models?pageSize=1&key=' + encodeURIComponent(candidate);
@@ -1885,13 +1885,13 @@ export function generateStandaloneBotCode(
     var trimmed = uniqueTokens.join(',');
     state.apiKeyInput = trimmed;
     if (uniqueTokens.length === 0) {
-      state.apiKeyError = 'Gemini API Key দিন।';
+      state.apiKeyError = 'TRADE LENS API Key দিন।';
       renderPanel();
       return;
     }
     for (var vIdx = 0; vIdx < uniqueTokens.length; vIdx++) {
       if (uniqueTokens[vIdx].length < 16) {
-        state.apiKeyError = 'সঠিক Gemini API Key দিন (একাধিক Key কমা দিয়ে দিন)।';
+        state.apiKeyError = 'সঠিক TRADE LENS API Key দিন (একাধিক Key কমা দিয়ে দিন)।';
         renderPanel();
         return;
       }
@@ -2928,7 +2928,7 @@ export function generateStandaloneBotCode(
     }
     var boxEl = document.getElementById('tl-chat-box');
     var latestTxt = state.talkThinking
-      ? 'Gemini কাজ করছে...'
+      ? 'TRADE LENS কাজ করছে...'
       : (state.chatMessages.length ? state.chatMessages[state.chatMessages.length - 1].text : '');
     if (boxEl && latestTxt) {
       boxEl.textContent = latestTxt;
@@ -3371,7 +3371,7 @@ export function generateStandaloneBotCode(
           return;
         }
         state.liveStatus = 'error';
-        state.talkError = normalizeWidgetError(reason, 'Gemini Live সংযোগ ব্যর্থ হয়েছে।');
+        state.talkError = normalizeWidgetError(reason, 'TRADE LENS Live সংযোগ ব্যর্থ হয়েছে।');
         stopLiveMicCapture();
         renderPanel();
         return;
@@ -3389,7 +3389,7 @@ export function generateStandaloneBotCode(
     var tokens = getUserApiTokens(state.apiKey);
     if (!tokens.length) {
       state.liveStatus = 'error';
-      state.talkError = '[HTTP 400 / MISSING_KEY] কোনো User Gemini API Key পাওয়া যায়নি।';
+      state.talkError = '[HTTP 400 / MISSING_KEY] কোনো User TRADE LENS API Key পাওয়া যায়নি।';
       renderPanel();
       return;
     }
@@ -3411,7 +3411,7 @@ export function generateStandaloneBotCode(
 
   function sendDirectGeminiTalkRest(clean, historyPayload, tokens) {
     if (!tokens || !tokens.length) {
-      return Promise.reject(new Error('Gemini সংযোগ ব্যর্থ হয়েছে।'));
+      return Promise.reject(new Error('TRADE LENS সংযোগ ব্যর্থ হয়েছে।'));
     }
     var contents = [];
     for (var i = 0; i < historyPayload.length - 1; i++) {
@@ -3472,7 +3472,7 @@ export function generateStandaloneBotCode(
           }
           var reply = replyParts.join(' ').trim();
           if (!reply && calls.length === 0) {
-            throw new Error('Empty response received from Gemini API.');
+            throw new Error('Empty response received from TRADE LENS API.');
           }
           return {
             reply: reply || undefined,
@@ -3535,7 +3535,7 @@ export function generateStandaloneBotCode(
         if (!badKeys[tokens[k]]) candKeys.push(tokens[k]);
       }
       if (!candKeys.length) {
-        return Promise.reject(new Error('[HTTP 401] Gemini API Key সঠিক নয়।'));
+        return Promise.reject(new Error('[HTTP 401] TRADE LENS API Key সঠিক নয়।'));
       }
       var activeKey = candKeys[wave % candKeys.length];
       console.log('[TRADE LENS][Widget] Direct Gemini REST talk wave ' + (wave + 1) + ' with key ending in:', '...' + activeKey.slice(-4));
@@ -3564,7 +3564,7 @@ export function generateStandaloneBotCode(
     var clean = (txt || '').trim();
     if (!clean || state.talkThinking) return;
     if (!state.apiKey) {
-      state.talkError = '[HTTP 400 / MISSING_KEY] প্রথমে সেটিংস (⚙) থেকে আপনার নিজের Gemini API Key দিন।';
+      state.talkError = '[HTTP 400 / MISSING_KEY] প্রথমে সেটিংস (⚙) থেকে আপনার নিজের TRADE LENS API Key দিন।';
       renderPanel();
       return;
     }
@@ -3703,7 +3703,7 @@ export function generateStandaloneBotCode(
       })
       .catch(function (err) {
         state.talkThinking = false;
-        state.talkError = normalizeWidgetError(err && err.message, 'Gemini সংযোগ ব্যর্থ হয়েছে।');
+        state.talkError = normalizeWidgetError(err && err.message, 'TRADE LENS সংযোগ ব্যর্থ হয়েছে।');
         renderPanel();
         talkErrTimer = setTimeout(function () {
           state.talkError = '';
@@ -3714,7 +3714,7 @@ export function generateStandaloneBotCode(
 
   function transcribeDirectGeminiAudio(base64Audio, mimeType, tokens) {
     if (!tokens || !tokens.length) {
-      return Promise.reject(new Error('Gemini ভয়েস ট্রান্সক্রিপশন ব্যর্থ হয়েছে।'));
+      return Promise.reject(new Error('TRADE LENS ভয়েস ট্রান্সক্রিপশন ব্যর্থ হয়েছে।'));
     }
     var models = ['gemini-3.5-transcribe', 'gemini-3.5-flash-lite', 'gemini-4-hydrogen'];
     var badKeys = {};
@@ -3769,7 +3769,7 @@ export function generateStandaloneBotCode(
         if (!badKeys[tokens[k]]) candKeys.push(tokens[k]);
       }
       if (!candKeys.length) {
-        return Promise.reject(new Error('[HTTP 401] Gemini API Key সঠিক নয়।'));
+        return Promise.reject(new Error('[HTTP 401] TRADE LENS API Key সঠিক নয়।'));
       }
       var activeKey = candKeys[wave % candKeys.length];
       var modelName = models[Math.min(wave, models.length - 1)];
@@ -3797,7 +3797,7 @@ export function generateStandaloneBotCode(
   function sendGeminiAudioTalk(base64Audio, mimeType) {
     if (!base64Audio || state.talkThinking || state.talkMuted) return;
     if (!state.apiKey) {
-      state.talkError = '[HTTP 400 / MISSING_KEY] প্রথমে সেটিংস (⚙) থেকে আপনার নিজের Gemini API Key দিন।';
+      state.talkError = '[HTTP 400 / MISSING_KEY] প্রথমে সেটিংস (⚙) থেকে আপনার নিজের TRADE LENS API Key দিন।';
       renderPanel();
       return;
     }
@@ -3873,7 +3873,7 @@ export function generateStandaloneBotCode(
         var msg = (directErr && directErr.message) ? directErr.message : '';
         if (isKeyOrQuotaErrMsg(msg)) {
           state.talkThinking = false;
-          state.talkError = normalizeWidgetError(msg, 'Gemini সংযোগ ব্যর্থ হয়েছে।');
+          state.talkError = normalizeWidgetError(msg, 'TRADE LENS সংযোগ ব্যর্থ হয়েছে।');
           renderPanel();
           talkErrTimer = setTimeout(function () {
             state.talkError = '';
@@ -3953,7 +3953,7 @@ export function generateStandaloneBotCode(
           })
           .catch(function (fbErr) {
             state.talkThinking = false;
-            state.talkError = normalizeWidgetError(fbErr && fbErr.message, 'Gemini সংযোগ ব্যর্থ হয়েছে।');
+            state.talkError = normalizeWidgetError(fbErr && fbErr.message, 'TRADE LENS সংযোগ ব্যর্থ হয়েছে।');
             renderPanel();
             talkErrTimer = setTimeout(function () {
               state.talkError = '';
@@ -4649,7 +4649,7 @@ export function generateStandaloneBotCode(
             '<span style="font-family:monospace;font-size:8px;font-weight:800;color:#22d3ee">' + (state.apiKeyDone ? '⚙ API সেটিংস' : '🔒 API KEY আবশ্যক') + '</span>' +
             (state.apiKeyDone ? '<button id="tl-settings-back" class="tl-pill-btn">← প্যানেল</button>' : '') +
           '</div>' +
-          (!state.apiKeyDone ? '<div style="font-size:7.5px;color:#cbd5e1;line-height:1.3">কাজ শুরু করতে প্রথমে Gemini API Key দিন।</div>' : '') +
+          (!state.apiKeyDone ? '<div style="font-size:7.5px;color:#cbd5e1;line-height:1.3">কাজ শুরু করতে প্রথমে TRADE LENS API Key দিন।</div>' : '') +
           apiLinkBoxHtml +
           settingsApiHtml +
           historyHtml +
@@ -4658,7 +4658,7 @@ export function generateStandaloneBotCode(
       var isLiveTalk = state.talkActive && !state.talkMuted;
       var talkPct = isLiveTalk ? 100 : 0;
       var latestCaption = state.talkThinking
-        ? 'Gemini কাজ করছে...'
+        ? 'TRADE LENS কাজ করছে...'
         : (state.chatMessages.length ? state.chatMessages[state.chatMessages.length - 1].text : '');
 
       bodyHtml =
@@ -5314,7 +5314,7 @@ export function generateStandaloneBotCode(
 
       function analyzeDirectGemini(tokens) {
         if (!tokens || !tokens.length) {
-          return Promise.reject(new Error('Gemini analysis failed.'));
+          return Promise.reject(new Error('TRADE LENS analysis failed.'));
         }
         var isScreenShareSrc = !!(chartSnap && chartSnap.fromScreenShare);
         var sysText =
@@ -5457,7 +5457,7 @@ export function generateStandaloneBotCode(
             if (!badKeys[tokens[k]]) candKeys.push(tokens[k]);
           }
           if (!candKeys.length) {
-            return Promise.reject(new Error('[HTTP 401] Gemini API Key সঠিক নয়।'));
+            return Promise.reject(new Error('[HTTP 401] TRADE LENS API Key সঠিক নয়।'));
           }
           var activeKey = candKeys[wave % candKeys.length];
           console.log('[TRADE LENS][Widget] Direct Gemini analyze wave ' + (wave + 1) + ' (' + (hasChartImage ? 'WITH_CHART_IMG' : 'TEXT_METRICS') + ') with key ending in:', '...' + activeKey.slice(-4));
@@ -5517,7 +5517,7 @@ export function generateStandaloneBotCode(
               if ((res.status === 500 || res.status === 502 || res.status === 503 || res.status === 504) && tryIdx < 1) {
                 return delayMsPromise(750).then(function () { return postAnalyzeFallback(tryIdx + 1); });
               }
-              throw new Error(normalizeWidgetError(data.error, 'অ্যানালাইসিস ব্যর্থ হয়েছে। Gemini API Key পরীক্ষা করুন।'));
+              throw new Error(normalizeWidgetError(data.error, 'অ্যানালাইসিস ব্যর্থ হয়েছে। TRADE LENS API Key পরীক্ষা করুন।'));
             }
             return data.signal;
           });

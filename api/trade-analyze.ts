@@ -289,7 +289,7 @@ export async function processTradeAnalyze(
     if (clientKeys.length === 0) {
       return {
         status: 400,
-        body: { error: '[HTTP 400 / MISSING_KEY] আপনার নিজের Gemini API Key দিন এবং Confirm করুন।' }
+        body: { error: '[HTTP 400 / MISSING_KEY] আপনার নিজের TRADE LENS API Key দিন এবং Confirm করুন।' }
       };
     }
 
@@ -342,7 +342,7 @@ export async function processTradeAnalyze(
       const firstErr = errorsList[0];
       return {
         status: firstErr?.status || 400,
-        body: { error: firstErr?.message || '[HTTP 400] Gemini API Key verification failed.' }
+        body: { error: firstErr?.message || '[HTTP 400] TRADE LENS API Key verification failed.' }
       };
     }
   }
@@ -351,7 +351,7 @@ export async function processTradeAnalyze(
     return {
       status: 400,
       body: {
-        error: '[HTTP 400 / MISSING_KEY] কোনো User Gemini API Key পাওয়া যায়নি। সেটিংস থেকে আপনার নিজের Gemini API Key দিন।'
+        error: '[HTTP 400 / MISSING_KEY] কোনো User TRADE LENS API Key পাওয়া যায়নি। সেটিংস থেকে আপনার নিজের TRADE LENS API Key দিন।'
       }
     };
   }
@@ -663,7 +663,7 @@ export async function processTradeAnalyze(
   const TOTAL_BUDGET_MS = 8200;
   let lastResult: TradeAnalyzeResult = {
     status: 500,
-    body: { error: 'Gemini analysis failed.' }
+    body: { error: 'TRADE LENS analysis failed.' }
   };
 
   const badKeys = new Set<string>();

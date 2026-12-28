@@ -313,10 +313,10 @@ ${tradeSummary}`;
 export async function verifyGeminiKeysDirect(rawKey: string): Promise<boolean> {
   const tokens = parseUserGeminiTokens(rawKey);
   if (tokens.length === 0) {
-    throw new Error('[HTTP 400 / MISSING_KEY] আপনার নিজের Gemini API Key দিন।');
+    throw new Error('[HTTP 400 / MISSING_KEY] আপনার নিজের TRADE LENS API Key দিন।');
   }
 
-  let lastErr: Error = new Error('[HTTP 400] Gemini API Key verification failed.');
+  let lastErr: Error = new Error('[HTTP 400] TRADE LENS API Key verification failed.');
   await Promise.any(
     tokens.slice(0, 4).map(async (candidate) => {
       const ctrl = new AbortController();
@@ -473,7 +473,7 @@ function buildDirectMarketPrompt(payload: DirectAnalyzePayload): string {
 export async function analyzeMarketDirect(payload: DirectAnalyzePayload): Promise<DirectAnalyzeSignal> {
   const tokens = parseUserGeminiTokens(payload.apiKey);
   if (tokens.length === 0) {
-    throw new Error('[HTTP 400 / MISSING_KEY] কোনো User Gemini API Key পাওয়া যায়নি।');
+    throw new Error('[HTTP 400 / MISSING_KEY] কোনো User TRADE LENS API Key পাওয়া যায়নি।');
   }
 
   const rawImg =
@@ -562,7 +562,7 @@ export async function analyzeMarketDirect(payload: DirectAnalyzePayload): Promis
       );
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
-        throw new Error(formatDirectRestError(res.status, data, 'Gemini analysis failed.'));
+        throw new Error(formatDirectRestError(res.status, data, 'TRADE LENS analysis failed.'));
       }
       const candParts = (data as { candidates?: Array<{ content?: { parts?: Array<{ text?: string; thought?: boolean }> } }> })
         ?.candidates?.[0]?.content?.parts ?? [];
@@ -718,7 +718,7 @@ export async function analyzeMarketDirect(payload: DirectAnalyzePayload): Promis
 
   const badKeys = new Set<string>();
   const maxWaves = Math.max(2, tokens.length);
-  let lastErr: unknown = new Error('Gemini analysis failed.');
+  let lastErr: unknown = new Error('TRADE LENS analysis failed.');
 
   for (let wave = 0; wave < maxWaves; wave++) {
     const candidates = tokens.filter((k) => !badKeys.has(k));
@@ -751,7 +751,7 @@ export async function analyzeMarketDirect(payload: DirectAnalyzePayload): Promis
 export async function tradingTalkDirect(payload: DirectTalkPayload): Promise<DirectTalkResponse> {
   const tokens = parseUserGeminiTokens(payload.apiKey);
   if (tokens.length === 0) {
-    throw new Error('[HTTP 400 / MISSING_KEY] কোনো User Gemini API Key পাওয়া যায়নি।');
+    throw new Error('[HTTP 400 / MISSING_KEY] কোনো User TRADE LENS API Key পাওয়া যায়নি।');
   }
 
   let message = (payload.message || '').trim();
@@ -881,7 +881,7 @@ export async function tradingTalkDirect(payload: DirectTalkPayload): Promise<Dir
       );
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
-        throw new Error(formatDirectRestError(res.status, data, 'Gemini chat request failed.'));
+        throw new Error(formatDirectRestError(res.status, data, 'TRADE LENS chat request failed.'));
       }
       const parts = (data as {
         candidates?: Array<{
@@ -913,7 +913,7 @@ export async function tradingTalkDirect(payload: DirectTalkPayload): Promise<Dir
       }
       const reply = replyParts.join(' ').trim();
       if (!reply && calls.length === 0) {
-        throw new Error('Empty response received from Gemini API.');
+        throw new Error('Empty response received from TRADE LENS API.');
       }
       return {
         ...(transcribedText ? { transcript: transcribedText } : {}),
@@ -926,7 +926,7 @@ export async function tradingTalkDirect(payload: DirectTalkPayload): Promise<Dir
   };
 
   const badKeys = new Set<string>();
-  let lastErr: unknown = new Error('Gemini সংযোগ ব্যর্থ হয়েছে।');
+  let lastErr: unknown = new Error('TRADE LENS সংযোগ ব্যর্থ হয়েছে।');
   for (let wave = 0; wave < Math.max(2, tokens.length); wave++) {
     const candidates = tokens.filter((k) => !badKeys.has(k));
     if (candidates.length === 0) break;

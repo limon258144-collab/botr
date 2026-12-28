@@ -766,8 +766,8 @@ export const DraggableFloatingOrb: React.FC<DraggableFloatingOrbProps> = ({
                   {!hasApiAccess && (
                     <p className="text-[8.5px] leading-snug text-slate-300">
                       {lang === 'bn'
-                        ? 'কাজ শুরু করতে প্রথমে Gemini API Key দিন।'
-                        : 'Enter your Gemini API Key to unlock bot controls.'}
+                        ? 'কাজ শুরু করতে প্রথমে TRADE LENS API Key দিন।'
+                        : 'Enter your TRADE LENS API Key to unlock bot controls.'}
                     </p>
                   )}
 

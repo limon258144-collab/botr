@@ -269,7 +269,7 @@ export async function processTradingTalk(
     return {
       status: 400,
       body: {
-        error: '[HTTP 400 / MISSING_KEY] কোনো User Gemini API Key পাওয়া যায়নি। সেটিংস থেকে আপনার নিজের Gemini API Key দিন।'
+        error: '[HTTP 400 / MISSING_KEY] কোনো User TRADE LENS API Key পাওয়া যায়নি। সেটিংস থেকে আপনার নিজের TRADE LENS API Key দিন।'
       }
     };
   }
@@ -465,7 +465,7 @@ export async function processTradingTalk(
       .trim();
     const reply = nonThoughtReply;
     if (!reply && calls.length === 0) {
-      throw new Error('Empty response received from Gemini API.');
+      throw new Error('Empty response received from TRADE LENS API.');
     }
 
     return {
@@ -558,7 +558,7 @@ export async function processTradingTalk(
 
   let lastResult: TradingTalkResult = {
     status: 500,
-    body: { error: 'Gemini সংযোগে সমস্যা হয়েছে — আবার বলুন।' }
+    body: { error: 'TRADE LENS সংযোগে সমস্যা হয়েছে — আবার বলুন।' }
   };
 
   const badKeys = new Set<string>();

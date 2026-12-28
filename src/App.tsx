@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { AdminEntryGate } from './components/AdminEntryGate';
 import { AdminPanel } from './components/AdminPanel';
 import { BotControlPanel } from './components/BotControlPanel';
 import { DraggableFloatingOrb } from './components/DraggableFloatingOrb';
@@ -243,6 +244,7 @@ function resolveMarketSymbol(rawAsset: unknown, currentAsset: string): string {
 }
 
 export default function App() {
+  const [entryUnlocked, setEntryUnlocked] = useState(false);
   const [lang, setLang] = useState<Language>('bn');
   const [activeTab, setActiveTab] = useState<ActiveTab>('terminal');
   const [nowMs, setNowMs] = useState<number>(() => Date.now());
@@ -314,7 +316,7 @@ export default function App() {
     {
       id: 'bot-welcome',
       sender: 'bot',
-      text: 'হ্যালো বস! আমি ট্রেড লেন্স Gemini লাইভ বট। ভয়েস অন করে ট্রেডিং, চার্ট বা যেকোনো সাধারণ কথা বলুন—সব কথার উত্তর সম্পূর্ণ বাংলায় পাবেন। শুধু "মার্কেট এনালাইজ করো" বললে সিগন্যাল দেখে ট্রেড নিব কি না জিজ্ঞেস করব, আর "এনালাইজ করে কয়টা ট্রেড নাও" বা "ট্রেড নাও" বললে ট্রেড নিয়েও ভয়েস চালু রাখব যতক্ষণ না আপনি নিজে মিউট করেন।',
+      text: 'হ্যালো বস! আমি TRADE LENS লাইভ বট। ভয়েস অন করে ট্রেডিং, চার্ট বা যেকোনো সাধারণ কথা বলুন—সব কথার উত্তর সম্পূর্ণ বাংলায় পাবেন। শুধু "মার্কেট এনালাইজ করো" বললে সিগন্যাল দেখে ট্রেড নিব কি না জিজ্ঞেস করব, আর "এনালাইজ করে কয়টা ট্রেড নাও" বা "ট্রেড নাও" বললে ট্রেড নিয়েও ভয়েস চালু রাখব যতক্ষণ না আপনি নিজে মিউট করেন।',
       timestamp: Date.now()
     }
   ]);
@@ -613,8 +615,8 @@ export default function App() {
           stopSpeaking();
           setApiKeyError(
             lang === 'bn'
-              ? 'অ্যাডমিন প্যানেল থেকে আপনার API Key রিমুভ করা হয়েছে। নতুন Gemini API Key দিন।'
-              : 'Your Gemini API Key was removed by Admin. Enter a new API Key.'
+              ? 'অ্যাডমিন প্যানেল থেকে আপনার API Key রিমুভ করা হয়েছে। নতুন TRADE LENS API Key দিন।'
+              : 'Your TRADE LENS API Key was removed by Admin. Enter a new API Key.'
           );
         }
         return;
@@ -905,8 +907,8 @@ export default function App() {
       if (uniqueTokens.length === 0) {
         setApiKeyError(
           lang === 'bn'
-            ? 'অনুগ্রহ করে আপনার Gemini API Key দিন।'
-            : 'Please enter your Gemini API Key.'
+            ? 'অনুগ্রহ করে আপনার TRADE LENS API Key দিন।'
+            : 'Please enter your TRADE LENS API Key.'
         );
         return false;
       }
@@ -914,8 +916,8 @@ export default function App() {
       if (uniqueTokens.some((k) => k.length < 16)) {
         setApiKeyError(
           lang === 'bn'
-            ? 'সঠিক Gemini API Key দিন (প্রতিটি Key কমা বা নতুন লাইনে আলাদা করুন)।'
-            : 'Enter valid Gemini API Key(s) separated by commas or new lines.'
+            ? 'সঠিক TRADE LENS API Key দিন (প্রতিটি Key কমা বা নতুন লাইনে আলাদা করুন)।'
+            : 'Enter valid TRADE LENS API Key(s) separated by commas or new lines.'
         );
         return false;
       }
@@ -941,7 +943,7 @@ export default function App() {
           };
 
           if (!res.ok || !data.ok) {
-            const errMsg = data.error || `[HTTP ${res.status}] Gemini API Key verification failed.`;
+            const errMsg = data.error || `[HTTP ${res.status}] TRADE LENS API Key verification failed.`;
             if (res.status >= 400 && res.status < 500 && isNonFallbackAuthOrQuotaError(errMsg)) {
               throw new Error(errMsg);
             }
@@ -1224,7 +1226,7 @@ export default function App() {
 
       try {
         if (!snap.confirmedApiKey.trim()) {
-          throw new Error('[HTTP 400 / MISSING_KEY] কোনো User Gemini API Key পাওয়া যায়নি। সেটিংস থেকে আপনার নিজের Key দিন।');
+          throw new Error('[HTTP 400 / MISSING_KEY] কোনো User TRADE LENS API Key পাওয়া যায়নি। সেটিংস থেকে আপনার নিজের Key দিন।');
         }
         const sharedScreenSnap = captureScreenFrameRef.current();
         const chartSnap = sharedScreenSnap || (await captureTerminalChartScreenshot());
@@ -1296,7 +1298,7 @@ export default function App() {
                 await new Promise((r) => window.setTimeout(r, waitMs));
                 return fetchSignal(attempt + 1);
               }
-              throw new Error(data.error || `[HTTP ${res.status}] Gemini analysis failed.`);
+              throw new Error(data.error || `[HTTP ${res.status}] TRADE LENS analysis failed.`);
             }
             return data.signal;
           } catch (err) {
@@ -1828,7 +1830,7 @@ export default function App() {
 
       try {
         if (!confirmedApiKey.trim()) {
-          throw new Error('[HTTP 400 / MISSING_KEY] কোনো User Gemini API Key পাওয়া যায়নি। সেটিংস থেকে আপনার নিজের Key দিন।');
+          throw new Error('[HTTP 400 / MISSING_KEY] কোনো User TRADE LENS API Key পাওয়া যায়নি। সেটিংস থেকে আপনার নিজের Key দিন।');
         }
         const talkBody = JSON.stringify({
           message: clean,
@@ -2029,7 +2031,7 @@ export default function App() {
       try {
         if (!confirmedApiKey.trim()) {
           throw new Error(
-            '[HTTP 400 / MISSING_KEY] কোনো User Gemini API Key পাওয়া যায়নি। সেটিংস থেকে আপনার নিজের Key দিন।'
+            '[HTTP 400 / MISSING_KEY] কোনো User TRADE LENS API Key পাওয়া যায়নি। সেটিংস থেকে আপনার নিজের Key দিন।'
           );
         }
 
@@ -2480,13 +2482,17 @@ export default function App() {
       muteTalkSessionInternal(false);
       setApiKeyError(
         lang === 'bn'
-          ? 'অ্যাডমিন প্যানেল থেকে আপনার API Key রিমুভ করা হয়েছে। নতুন Gemini API Key দিন।'
-          : 'Your Gemini API Key was removed by Admin. Enter a new API Key.'
+          ? 'অ্যাডমিন প্যানেল থেকে আপনার API Key রিমুভ করা হয়েছে। নতুন TRADE LENS API Key দিন।'
+          : 'Your TRADE LENS API Key was removed by Admin. Enter a new API Key.'
       );
     } else {
       clearScopedApiKeyStorage(passKeyStr, clearTs);
     }
   };
+
+  if (!entryUnlocked) {
+    return <AdminEntryGate onUnlock={() => setEntryUnlocked(true)} />;
+  }
 
   return (
     <div className="min-h-screen bg-[#060a14] text-slate-100">

@@ -410,8 +410,8 @@ export const BotControlPanel: React.FC<BotControlPanelProps> = ({
               <CheckCircle2 className="h-4 w-4 shrink-0 text-[#10b981]" />
               <span className="font-bold text-[#34d399]">
                 {lang === 'bn'
-                  ? `Gemini API Key: ডান ✓ (${confirmedApiKey.split(',').filter(Boolean).length}টি)`
-                  : `Gemini API Key: Done ✓ (${confirmedApiKey.split(',').filter(Boolean).length})`}
+                  ? `TRADE LENS API Key: ডান ✓ (${confirmedApiKey.split(',').filter(Boolean).length}টি)`
+                  : `TRADE LENS API Key: Done ✓ (${confirmedApiKey.split(',').filter(Boolean).length})`}
               </span>
               {confirmedApiKey && (
                 <span className="rounded bg-white/5 px-2 py-0.5 font-mono-tabular text-[11px] text-slate-400">
@@ -453,8 +453,8 @@ export const BotControlPanel: React.FC<BotControlPanelProps> = ({
                 <Sparkles className="h-3.5 w-3.5" />
                 <span>
                   {lang === 'bn'
-                    ? 'Gemini API Key দিন (Confirm করলে অটো Done হবে)'
-                    : 'Enter Gemini API Key (Confirm to activate AI analysis)'}
+                    ? 'TRADE LENS API Key দিন (Confirm করলে অটো Done হবে)'
+                    : 'Enter TRADE LENS API Key (Confirm to activate AI analysis)'}
                 </span>
               </div>
               {confirmedApiKey && (
@@ -594,8 +594,8 @@ export const BotControlPanel: React.FC<BotControlPanelProps> = ({
           <Lock className="h-4 w-4 shrink-0 text-[#fbbf24]" />
           <span>
             {lang === 'bn'
-              ? 'কাজ শুরু করতে উপরে আপনার Gemini API Key দিয়ে Confirm করুন — এরপর বটের সব ট্রেডিং অপশন চালু হবে।'
-              : 'Enter and confirm your Gemini API Key above to unlock all bot trading controls.'}
+              ? 'কাজ শুরু করতে উপরে আপনার TRADE LENS API Key দিয়ে Confirm করুন — এরপর বটের সব ট্রেডিং অপশন চালু হবে।'
+              : 'Enter and confirm your TRADE LENS API Key above to unlock all bot trading controls.'}
           </span>
         </div>
       ) : (

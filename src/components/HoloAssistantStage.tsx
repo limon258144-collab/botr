@@ -282,8 +282,8 @@ export const HoloAssistantStage: React.FC<HoloAssistantStageProps> = ({
       : 'Standby · Switch ON to talk'
     : liveStatus === 'connecting'
     ? lang === 'bn'
-      ? 'Gemini 4 Live কানেক্ট হচ্ছে...'
-      : 'Connecting Gemini 4 Live...'
+      ? 'TRADE LENS Live কানেক্ট হচ্ছে...'
+      : 'Connecting TRADE LENS Live...'
     : isSpeaking
     ? lang === 'bn'
       ? 'উত্তর দিচ্ছে... (কথা বললে থামবে)'
