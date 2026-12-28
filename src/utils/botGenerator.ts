@@ -171,6 +171,87 @@ export function generateStandaloneBotCode(
       return false;
     }
   }
+  function playJetIntroSound() {
+    if (!state.soundEnabled) return false;
+    try {
+      var ctx = getAudioCtx();
+      if (!ctx) return false;
+      var t0 = ctx.currentTime + 0.02;
+
+      // 1) Procedural filtered jet descent whoosh
+      var nDur = 2.35;
+      var nLen = Math.floor(ctx.sampleRate * nDur);
+      var nBuf = ctx.createBuffer(1, nLen, ctx.sampleRate);
+      var nData = nBuf.getChannelData(0);
+      var lastOut = 0;
+      for (var ni = 0; ni < nLen; ni++) {
+        var white = Math.random() * 2 - 1;
+        lastOut = (lastOut + 0.08 * white) / 1.08;
+        nData[ni] = lastOut * 2.8 + white * 0.25;
+      }
+      var noise = ctx.createBufferSource();
+      noise.buffer = nBuf;
+      var bp = ctx.createBiquadFilter();
+      bp.type = 'bandpass';
+      bp.Q.setValueAtTime(1.15, t0);
+      bp.frequency.setValueAtTime(1950, t0);
+      bp.frequency.exponentialRampToValueAtTime(520, t0 + 1.55);
+      bp.frequency.exponentialRampToValueAtTime(170, t0 + 2.28);
+      var nGain = ctx.createGain();
+      nGain.gain.setValueAtTime(0.001, t0);
+      nGain.gain.linearRampToValueAtTime(0.11, t0 + 0.35);
+      nGain.gain.linearRampToValueAtTime(0.18, t0 + 1.75);
+      nGain.gain.exponentialRampToValueAtTime(0.001, t0 + nDur);
+      noise.connect(bp);
+      bp.connect(nGain);
+      nGain.connect(ctx.destination);
+      noise.start(t0);
+      noise.stop(t0 + nDur + 0.02);
+
+      // 2) Subtle deep turbine sweep
+      var sub = ctx.createOscillator();
+      var subLp = ctx.createBiquadFilter();
+      var subG = ctx.createGain();
+      sub.type = 'sawtooth';
+      sub.frequency.setValueAtTime(118, t0);
+      sub.frequency.exponentialRampToValueAtTime(46, t0 + 2.18);
+      subLp.type = 'lowpass';
+      subLp.frequency.setValueAtTime(240, t0);
+      subG.gain.setValueAtTime(0.001, t0);
+      subG.gain.linearRampToValueAtTime(0.055, t0 + 0.45);
+      subG.gain.linearRampToValueAtTime(0.075, t0 + 1.9);
+      subG.gain.exponentialRampToValueAtTime(0.001, t0 + 2.26);
+      sub.connect(subLp);
+      subLp.connect(subG);
+      subG.connect(ctx.destination);
+      sub.start(t0);
+      sub.stop(t0 + 2.3);
+
+      // 3) Impact bass lock-in thump
+      var ti = t0 + 2.18;
+      var boom = ctx.createOscillator();
+      var boomG = ctx.createGain();
+      boom.type = 'sine';
+      boom.frequency.setValueAtTime(155, ti);
+      boom.frequency.exponentialRampToValueAtTime(38, ti + 0.36);
+      boomG.gain.setValueAtTime(0.001, ti);
+      boomG.gain.linearRampToValueAtTime(0.24, ti + 0.015);
+      boomG.gain.exponentialRampToValueAtTime(0.001, ti + 0.42);
+      boom.connect(boomG);
+      boomG.connect(ctx.destination);
+      boom.start(ti);
+      boom.stop(ti + 0.45);
+
+      // 4) Sleek crystalline cyber-activation chord
+      playToneAt(ctx, 523.25, 523.25, 0.38, 'sine', 0.075, 2.22);
+      playToneAt(ctx, 783.99, 783.99, 0.42, 'triangle', 0.06, 2.29);
+      playToneAt(ctx, 1046.5, 1046.5, 0.52, 'sine', 0.07, 2.36);
+      playToneAt(ctx, 1567.98, 1567.98, 0.65, 'sine', 0.045, 2.45);
+      return ctx.state === 'running';
+    } catch (e) {
+      return false;
+    }
+  }
 
   function speakBn(text, onEnd) {
     var doneCalled = false;
@@ -4324,14 +4405,20 @@ export function generateStandaloneBotCode(
   var laser = document.getElementById('tl-laser');
   var popup = document.getElementById('tl-popup');
 
-  if (!playStartupChime()) {
+  var introAudioStarted = false;
+  if (!playJetIntroSound()) {
     var wakeAudio = function () {
-      playStartupChime();
+      if (!introAudioStarted) {
+        introAudioStarted = true;
+        playStartupChime();
+      }
       window.removeEventListener('pointerdown', wakeAudio);
       window.removeEventListener('keydown', wakeAudio);
     };
     window.addEventListener('pointerdown', wakeAudio, { once: true });
     window.addEventListener('keydown', wakeAudio, { once: true });
+  } else {
+    introAudioStarted = true;
   }
 
   function bindImgFallbacks() {
@@ -5876,7 +5963,278 @@ export function generateStandaloneBotCode(
     }
   });
 
+  function runTradeLensJetIntro() {
+    var cleaned = false;
+    var overlay = document.createElement('div');
+    overlay.id = 'tl-intro-overlay';
+    overlay.style.cssText = 'position:fixed;inset:0;pointer-events:none;z-index:2147483647;overflow:hidden;background:transparent;';
+
+    var canvas = document.createElement('canvas');
+    canvas.style.cssText = 'position:absolute;inset:0;width:100%;height:100%;display:block;';
+    var dpr = Math.min(2, window.devicePixelRatio || 1);
+    var vw = window.innerWidth;
+    var vh = window.innerHeight;
+    canvas.width = Math.max(1, Math.floor(vw * dpr));
+    canvas.height = Math.max(1, Math.floor(vh * dpr));
+    overlay.appendChild(canvas);
+
+    var jetWrap = document.createElement('div');
+    jetWrap.style.cssText = 'position:absolute;left:0;top:0;width:230px;height:210px;margin-left:-115px;margin-top:-105px;transform-origin:center center;will-change:transform,opacity;filter:drop-shadow(0 0 18px rgba(0,229,255,0.85));';
+    jetWrap.innerHTML =
+      '<svg viewBox="0 0 230 210" width="230" height="210" xmlns="http://www.w3.org/2000/svg">' +
+        '<defs>' +
+          '<linearGradient id="tlFlameG" x1="0" y1="0" x2="0" y2="1">' +
+            '<stop offset="0%" stop-color="#38bdf8" stop-opacity="0"/>' +
+            '<stop offset="45%" stop-color="#00e5ff" stop-opacity="0.95"/>' +
+            '<stop offset="100%" stop-color="#ffffff" stop-opacity="1"/>' +
+          '</linearGradient>' +
+          '<linearGradient id="tlJetBody" x1="0" y1="0" x2="0" y2="1">' +
+            '<stop offset="0%" stop-color="#1e2f5e"/>' +
+            '<stop offset="100%" stop-color="#091229"/>' +
+          '</linearGradient>' +
+        '</defs>' +
+        '<!-- Triple cyan plasma thruster flames -->' +
+        '<g class="tl-thrusters">' +
+          '<path d="M84,68 L77,10 L92,48 L96,68 Z" fill="url(#tlFlameG)"/>' +
+          '<path d="M115,62 L106,0 L124,0 L115,62 Z" fill="url(#tlFlameG)"/>' +
+          '<path d="M146,68 L138,48 L153,10 L146,68 Z" fill="url(#tlFlameG)"/>' +
+        '</g>' +
+        '<!-- Sleek cyber jet wings & fuselage -->' +
+        '<path d="M115,196 L94,148 L52,138 L34,104 L42,96 L64,114 L88,92 L92,66 L104,54 L126,54 L138,66 L142,92 L166,114 L188,96 L196,104 L178,138 L136,148 Z" fill="url(#tlJetBody)" stroke="#00e5ff" stroke-width="4" stroke-linejoin="round"/>' +
+        '<!-- Inner wing glow edges -->' +
+        '<path d="M62,118 L92,102 L94,140 Z" fill="#0ea5e9" fill-opacity="0.32"/>' +
+        '<path d="M168,118 L138,102 L136,140 Z" fill="#0ea5e9" fill-opacity="0.32"/>' +
+        '<!-- Exhaust nozzles -->' +
+        '<polygon points="79,66 93,66 91,78 81,78" fill="#1e3a8a" stroke="#38bdf8" stroke-width="1.5"/>' +
+        '<polygon points="107,56 123,56 120,70 110,70" fill="#1e3a8a" stroke="#38bdf8" stroke-width="1.5"/>' +
+        '<polygon points="137,66 151,66 149,78 139,78" fill="#1e3a8a" stroke="#38bdf8" stroke-width="1.5"/>' +
+        '<!-- Nose diamond crystal core -->' +
+        '<polygon points="115,183 102,152 115,142 128,152" fill="#e0f2fe" stroke="#00e5ff" stroke-width="2.5"/>' +
+        '<polygon points="115,179 107,153 115,147" fill="#38bdf8" fill-opacity="0.65"/>' +
+        '<!-- Center TRADE LENS wing plaque -->' +
+        '<rect x="34" y="106" width="162" height="29" rx="9" fill="#030a18" stroke="#00e5ff" stroke-width="2.5"/>' +
+        '<text x="115" y="126.5" text-anchor="middle" font-family="system-ui,-apple-system,Segoe UI,sans-serif" font-size="18.5" font-weight="900" font-style="italic" letter-spacing="0.8">' +
+          '<tspan fill="#ffffff">TRADE </tspan>' +
+          '<tspan fill="#00e5ff">LENS</tspan>' +
+        '</text>' +
+      '</svg>';
+    overlay.appendChild(jetWrap);
+    host.appendChild(overlay);
+
+    var orbRect = orb.getBoundingClientRect();
+    var targetX = orbRect.left + orbRect.width / 2;
+    var targetY = orbRect.top + orbRect.height / 2;
+
+    orb.style.opacity = '0';
+    orb.style.transform = 'scale(0.18)';
+    orb.style.transition = 'opacity 0.28s ease-out, transform 0.42s cubic-bezier(0.22,1.38,0.42,1)';
+
+    var ctx2d = canvas.getContext('2d');
+    if (ctx2d) ctx2d.scale(dpr, dpr);
+
+    var streaks = [];
+    for (var si = 0; si < 26; si++) {
+      streaks.push({
+        x: Math.random() * vw,
+        y: Math.random() * vh,
+        len: 35 + Math.random() * 85,
+        spd: 620 + Math.random() * 680,
+        alpha: 0.14 + Math.random() * 0.34
+      });
+    }
+    var sparks = [];
+    var rings = [];
+    var impactDone = false;
+    var startTime = (window.performance && performance.now) ? performance.now() : Date.now();
+    var lastTime = startTime;
+    var TOTAL_MS = 3550;
+    var IMPACT_MS = 2220;
+
+    function finishIntro() {
+      if (cleaned) return;
+      cleaned = true;
+      orb.style.opacity = '1';
+      orb.style.transform = 'scale(1)';
+      setTimeout(function () {
+        orb.style.transition = '';
+        orb.style.transform = '';
+      }, 450);
+      if (overlay.parentNode) overlay.parentNode.removeChild(overlay);
+    }
+
+    var safeTimer = setTimeout(finishIntro, TOTAL_MS + 400);
+
+    function frame(nowRaw) {
+      if (cleaned) return;
+      var now = nowRaw || ((window.performance && performance.now) ? performance.now() : Date.now());
+      var elapsed = now - startTime;
+      var dt = Math.min(0.05, Math.max(0.004, (now - lastTime) / 1000));
+      lastTime = now;
+
+      if (ctx2d) ctx2d.clearRect(0, 0, vw, vh);
+
+      // Speed streaks during jet dive
+      if (ctx2d && elapsed < IMPACT_MS + 180) {
+        var sFade = elapsed > IMPACT_MS - 250 ? Math.max(0, 1 - (elapsed - (IMPACT_MS - 250)) / 430) : 1;
+        for (var i = 0; i < streaks.length; i++) {
+          var st = streaks[i];
+          st.y -= st.spd * dt;
+          if (st.y + st.len < 0) {
+            st.y = vh + st.len * Math.random();
+            st.x = Math.random() * vw;
+          }
+          ctx2d.strokeStyle = 'rgba(0,229,255,' + (st.alpha * sFade).toFixed(3) + ')';
+          ctx2d.lineWidth = 1.6;
+          ctx2d.beginPath();
+          ctx2d.moveTo(st.x, st.y);
+          ctx2d.lineTo(st.x, st.y + st.len);
+          ctx2d.stroke();
+        }
+      }
+
+      // Target reticle near bottom-right orb spot before impact
+      if (ctx2d && elapsed > 1200 && elapsed < IMPACT_MS + 120) {
+        var retProg = Math.min(1, (elapsed - 1200) / 380);
+        var retFade = elapsed > IMPACT_MS ? Math.max(0, 1 - (elapsed - IMPACT_MS) / 120) : retProg;
+        var retR = 38 + (1 - retProg) * 26;
+        ctx2d.save();
+        ctx2d.translate(targetX, targetY);
+        ctx2d.rotate((elapsed * 0.0032));
+        ctx2d.strokeStyle = 'rgba(0,229,255,' + (0.85 * retFade).toFixed(3) + ')';
+        ctx2d.lineWidth = 2.6;
+        for (var q = 0; q < 4; q++) {
+          ctx2d.beginPath();
+          ctx2d.arc(0, 0, retR, q * Math.PI / 2 + 0.28, (q + 1) * Math.PI / 2 - 0.28);
+          ctx2d.stroke();
+        }
+        ctx2d.restore();
+      }
+
+      // Jet trajectory from top-center plunging into target orb
+      if (elapsed < IMPACT_MS) {
+        var p = Math.max(0, Math.min(1, elapsed / IMPACT_MS));
+        var startX = vw * 0.5;
+        var startY = -140;
+        var midX = vw * 0.5 + (targetX - vw * 0.5) * 0.12;
+        var midY = vh * 0.56;
+        var u = 1 - p;
+        var jx = u * u * startX + 2 * u * p * midX + p * p * targetX;
+        var jy = u * u * startY + 2 * u * p * midY + p * p * targetY;
+        var tx = 2 * u * (midX - startX) + 2 * p * (targetX - midX);
+        var ty = 2 * u * (midY - startY) + 2 * p * (targetY - midY);
+        var angleDeg = (Math.atan2(ty, tx) * 180 / Math.PI) - 90;
+        var scale = p < 0.58 ? (0.94 + Math.sin(p * Math.PI) * 0.12) : Math.max(0.18, 0.98 * (1 - (p - 0.58) / 0.42 * 0.82));
+        var flicker = 0.94 + Math.random() * 0.12;
+        var tr = jetWrap.querySelector('.tl-thrusters');
+        if (tr) tr.setAttribute('transform', 'translate(115,65) scale(1,' + flicker.toFixed(2) + ') translate(-115,-65)');
+        jetWrap.style.transform = 'translate(' + jx.toFixed(1) + 'px,' + jy.toFixed(1) + 'px) rotate(' + angleDeg.toFixed(1) + 'deg) scale(' + scale.toFixed(3) + ')';
+        jetWrap.style.opacity = '1';
+
+        // Emit cyan thruster sparks behind jet
+        if (sparks.length < 75) {
+          for (var sp = 0; sp < 2; sp++) {
+            sparks.push({
+              x: jx + (Math.random() - 0.5) * 44 * scale,
+              y: jy - 45 * scale + (Math.random() - 0.5) * 18,
+              vx: (Math.random() - 0.5) * 65,
+              vy: -90 - Math.random() * 140,
+              life: 0.45 + Math.random() * 0.35,
+              age: 0,
+              size: 1.8 + Math.random() * 3.2,
+              hue: Math.random() < 0.3 ? '255,255,255' : '0,229,255'
+            });
+          }
+        }
+      } else {
+        jetWrap.style.opacity = '0';
+        if (!impactDone) {
+          impactDone = true;
+          orb.style.opacity = '1';
+          orb.style.transform = 'scale(1)';
+          rings.push({ r: 16, maxR: Math.max(150, Math.min(vw, vh) * 0.34), w: 5.5, col: '0,165,255', delay: 0 });
+          rings.push({ r: 14, maxR: Math.max(210, Math.min(vw, vh) * 0.46), w: 3.5, col: '0,229,255', delay: 90 });
+          rings.push({ r: 12, maxR: Math.max(260, Math.min(vw, vh) * 0.55), w: 2.2, col: '125,211,252', delay: 190 });
+          for (var bp2 = 0; bp2 < 34; bp2++) {
+            var a = (Math.PI * 2 * bp2) / 34 + Math.random() * 0.25;
+            var spd = 90 + Math.random() * 240;
+            sparks.push({
+              x: targetX,
+              y: targetY,
+              vx: Math.cos(a) * spd,
+              vy: Math.sin(a) * spd,
+              life: 0.65 + Math.random() * 0.45,
+              age: 0,
+              size: 2.2 + Math.random() * 3.8,
+              hue: bp2 % 3 === 0 ? '255,255,255' : '0,229,255'
+            });
+          }
+        }
+      }
+
+      // Draw expanding shockwave rings
+      if (ctx2d && rings.length > 0) {
+        var impactElapsed = elapsed - IMPACT_MS;
+        for (var ri = 0; ri < rings.length; ri++) {
+          var rg = rings[ri];
+          var localT = impactElapsed - rg.delay;
+          if (localT < 0 || localT > 980) continue;
+          var rp = localT / 980;
+          var easeOut = 1 - Math.pow(1 - rp, 3);
+          var rad = rg.r + (rg.maxR - rg.r) * easeOut;
+          var alpha = Math.max(0, (1 - rp) * 0.92);
+          ctx2d.strokeStyle = 'rgba(' + rg.col + ',' + alpha.toFixed(3) + ')';
+          ctx2d.lineWidth = Math.max(1, rg.w * (1 - rp * 0.7));
+          ctx2d.beginPath();
+          ctx2d.arc(targetX, targetY, rad, 0, Math.PI * 2);
+          ctx2d.stroke();
+        }
+        if (impactElapsed < 220) {
+          var flAlpha = (1 - impactElapsed / 220) * 0.65;
+          var grad = ctx2d.createRadialGradient(targetX, targetY, 4, targetX, targetY, 95);
+          grad.addColorStop(0, 'rgba(255,255,255,' + flAlpha.toFixed(3) + ')');
+          grad.addColorStop(0.45, 'rgba(0,229,255,' + (flAlpha * 0.7).toFixed(3) + ')');
+          grad.addColorStop(1, 'rgba(0,229,255,0)');
+          ctx2d.fillStyle = grad;
+          ctx2d.beginPath();
+          ctx2d.arc(targetX, targetY, 95, 0, Math.PI * 2);
+          ctx2d.fill();
+        }
+      }
+
+      // Draw & update particles
+      if (ctx2d && sparks.length > 0) {
+        for (var k = sparks.length - 1; k >= 0; k--) {
+          var pt = sparks[k];
+          pt.age += dt;
+          if (pt.age >= pt.life) {
+            sparks.splice(k, 1);
+            continue;
+          }
+          pt.x += pt.vx * dt;
+          pt.y += pt.vy * dt;
+          pt.vx *= 0.96;
+          pt.vy *= 0.96;
+          var pa = 1 - pt.age / pt.life;
+          ctx2d.fillStyle = 'rgba(' + pt.hue + ',' + pa.toFixed(3) + ')';
+          ctx2d.beginPath();
+          ctx2d.arc(pt.x, pt.y, pt.size * pa, 0, Math.PI * 2);
+          ctx2d.fill();
+        }
+      }
+
+      if (elapsed >= TOTAL_MS) {
+        clearTimeout(safeTimer);
+        finishIntro();
+        return;
+      }
+      requestAnimationFrame(frame);
+    }
+
+    requestAnimationFrame(frame);
+  }
+
   renderPanel();
+  runTradeLensJetIntro();
 })();`;
 }
 
