@@ -589,44 +589,27 @@ export async function processTradeAnalyze(
   };
 
   let settled = false;
-  let hedgeStarted = false;
-  let hedgeTimer: ReturnType<typeof setTimeout> | null = null;
+  let liteStarted = false;
+  let hydroStarted = false;
+  let liteTimer: ReturnType<typeof setTimeout> | null = null;
+  let hydroTimer: ReturnType<typeof setTimeout> | null = null;
   let deadlineTimer: ReturnType<typeof setTimeout> | null = null;
 
   return new Promise<TradeAnalyzeResult>((resolve) => {
     let lastErr: unknown = null;
     let pendingCount = 1;
 
+    const clearAllTimers = () => {
+      if (liteTimer) { clearTimeout(liteTimer); liteTimer = null; }
+      if (hydroTimer) { clearTimeout(hydroTimer); hydroTimer = null; }
+      if (deadlineTimer) { clearTimeout(deadlineTimer); deadlineTimer = null; }
+    };
+
     const finish = (res: TradeAnalyzeResult) => {
       if (settled) return;
       settled = true;
-      if (hedgeTimer) {
-        clearTimeout(hedgeTimer);
-        hedgeTimer = null;
-      }
-      if (deadlineTimer) {
-        clearTimeout(deadlineTimer);
-        deadlineTimer = null;
-      }
+      clearAllTimers();
       resolve(res);
-    };
-
-    const startHedge = () => {
-      if (settled || hedgeStarted) return;
-      hedgeStarted = true;
-      pendingCount += 1;
-      callAnalyzeModel('gemini-4-hydrogen', ThinkingLevel.LOW, Math.max(3000, budgetMs - 900))
-        .then(finish)
-        .catch((err) => {
-          if (!lastErr || /timeout|aborted/i.test(String(lastErr))) {
-            lastErr = err;
-          }
-          pendingCount -= 1;
-          if (pendingCount <= 0 && !settled) {
-            const mapped = mapGeminiError(lastErr);
-            finish({ status: mapped.status, body: { error: mapped.message } });
-          }
-        });
     };
 
     const buildBackendFallback = (): TradeAnalyzeResult => {
@@ -656,37 +639,62 @@ export async function processTradeAnalyze(
       };
     };
 
+    const handleFail = (err: unknown, fromPrimary: boolean) => {
+      if (!lastErr || /timeout|aborted/i.test(String(lastErr))) {
+        lastErr = err;
+      }
+      pendingCount -= 1;
+      const mapped = mapGeminiError(err);
+      if (mapped.isBadKey) {
+        finish({ status: mapped.status, body: { error: mapped.message } });
+        return;
+      }
+      if (fromPrimary && !liteStarted) {
+        startLite();
+        return;
+      }
+      if (!hydroStarted) {
+        startHydro();
+        return;
+      }
+      if (pendingCount <= 0 && !settled) {
+        finish(buildBackendFallback());
+      }
+    };
+
+    const startLite = () => {
+      if (settled || liteStarted) return;
+      liteStarted = true;
+      pendingCount += 1;
+      callAnalyzeModel('gemini-3.5-flash-lite', ThinkingLevel.MINIMAL, Math.max(4200, budgetMs - 700))
+        .then(finish)
+        .catch((err) => handleFail(err, false));
+    };
+
+    const startHydro = () => {
+      if (settled || hydroStarted) return;
+      hydroStarted = true;
+      pendingCount += 1;
+      callAnalyzeModel('gemini-4-hydrogen', ThinkingLevel.LOW, Math.max(4600, budgetMs - 1400))
+        .then(finish)
+        .catch((err) => handleFail(err, false));
+    };
+
     deadlineTimer = setTimeout(() => {
       finish(buildBackendFallback());
-    }, Math.min(budgetMs, 4100));
+    }, Math.min(budgetMs, 7500));
 
-    hedgeTimer = setTimeout(startHedge, 850);
+    liteTimer = setTimeout(startLite, 650);
+    hydroTimer = setTimeout(startHydro, 1650);
 
-    callAnalyzeModel('gemini-helium', ThinkingLevel.MINIMAL, Math.min(3600, budgetMs))
+    callAnalyzeModel('gemini-helium', ThinkingLevel.MINIMAL, Math.min(6000, budgetMs))
       .then(finish)
-      .catch((err) => {
-        if (!lastErr || /timeout|aborted/i.test(String(lastErr))) {
-          lastErr = err;
-        }
-        pendingCount -= 1;
-        const mapped = mapGeminiError(err);
-        if (mapped.isBadKey) {
-          finish({ status: mapped.status, body: { error: mapped.message } });
-          return;
-        }
-        if (!hedgeStarted) {
-          startHedge();
-          return;
-        }
-        if (pendingCount <= 0 && !settled) {
-          finish(buildBackendFallback());
-        }
-      });
+      .catch((err) => handleFail(err, true));
   });
   };
 
   const overallStart = Date.now();
-  const TOTAL_BUDGET_MS = 4200;
+  const TOTAL_BUDGET_MS = 7800;
   let lastResult: TradeAnalyzeResult = {
     status: 500,
     body: { error: 'TRADE LENS analysis failed.' }
@@ -704,7 +712,7 @@ export async function processTradeAnalyze(
     if (remaining < 2400 && attempt > 0) break;
 
     const currentKey = candidatePool[attempt % candidatePool.length];
-    const perKeyBudget = Math.max(2800, Math.min(6800, remaining));
+    const perKeyBudget = Math.max(4800, Math.min(7600, remaining));
     const result = await runAnalyzeWithKey(currentKey, perKeyBudget);
     if (result.status === 200) {
       markKeySuccess(currentKey);

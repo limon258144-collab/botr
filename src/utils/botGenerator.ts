@@ -768,8 +768,8 @@ export function generateStandaloneBotCode(
   }
 
   function findSafeTradeButton(direction) {
-    var buySel = '[data-trade-action="buy"], [data-action="call"], .call-btn, [class*="call-btn"], [class*="button-call"], [class*="button--success"], [class*="section-deal__success"], [class*="deal-list__btn--up"], [class*="deal__btn--up"], [class*="btn-call"], [class*="up-btn"], [class*="buy-btn"]';
-    var sellSel = '[data-trade-action="sell"], [data-action="put"], .put-btn, [class*="put-btn"], [class*="button-put"], [class*="button--danger"], [class*="section-deal__danger"], [class*="deal-list__btn--down"], [class*="deal__btn--down"], [class*="btn-put"], [class*="down-btn"], [class*="sell-btn"]';
+    var buySel = '[data-trade-action="buy"], [data-action="call"], [data-testid*="call" i], [data-testid*="buy" i], [data-testid*="up" i], .call-btn, [class*="call-btn"], [class*="button-call"], [class*="button--success"], [class*="section-deal__success"], [class*="deal-list__btn--up"], [class*="deal__btn--up"], [class*="btn-call"], [class*="up-btn"], [class*="buy-btn"]';
+    var sellSel = '[data-trade-action="sell"], [data-action="put"], [data-testid*="put" i], [data-testid*="sell" i], [data-testid*="down" i], .put-btn, [class*="put-btn"], [class*="button-put"], [class*="button--danger"], [class*="section-deal__danger"], [class*="deal-list__btn--down"], [class*="deal__btn--down"], [class*="btn-put"], [class*="down-btn"], [class*="sell-btn"]';
     var explicitList = document.querySelectorAll(direction === 'UP' ? buySel : sellSel);
     for (var k = 0; k < explicitList.length; k++) {
       var ex = explicitList[k];
@@ -781,7 +781,7 @@ export function generateStandaloneBotCode(
     var targetRe = direction === 'UP' ? buyRe : sellRe;
 
     var candidates = Array.prototype.slice.call(
-      document.querySelectorAll('button, [role="button"], a.btn, div[class*="btn"], div[class*="button"], div[class*="call"], div[class*="put"]')
+      document.querySelectorAll('button, [role="button"], a.btn, div[class*="btn"], div[class*="button"], div[class*="call"], div[class*="put"], div[class*="section-deal__success"], div[class*="section-deal__danger"]')
     );
 
     for (var i = 0; i < candidates.length; i++) {
@@ -797,22 +797,28 @@ export function generateStandaloneBotCode(
     }
 
     var dealAreaCandidates = Array.prototype.slice.call(
-      document.querySelectorAll('[class*="trading"] button, [class*="deal"] button, [class*="deal"] [role="button"], [class*="sidebar"] button, [class*="mobile"] button, aside button')
+      document.querySelectorAll('[class*="trading"] button, [class*="deal"] button, [class*="deal"] [role="button"], [class*="sidebar"] button, [class*="mobile"] button, aside button, [class*="section-deal"] div[class*="btn"], [class*="section-deal"] div[class*="button"]')
     );
     for (var m = 0; m < dealAreaCandidates.length; m++) {
       var btn = dealAreaCandidates[m];
       if (!isBtnVisible(btn) || isBlockedTradeEl(btn)) continue;
       var br = btn.getBoundingClientRect();
-      if (br.left < window.innerWidth * 0.45 && br.top < window.innerHeight * 0.45) continue;
+      if (br.left < window.innerWidth * 0.4 && br.top < window.innerHeight * 0.45) continue;
       try {
         var st = window.getComputedStyle(btn);
-        var colors = extractRgbColors((st.backgroundColor || '') + ' ' + (st.backgroundImage || ''));
+        var colorSrc = (st.backgroundColor || '') + ' ' + (st.backgroundImage || '');
+        var child = btn.firstElementChild;
+        if (child) {
+          var cst = window.getComputedStyle(child);
+          colorSrc += ' ' + (cst.backgroundColor || '') + ' ' + (cst.backgroundImage || '');
+        }
+        var colors = extractRgbColors(colorSrc);
         for (var ci = 0; ci < colors.length; ci++) {
           var cr = colors[ci][0];
           var cg = colors[ci][1];
           var cb = colors[ci][2];
-          if (direction === 'UP' && cg > cr + 24 && cg > cb + 14) return btn;
-          if (direction === 'DOWN' && cr > cg + 24 && cr > cb + 14) return btn;
+          if (direction === 'UP' && cg > cr + 20 && cg > cb + 10 && cg > 95) return btn;
+          if (direction === 'DOWN' && cr > cg + 20 && cr > cb + 10 && cr > 110) return btn;
         }
       } catch (e) {}
     }
@@ -822,8 +828,8 @@ export function generateStandaloneBotCode(
       var fb = candidates[f];
       if (!isBtnVisible(fb) || isBlockedTradeEl(fb)) continue;
       var fr = fb.getBoundingClientRect();
-      if (fr.width < 44 || fr.height < 28) continue;
-      if (fr.top < window.innerHeight * 0.55 && fr.left < window.innerWidth * 0.65) continue;
+      if (fr.width < 40 || fr.height < 26) continue;
+      if (fr.top < window.innerHeight * 0.52 && fr.left < window.innerWidth * 0.62) continue;
       try {
         var fst = window.getComputedStyle(fb);
         var fcols = extractRgbColors((fst.backgroundColor || '') + ' ' + (fst.backgroundImage || ''));
@@ -831,8 +837,8 @@ export function generateStandaloneBotCode(
           var fcr = fcols[fi][0];
           var fcg = fcols[fi][1];
           var fcb = fcols[fi][2];
-          if (direction === 'UP' && fcg > fcr + 30 && fcg > fcb + 18) return fb;
-          if (direction === 'DOWN' && fcr > fcg + 30 && fcr > fcb + 18) return fb;
+          if (direction === 'UP' && fcg > fcr + 24 && fcg > fcb + 12 && fcg > 100) return fb;
+          if (direction === 'DOWN' && fcr > fcg + 24 && fcr > fcb + 12 && fcr > 120) return fb;
         }
       } catch (e2) {}
     }
@@ -1116,6 +1122,9 @@ export function generateStandaloneBotCode(
       var inkCount = [0, 0, 0, 0];
       var minY = scanH;
       var maxY = 0;
+      var minCandleX = scanW;
+      var maxCandleX = 0;
+      var candlePts = [];
 
       for (var py = 0; py < scanH; py += 2) {
         for (var px = 0; px < scanW; px += 2) {
@@ -1145,11 +1154,40 @@ export function generateStandaloneBotCode(
             sliceCount[sIdx] += 1;
             if (py < minY) minY = py;
             if (py > maxY) maxY = py;
+            if (px < minCandleX) minCandleX = px;
+            if (px > maxCandleX) maxCandleX = px;
+            if (candlePts.length < 4000) candlePts.push([px, py, isGreen ? 1 : -1]);
           } else if (isBlueLine) {
             inkYSum[sIdx] += py;
             inkCount[sIdx] += 1;
             if (py < minY) minY = py;
             if (py > maxY) maxY = py;
+            if (px < minCandleX) minCandleX = px;
+            if (px > maxCandleX) maxCandleX = px;
+            if (candlePts.length < 4000) candlePts.push([px, py, 0]);
+          }
+        }
+      }
+
+      // Active candle span quartiles ignore empty right-side future margin on Quotex
+      var activeSpan = maxCandleX - minCandleX;
+      var activeHeights = [null, null, null, null];
+      var activeGreen = [0, 0, 0, 0];
+      var activeRed = [0, 0, 0, 0];
+      var activeYSum = [0, 0, 0, 0];
+      var activeCnt = [0, 0, 0, 0];
+      if (activeSpan > 16 && candlePts.length >= 8) {
+        for (var cpi = 0; cpi < candlePts.length; cpi++) {
+          var pt = candlePts[cpi];
+          var aq = Math.min(3, Math.floor(((pt[0] - minCandleX) * 4) / (activeSpan + 1)));
+          activeYSum[aq] += pt[1];
+          activeCnt[aq] += 1;
+          if (pt[2] === 1) activeGreen[aq] += 1;
+          else if (pt[2] === -1) activeRed[aq] += 1;
+        }
+        for (var aqi = 0; aqi < 4; aqi++) {
+          if (activeCnt[aqi] >= 2) {
+            activeHeights[aqi] = Math.round(100 - ((activeYSum[aqi] / activeCnt[aqi]) / scanH) * 100);
           }
         }
       }
@@ -1158,20 +1196,28 @@ export function generateStandaloneBotCode(
       var sliceHeights = [null, null, null, null];
       var sliceTags = [];
       for (var si = 0; si < 4; si++) {
-        var sc = useFallbackInk ? inkCount[si] : sliceCount[si];
-        var sy = useFallbackInk ? inkYSum[si] : sliceYSum[si];
-        if (sc >= 2) {
-          var hp = Math.round(100 - ((sy / sc) / scanH) * 100);
-          sliceHeights[si] = hp;
-          var tagCol = sliceGreen[si] > sliceRed[si] * 1.15 ? 'G' : (sliceRed[si] > sliceGreen[si] * 1.15 ? 'R' : 'M');
-          sliceTags.push('S' + (si + 1) + ':' + hp + '%(' + tagCol + ')');
+        if (activeHeights[si] !== null) {
+          sliceHeights[si] = activeHeights[si];
+          var aTagCol = activeGreen[si] > activeRed[si] * 1.15 ? 'G' : (activeRed[si] > activeGreen[si] * 1.15 ? 'R' : 'M');
+          sliceTags.push('S' + (si + 1) + ':' + activeHeights[si] + '%(' + aTagCol + ')');
         } else {
-          sliceTags.push('S' + (si + 1) + ':N/A');
+          var sc = useFallbackInk ? inkCount[si] : sliceCount[si];
+          var sy = useFallbackInk ? inkYSum[si] : sliceYSum[si];
+          if (sc >= 2) {
+            var hp = Math.round(100 - ((sy / sc) / scanH) * 100);
+            sliceHeights[si] = hp;
+            var tagCol = sliceGreen[si] > sliceRed[si] * 1.15 ? 'G' : (sliceRed[si] > sliceGreen[si] * 1.15 ? 'R' : 'M');
+            sliceTags.push('S' + (si + 1) + ':' + hp + '%(' + tagCol + ')');
+          } else {
+            sliceTags.push('S' + (si + 1) + ':N/A');
+          }
         }
       }
 
+      var lastGreenActive = (activeGreen[3] + activeRed[3] >= 4) ? activeGreen[3] : sliceGreen[3];
+      var lastRedActive = (activeGreen[3] + activeRed[3] >= 4) ? activeRed[3] : sliceRed[3];
       var rangePct = maxY > minY ? Math.round(((maxY - minY) / scanH) * 100) : 0;
-      var rightEdgeTag = 'Rightmost(S4) Green=' + sliceGreen[3] + ', Red=' + sliceRed[3];
+      var rightEdgeTag = 'Rightmost Active Green=' + lastGreenActive + ', Red=' + lastRedActive;
       var sliceSummary = sliceTags.join(' -> ') + ' | VRange:' + rangePct + '% | ' + rightEdgeTag;
 
       var earlyHList = [];
@@ -1189,18 +1235,18 @@ export function generateStandaloneBotCode(
         for (var ri = 0; ri < recentHList.length; ri++) rSum += recentHList[ri];
         var eAvg = eSum / earlyHList.length;
         var rAvg = rSum / recentHList.length;
-        macroSlope = Math.max(-1, Math.min(1, (rAvg - eAvg) / 26));
+        macroSlope = Math.max(-1, Math.min(1, (rAvg - eAvg) / 24));
       }
       var rightSlope = (sliceHeights[2] !== null && sliceHeights[3] !== null)
-        ? Math.max(-1, Math.min(1, (sliceHeights[3] - sliceHeights[2]) / 18))
+        ? Math.max(-1, Math.min(1, (sliceHeights[3] - sliceHeights[2]) / 16))
         : macroSlope;
       var slope = (sliceHeights[2] !== null && sliceHeights[3] !== null)
         ? Math.max(-1, Math.min(1, rightSlope * 0.65 + macroSlope * 0.35))
         : macroSlope;
 
-      var rightColorTotal = sliceGreen[3] + sliceRed[3];
+      var rightColorTotal = lastGreenActive + lastRedActive;
       var fullColorTotal = greenPx + redPx;
-      var rightColorBias = rightColorTotal >= 4 ? ((sliceGreen[3] - sliceRed[3]) / rightColorTotal) : 0;
+      var rightColorBias = rightColorTotal >= 4 ? ((lastGreenActive - lastRedActive) / rightColorTotal) : 0;
       var fullColorBias = fullColorTotal >= 4 ? ((greenPx - redPx) / fullColorTotal) : 0;
       var colorBias = rightColorTotal >= 4 ? (rightColorBias * 0.7 + fullColorBias * 0.3) : fullColorBias;
       var combinedBias = (fullColorTotal >= 4 && Math.abs(slope) > 0.01)
@@ -1211,11 +1257,11 @@ export function generateStandaloneBotCode(
       var imageBase64 = '';
       if (includeImage && (hasVisual || drewAny)) {
         try {
-          var dataUrl = off.toDataURL('image/jpeg', 0.56);
+          var dataUrl = off.toDataURL('image/jpeg', 0.58);
           var commaIdx = dataUrl.indexOf(',');
           imageBase64 = commaIdx !== -1 ? dataUrl.slice(commaIdx + 1) : '';
-          if (imageBase64.length > 140000) {
-            var smallerUrl = off.toDataURL('image/jpeg', 0.42);
+          if (imageBase64.length > 150000) {
+            var smallerUrl = off.toDataURL('image/jpeg', 0.44);
             var c2 = smallerUrl.indexOf(',');
             imageBase64 = c2 !== -1 ? smallerUrl.slice(c2 + 1) : imageBase64;
           }
@@ -1229,8 +1275,8 @@ export function generateStandaloneBotCode(
         slope: slope,
         greenPx: greenPx,
         redPx: redPx,
-        rightGreen: sliceGreen[3],
-        rightRed: sliceRed[3],
+        rightGreen: lastGreenActive,
+        rightRed: lastRedActive,
         s3Pct: sliceHeights[2],
         s4Pct: sliceHeights[3],
         sliceSummary: sliceSummary,
@@ -3704,6 +3750,9 @@ export function generateStandaloneBotCode(
             maybeRearmVoiceMic(true);
           }
         } else {
+          var retryMsg = 'বস, চার্টটা পরিষ্কারভাবে পড়া যায়নি, দয়া করে আরেকবার এনালাইজ করতে বলুন।';
+          state.chatMessages.push({ sender: 'bot', text: retryMsg });
+          if (state.chatMessages.length > 26) state.chatMessages = state.chatMessages.slice(-26);
           maybeRearmVoiceMic(true);
         }
         renderPanel();
@@ -5439,11 +5488,13 @@ export function generateStandaloneBotCode(
           required: ['marketTrend', 'direction', 'confidence', 'reason3Words', 'rsi', 'emaTrend']
         };
 
-        function callAnalyzeModel(activeKey, modelName, thinkingLevel, timeoutMs) {
+        function callAnalyzeModel(activeKey, modelName, thinkingLevel, timeoutMs, plainJsonFallback) {
           var url = 'https://generativelanguage.googleapis.com/v1beta/models/' + modelName + ':generateContent?key=' + encodeURIComponent(activeKey);
-          var genCfg = thinkingLevel
+          var genCfg = plainJsonFallback
+            ? { responseMimeType: 'application/json' }
+            : thinkingLevel
             ? { responseMimeType: 'application/json', responseSchema: schema, thinkingConfig: { thinkingLevel: thinkingLevel } }
-            : { temperature: 0.2, maxOutputTokens: 320, responseMimeType: 'application/json', responseSchema: schema };
+            : { responseMimeType: 'application/json', responseSchema: schema };
           var reqParts = [];
           if (hasChartImage) {
             reqParts.push({
@@ -5469,7 +5520,11 @@ export function generateStandaloneBotCode(
             if (tm) clearTimeout(tm);
             return res.json().catch(function () { return {}; }).then(function (data) {
               if (!res.ok) {
-                throw new Error(formatRestErrMsg(res.status, data, 'Analysis failed'));
+                var restErrMsg = formatRestErrMsg(res.status, data, 'Analysis failed');
+                if (res.status === 400 && !plainJsonFallback && !isBadKeyErrMsg(restErrMsg)) {
+                  return callAnalyzeModel(activeKey, modelName, null, Math.max(3000, timeoutMs - 500), true);
+                }
+                throw new Error(restErrMsg);
               }
               var cand = data && data.candidates && data.candidates[0];
               var parts = (cand && cand.content && cand.content.parts) || [];
@@ -5497,46 +5552,107 @@ export function generateStandaloneBotCode(
         function hedgeAnalyzeWithKey(activeKey) {
           return new Promise(function (resolve, reject) {
             var settled = false;
-            var hedgeStarted = false;
-            var hedgeTimer = null;
+            var liteStarted = false;
+            var hydroStarted = false;
+            var liteTimer = null;
+            var hydroTimer = null;
             var pending = 1;
             var lastErr = null;
+            var clearHedgeTimers = function () {
+              if (liteTimer) { clearTimeout(liteTimer); liteTimer = null; }
+              if (hydroTimer) { clearTimeout(hydroTimer); hydroTimer = null; }
+            };
             var finishOk = function (res) {
               if (settled) return;
               settled = true;
-              if (hedgeTimer) { clearTimeout(hedgeTimer); hedgeTimer = null; }
+              clearHedgeTimers();
               resolve(res);
             };
-            var startSecond = function () {
-              if (settled || hedgeStarted) return;
-              hedgeStarted = true;
-              pending += 1;
-              callAnalyzeModel(activeKey, 'gemini-4-hydrogen', 'LOW', 3900).then(finishOk).catch(function (err2) {
-                if (!lastErr || /timeout|abort/i.test(String(lastErr))) {
-                  lastErr = err2;
-                }
-                pending -= 1;
-                if (pending <= 0 && !settled) { settled = true; reject(lastErr); }
-              });
-            };
-            hedgeTimer = setTimeout(startSecond, 850);
-            callAnalyzeModel(activeKey, 'gemini-helium', 'MINIMAL', 3600).then(finishOk).catch(function (err1) {
+            var handleFail = function (err, fromPrimary) {
               if (!lastErr || /timeout|abort/i.test(String(lastErr))) {
-                lastErr = err1;
+                lastErr = err;
               }
               pending -= 1;
-              if (isBadKeyErrMsg(err1 && err1.message)) {
+              if (isBadKeyErrMsg(err && err.message)) {
                 settled = true;
-                if (hedgeTimer) { clearTimeout(hedgeTimer); hedgeTimer = null; }
-                reject(err1);
+                clearHedgeTimers();
+                reject(err);
                 return;
               }
-              if (!hedgeStarted) {
-                startSecond();
+              if (fromPrimary && !liteStarted) {
+                startLite();
                 return;
               }
-              if (pending <= 0 && !settled) { settled = true; reject(lastErr); }
+              if (!hydroStarted) {
+                startHydro();
+                return;
+              }
+              if (pending <= 0 && !settled) {
+                settled = true;
+                clearHedgeTimers();
+                reject(lastErr);
+              }
+            };
+            var startLite = function () {
+              if (settled || liteStarted) return;
+              liteStarted = true;
+              pending += 1;
+              callAnalyzeModel(activeKey, 'gemini-3.5-flash-lite', 'MINIMAL', 5600, false)
+                .then(finishOk)
+                .catch(function (errL) { handleFail(errL, false); });
+            };
+            var startHydro = function () {
+              if (settled || hydroStarted) return;
+              hydroStarted = true;
+              pending += 1;
+              callAnalyzeModel(activeKey, 'gemini-4-hydrogen', 'LOW', 6200, false)
+                .then(finishOk)
+                .catch(function (errH) { handleFail(errH, false); });
+            };
+            liteTimer = setTimeout(startLite, 650);
+            hydroTimer = setTimeout(startHydro, 1650);
+            callAnalyzeModel(activeKey, 'gemini-helium', 'MINIMAL', 6000, false)
+              .then(finishOk)
+              .catch(function (err1) { handleFail(err1, true); });
+          });
+        }
+
+        function fallbackAnalyzeServer() {
+          if (!ANALYZE_API_URL) return Promise.reject(new Error('No server fallback'));
+          var ctrlSrv = typeof AbortController !== 'undefined' ? new AbortController() : null;
+          var tmSrv = ctrlSrv ? setTimeout(function () { try { ctrlSrv.abort(); } catch (e) {} }, 6500) : null;
+          return fetch(ANALYZE_API_URL, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            signal: ctrlSrv ? ctrlSrv.signal : undefined,
+            body: JSON.stringify({
+              mode: 'analyze',
+              apiKey: state.apiKey,
+              lang: 'bn',
+              asset: assetName,
+              timeframe: tf,
+              tradeCount: count,
+              canvasBias: canvasBias,
+              canvasSlope: canvasSlope,
+              sliceSummary: sliceSummary,
+              rangePct: rangePct,
+              priceTicks: priceTicks,
+              priceText: priceText,
+              sourceType: isScreenShareSrc ? 'screen_share' : 'chart',
+              chartImageBase64: hasChartImage ? chartSnap.imageBase64 : undefined,
+              chartImageMimeType: hasChartImage ? (chartSnap.mimeType || 'image/jpeg') : undefined
+            })
+          }).then(function (res) {
+            if (tmSrv) clearTimeout(tmSrv);
+            return res.json().catch(function () { return {}; }).then(function (data) {
+              if (!res.ok || !data || !data.signal) {
+                throw new Error((data && data.error) || 'Server analyze failed');
+              }
+              return data.signal;
             });
+          }).catch(function (err) {
+            if (tmSrv) clearTimeout(tmSrv);
+            throw err;
           });
         }
 
@@ -5561,7 +5677,7 @@ export function generateStandaloneBotCode(
             if (candKeys.length > 1 && wave + 1 < maxWaves) {
               return runAnalyzeWave(wave + 1);
             }
-            throw err;
+            return fallbackAnalyzeServer().catch(function () { throw err; });
           });
         }
         return runAnalyzeWave(0);
@@ -5670,13 +5786,23 @@ export function generateStandaloneBotCode(
         if (state.chatMessages.length > 26) state.chatMessages = state.chatMessages.slice(-26);
 
         if (shouldExecute) {
+          var execClick = function (attempt) {
+            var targetBtn = findSafeTradeButton(dir);
+            if (targetBtn) {
+              triggerSafeClick(targetBtn);
+              return true;
+            }
+            if (attempt < 1) {
+              setTimeout(function () { execClick(attempt + 1); }, 140);
+            }
+            return false;
+          };
           for (var t = 0; t < count; t++) {
             (function (idx) {
               setTimeout(function () {
                 playFx(980, 1480, 0.06);
-                var targetBtn = findSafeTradeButton(dir);
-                if (targetBtn) triggerSafeClick(targetBtn);
-              }, idx * 60);
+                execClick(0);
+              }, idx * 65);
             })(t);
           }
         }
@@ -5717,7 +5843,7 @@ export function generateStandaloneBotCode(
 
         state.cooldown = 1;
         renderPanel();
-        var finishDelayMs = shouldExecute ? ((Math.max(1, count) - 1) * 60 + 90) : 70;
+        var finishDelayMs = shouldExecute ? ((Math.max(1, count) - 1) * 65 + 120) : 70;
         setTimeout(function () {
           if (wasExpandedBeforeScan) {
             state.expanded = true;
@@ -5742,12 +5868,29 @@ export function generateStandaloneBotCode(
         state.scanning = false;
         laser.classList.remove('run');
         state.expanded = wasExpandedBeforeScan ? true : state.expanded;
+        if (popupTimer) clearTimeout(popupTimer);
+        popup.style.display = 'block';
+        popup.style.borderColor = '#f59e0b';
+        popup.innerHTML =
+          '<div style="font-size:15px;font-weight:800;color:#fbbf24;margin-bottom:6px">আবার স্ক্যান করুন</div>' +
+          '<div style="font-size:12px;color:#cbd5e1;margin-bottom:10px">চার্টটি পরিষ্কারভাবে পাওয়া যায়নি, দয়া করে আবার চেষ্টা করুন।</div>' +
+          '<button id="tl-pop-close" class="tl-cta" style="padding:8px 18px;width:auto">ঠিক আছে</button>';
+        var popCloseBtn = document.getElementById('tl-pop-close');
+        if (popCloseBtn) {
+          popCloseBtn.onclick = function () {
+            if (popupTimer) clearTimeout(popupTimer);
+            popup.style.display = 'none';
+          };
+        }
+        popupTimer = setTimeout(function () {
+          popup.style.display = 'none';
+        }, 2800);
         renderPanel();
         if (typeof onDone === 'function') onDone(new Error('retry'), null);
       }
 
-      // Allow real Gemini Vision API up to 4.2s to finish accurately (never aborting real DOWN/UP readings with a blind fallback)
-      fastDeadlineTimer = setTimeout(finishWithErrorFallback, 4200);
+      // 3-model hedged Vision API with 7.8s outer safety deadline for real 4G/mobile reliability
+      fastDeadlineTimer = setTimeout(finishWithErrorFallback, 7800);
 
       analyzeDirectGemini(getUserApiTokens(state.apiKey))
         .then(applyResolvedSignal)

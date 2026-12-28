@@ -504,15 +504,23 @@ export async function analyzeMarketDirect(payload: DirectAnalyzePayload): Promis
 
   const callModelOnce = async (
     activeKey: string,
-    modelName: 'gemini-4-hydrogen' | 'gemini-helium',
+    modelName: 'gemini-3.5-flash-lite' | 'gemini-4-hydrogen' | 'gemini-helium',
     thinkingLevel: 'MINIMAL' | 'LOW',
-    timeoutMs: number
+    timeoutMs: number,
+    plainJsonFallback = false
   ): Promise<DirectAnalyzeSignal> => {
     const safeThinkingLevel: 'MINIMAL' | 'LOW' =
       modelName === 'gemini-4-hydrogen' && thinkingLevel === 'MINIMAL' ? 'LOW' : thinkingLevel;
     const ctrl = new AbortController();
     const timer = window.setTimeout(() => ctrl.abort(), timeoutMs);
     try {
+      const generationConfig = plainJsonFallback
+        ? { responseMimeType: 'application/json' }
+        : {
+            responseMimeType: 'application/json',
+            responseSchema: schema,
+            thinkingConfig: { thinkingLevel: safeThinkingLevel }
+          };
       const res = await fetch(
         `https://generativelanguage.googleapis.com/v1beta/models/${modelName}:generateContent?key=${encodeURIComponent(activeKey)}`,
         {
@@ -522,17 +530,17 @@ export async function analyzeMarketDirect(payload: DirectAnalyzePayload): Promis
           body: JSON.stringify({
             contents: [{ role: 'user', parts }],
             systemInstruction: { parts: [{ text: sysInstruction }] },
-            generationConfig: {
-              responseMimeType: 'application/json',
-              responseSchema: schema,
-              thinkingConfig: { thinkingLevel: safeThinkingLevel }
-            }
+            generationConfig
           })
         }
       );
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
-        throw new Error(formatDirectRestError(res.status, data, 'TRADE LENS analysis failed.'));
+        const errMsg = formatDirectRestError(res.status, data, 'TRADE LENS analysis failed.');
+        if (res.status === 400 && !plainJsonFallback && !isBadKeyErrorText(errMsg)) {
+          return await callModelOnce(activeKey, modelName, safeThinkingLevel, Math.max(3200, timeoutMs - 500), true);
+        }
+        throw new Error(errMsg);
       }
       const candParts = (data as { candidates?: Array<{ content?: { parts?: Array<{ text?: string; thought?: boolean }> } }> })
         ?.candidates?.[0]?.content?.parts ?? [];
@@ -630,60 +638,75 @@ export async function analyzeMarketDirect(payload: DirectAnalyzePayload): Promis
   const hedgeKeyOnce = (activeKey: string): Promise<DirectAnalyzeSignal> =>
     new Promise((resolve, reject) => {
       let settled = false;
-      let hedgeStarted = false;
+      let liteStarted = false;
+      let hydroStarted = false;
       let pending = 1;
       let lastErr: unknown = null;
-      let hedgeTimer: number | null = null;
+      let liteTimer: number | null = null;
+      let hydroTimer: number | null = null;
+
+      const clearTimers = () => {
+        if (liteTimer !== null) { window.clearTimeout(liteTimer); liteTimer = null; }
+        if (hydroTimer !== null) { window.clearTimeout(hydroTimer); hydroTimer = null; }
+      };
 
       const finish = (sig: DirectAnalyzeSignal) => {
         if (settled) return;
         settled = true;
-        if (hedgeTimer !== null) window.clearTimeout(hedgeTimer);
+        clearTimers();
         resolve(sig);
       };
 
-      const startHedge = () => {
-        if (settled || hedgeStarted) return;
-        hedgeStarted = true;
-        pending += 1;
-        callModelOnce(activeKey, 'gemini-4-hydrogen', 'LOW', 3900)
-          .then(finish)
-          .catch((err) => {
-            if (!lastErr || /timeout|abort/i.test(String(lastErr))) {
-              lastErr = err;
-            }
-            pending -= 1;
-            if (pending <= 0 && !settled) {
-              settled = true;
-              reject(lastErr);
-            }
-          });
+      const handleFail = (err: unknown, fromPrimary: boolean) => {
+        if (!lastErr || /timeout|abort/i.test(String(lastErr))) {
+          lastErr = err;
+        }
+        pending -= 1;
+        const msg = err instanceof Error ? err.message : String(err);
+        if (isBadKeyErrorText(msg)) {
+          settled = true;
+          clearTimers();
+          reject(err);
+          return;
+        }
+        if (fromPrimary && !liteStarted) {
+          startLite();
+          return;
+        }
+        if (!hydroStarted) {
+          startHydro();
+          return;
+        }
+        if (pending <= 0 && !settled) {
+          settled = true;
+          clearTimers();
+          reject(lastErr);
+        }
       };
 
-      hedgeTimer = window.setTimeout(startHedge, 850);
-      callModelOnce(activeKey, 'gemini-helium', 'MINIMAL', 3600)
+      const startLite = () => {
+        if (settled || liteStarted) return;
+        liteStarted = true;
+        pending += 1;
+        callModelOnce(activeKey, 'gemini-3.5-flash-lite', 'MINIMAL', 5600)
+          .then(finish)
+          .catch((err) => handleFail(err, false));
+      };
+
+      const startHydro = () => {
+        if (settled || hydroStarted) return;
+        hydroStarted = true;
+        pending += 1;
+        callModelOnce(activeKey, 'gemini-4-hydrogen', 'LOW', 6200)
+          .then(finish)
+          .catch((err) => handleFail(err, false));
+      };
+
+      liteTimer = window.setTimeout(startLite, 650);
+      hydroTimer = window.setTimeout(startHydro, 1650);
+      callModelOnce(activeKey, 'gemini-helium', 'MINIMAL', 6000)
         .then(finish)
-        .catch((err) => {
-          if (!lastErr || /timeout|abort/i.test(String(lastErr))) {
-            lastErr = err;
-          }
-          pending -= 1;
-          const msg = err instanceof Error ? err.message : String(err);
-          if (isBadKeyErrorText(msg)) {
-            settled = true;
-            if (hedgeTimer !== null) window.clearTimeout(hedgeTimer);
-            reject(err);
-            return;
-          }
-          if (!hedgeStarted) {
-            startHedge();
-            return;
-          }
-          if (pending <= 0 && !settled) {
-            settled = true;
-            reject(lastErr);
-          }
-        });
+        .catch((err) => handleFail(err, true));
     });
 
   const buildFastFallback = (): DirectAnalyzeSignal | null => {
