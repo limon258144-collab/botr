@@ -767,80 +767,166 @@ export function generateStandaloneBotCode(
     return list;
   }
 
-  function findSafeTradeButton(direction) {
-    var buySel = '[data-trade-action="buy"], [data-action="call"], [data-testid*="call" i], [data-testid*="buy" i], [data-testid*="up" i], .call-btn, [class*="call-btn"], [class*="button-call"], [class*="button--success"], [class*="section-deal__success"], [class*="deal-list__btn--up"], [class*="deal__btn--up"], [class*="btn-call"], [class*="up-btn"], [class*="buy-btn"]';
-    var sellSel = '[data-trade-action="sell"], [data-action="put"], [data-testid*="put" i], [data-testid*="sell" i], [data-testid*="down" i], .put-btn, [class*="put-btn"], [class*="button-put"], [class*="button--danger"], [class*="section-deal__danger"], [class*="deal-list__btn--down"], [class*="deal__btn--down"], [class*="btn-put"], [class*="down-btn"], [class*="sell-btn"]';
-    var explicitList = document.querySelectorAll(direction === 'UP' ? buySel : sellSel);
-    for (var k = 0; k < explicitList.length; k++) {
-      var ex = explicitList[k];
-      if (isBtnVisible(ex) && !isBlockedTradeEl(ex)) return ex;
-    }
+  function getElColorFlags(el) {
+    var flags = { green: false, red: false };
+    if (!el || typeof window.getComputedStyle !== 'function') return flags;
+    try {
+      var st = window.getComputedStyle(el);
+      var colorSrc = (st.backgroundColor || '') + ' ' + (st.backgroundImage || '');
+      var child = el.firstElementChild;
+      if (child) {
+        var cst = window.getComputedStyle(child);
+        colorSrc += ' ' + (cst.backgroundColor || '') + ' ' + (cst.backgroundImage || '');
+      }
+      var colors = extractRgbColors(colorSrc);
+      for (var ci = 0; ci < colors.length; ci++) {
+        var cr = colors[ci][0];
+        var cg = colors[ci][1];
+        var cb = colors[ci][2];
+        if (cg > cr + 18 && cg > cb + 8 && cg > 85) flags.green = true;
+        if (cr > cg + 18 && cr > cb + 8 && cr > 100) flags.red = true;
+      }
+    } catch (e) {}
+    return flags;
+  }
 
+  function findSafeTradeButton(direction) {
+    var isUp = direction === 'UP';
     var buyRe = /(\\bup\\b|\\bbuy\\b|\\bcall\\b|\\bhigher\\b|call-btn|button--success|button-call|btn-call|up-btn|buy-btn|yukarı|yukari|yüksel|вверх|naik|arriba|sube|উপরে|বাই|আপ|হায়ার|কল)/i;
     var sellRe = /(\\bdown\\b|\\bsell\\b|\\bput\\b|\\blower\\b|put-btn|button--danger|button-put|btn-put|down-btn|sell-btn|aşağı|asagi|düş|вниз|turun|abajo|baja|নিচে|সেল|ডাউন|লোয়ার|পুট)/i;
-    var targetRe = direction === 'UP' ? buyRe : sellRe;
+    var exactBuyRe = /^(buy|call|up|higher|বাই|আপ|কল|উপরে)$/i;
+    var exactSellRe = /^(sell|put|down|lower|সেল|ডাউন|পুট|নিচে)$/i;
+    var targetRe = isUp ? buyRe : sellRe;
+    var oppRe = isUp ? sellRe : buyRe;
+    var exactTargetRe = isUp ? exactBuyRe : exactSellRe;
+    var vw = window.innerWidth || 390;
+    var vh = window.innerHeight || 844;
 
-    var candidates = Array.prototype.slice.call(
-      document.querySelectorAll('button, [role="button"], a.btn, div[class*="btn"], div[class*="button"], div[class*="call"], div[class*="put"], div[class*="section-deal__success"], div[class*="section-deal__danger"]')
-    );
-
-    for (var i = 0; i < candidates.length; i++) {
-      var el = candidates[i];
-      if (!isBtnVisible(el) || isBlockedTradeEl(el)) continue;
-      var txt = [
+    function getCleanLabel(el) {
+      return [
         el.innerText || '',
+        el.textContent || '',
         el.getAttribute('aria-label') || '',
-        el.getAttribute('title') || '',
-        typeof el.className === 'string' ? el.className : ''
-      ].join(' ').trim();
-      if (txt && targetRe.test(txt)) return el;
+        el.getAttribute('title') || ''
+      ].join(' ').replace(/\\s+/g, ' ').trim();
     }
 
-    var dealAreaCandidates = Array.prototype.slice.call(
-      document.querySelectorAll('[class*="trading"] button, [class*="deal"] button, [class*="deal"] [role="button"], [class*="sidebar"] button, [class*="mobile"] button, aside button, [class*="section-deal"] div[class*="btn"], [class*="section-deal"] div[class*="button"]')
+    function getMetaText(el) {
+      return [
+        getCleanLabel(el),
+        typeof el.className === 'string' ? el.className : '',
+        el.getAttribute('data-testid') || '',
+        el.getAttribute('data-action') || '',
+        el.getAttribute('data-trade-action') || ''
+      ].join(' ').replace(/\\s+/g, ' ').trim();
+    }
+
+    function resolveTargetEl(el) {
+      if (!el) return null;
+      var innerBtn = el.querySelector && el.querySelector('button, [role="button"]');
+      if (innerBtn && isBtnVisible(innerBtn) && !isBlockedTradeEl(innerBtn)) {
+        var iLbl = getCleanLabel(innerBtn);
+        if (!(buyRe.test(iLbl) && sellRe.test(iLbl)) && !oppRe.test(iLbl)) {
+          return innerBtn;
+        }
+      }
+      var parentBtn = el.closest && el.closest('button, [role="button"]');
+      if (parentBtn && parentBtn !== el && isBtnVisible(parentBtn) && !isBlockedTradeEl(parentBtn)) {
+        var pLbl = getCleanLabel(parentBtn);
+        if (!(buyRe.test(pLbl) && sellRe.test(pLbl)) && !oppRe.test(pLbl)) {
+          return parentBtn;
+        }
+      }
+      return el;
+    }
+
+    var buySel = '[data-trade-action="buy"], [data-action="call"], [data-action="buy"], [data-testid="buy" i], [data-testid="call" i], [data-testid="trade-up" i], [data-testid="up-btn" i], [data-testid="btn-up" i], [data-testid*="buy-btn" i], [data-testid*="call-btn" i], [data-testid*="btn-buy" i], [data-testid*="btn-call" i], .call-btn, [class*="call-btn"], [class*="button-call"], [class*="button--success"], [class*="section-deal__success"], [class*="deal-list__btn--up"], [class*="deal__btn--up"], [class*="btn-call"], [class*="up-btn"], [class*="buy-btn"]';
+    var sellSel = '[data-trade-action="sell"], [data-action="put"], [data-action="sell"], [data-testid="sell" i], [data-testid="put" i], [data-testid="trade-down" i], [data-testid="down-btn" i], [data-testid="btn-down" i], [data-testid*="sell-btn" i], [data-testid*="put-btn" i], [data-testid*="btn-sell" i], [data-testid*="btn-put" i], .put-btn, [class*="put-btn"], [class*="button-put"], [class*="button--danger"], [class*="section-deal__danger"], [class*="deal-list__btn--down"], [class*="deal__btn--down"], [class*="btn-put"], [class*="down-btn"], [class*="sell-btn"]';
+    var explicitList = document.querySelectorAll(isUp ? buySel : sellSel);
+    for (var k = 0; k < explicitList.length; k++) {
+      var ex = explicitList[k];
+      if (!isBtnVisible(ex) || isBlockedTradeEl(ex)) continue;
+      var exLbl = getCleanLabel(ex);
+      if (buyRe.test(exLbl) && sellRe.test(exLbl)) continue;
+      if (oppRe.test(exLbl) && !targetRe.test(exLbl)) continue;
+      var exFlags = getElColorFlags(ex);
+      if (isUp && exFlags.red && !exFlags.green) continue;
+      if (!isUp && exFlags.green && !exFlags.red) continue;
+      return resolveTargetEl(ex);
+    }
+
+    // Scored search tailored for Bangla Trading (banglatriding.vercel.app), Quotex, and React/Tailwind buttons
+    var allCandidates = Array.prototype.slice.call(
+      document.querySelectorAll('button, [role="button"], a.btn, div[class*="btn"], div[class*="button"], div[class*="call"], div[class*="put"], div[class*="buy"], div[class*="sell"], div[class*="section-deal__success"], div[class*="section-deal__danger"], div, a')
     );
-    for (var m = 0; m < dealAreaCandidates.length; m++) {
-      var btn = dealAreaCandidates[m];
-      if (!isBtnVisible(btn) || isBlockedTradeEl(btn)) continue;
-      var br = btn.getBoundingClientRect();
-      if (br.left < window.innerWidth * 0.4 && br.top < window.innerHeight * 0.45) continue;
-      try {
-        var st = window.getComputedStyle(btn);
-        var colorSrc = (st.backgroundColor || '') + ' ' + (st.backgroundImage || '');
-        var child = btn.firstElementChild;
-        if (child) {
-          var cst = window.getComputedStyle(child);
-          colorSrc += ' ' + (cst.backgroundColor || '') + ' ' + (cst.backgroundImage || '');
-        }
-        var colors = extractRgbColors(colorSrc);
-        for (var ci = 0; ci < colors.length; ci++) {
-          var cr = colors[ci][0];
-          var cg = colors[ci][1];
-          var cb = colors[ci][2];
-          if (direction === 'UP' && cg > cr + 20 && cg > cb + 10 && cg > 95) return btn;
-          if (direction === 'DOWN' && cr > cg + 20 && cr > cb + 10 && cr > 110) return btn;
-        }
-      } catch (e) {}
+    var bestEl = null;
+    var bestScore = -999;
+
+    for (var i = 0; i < allCandidates.length; i++) {
+      var el = allCandidates[i];
+      if (!isBtnVisible(el) || isBlockedTradeEl(el)) continue;
+      var r = el.getBoundingClientRect();
+      if (r.width < 38 || r.height < 24) continue;
+      if (r.width > vw * 0.85 || r.height > 150) continue;
+
+      var tag = (el.tagName || '').toLowerCase();
+      var isNativeBtn = tag === 'button' || el.getAttribute('role') === 'button';
+      var shortLbl = (el.innerText || el.textContent || '').replace(/\\s+/g, ' ').trim();
+      var metaTxt = getMetaText(el);
+      var lblLen = shortLbl.length;
+
+      // Never pick outer containers containing BOTH Buy and Sell
+      if (lblLen > 40) continue;
+      if (buyRe.test(shortLbl) && sellRe.test(shortLbl)) continue;
+      if (oppRe.test(shortLbl)) continue;
+
+      var exactMatch = exactTargetRe.test(shortLbl);
+      var wordMatch = targetRe.test(shortLbl) || (lblLen <= 20 && targetRe.test(metaTxt));
+      var flags = getElColorFlags(el);
+      var colorMatch = isUp ? flags.green : flags.red;
+      var colorOpp = isUp ? flags.red : flags.green;
+
+      if (!exactMatch && !wordMatch && !(isNativeBtn && colorMatch)) continue;
+
+      var score = 0;
+      if (exactMatch) score += 120;
+      else if (wordMatch) score += 60;
+      if (isNativeBtn) score += 45;
+      if (colorMatch) score += 55;
+      if (colorOpp && !colorMatch) score -= 90;
+      if (r.top >= vh * 0.55) score += 25;
+      else if (r.left >= vw * 0.58) score += 20;
+      if (r.top < vh * 0.22) score -= 50;
+      if (el.querySelector && !el.querySelector('button, [role="button"]')) score += 30;
+      if (exactMatch && el.children && el.children.length <= 3) score += 15;
+      if (tag === 'div' && !colorMatch && !exactMatch) score -= 35;
+
+      // Prefer exact green Buy / red Sell clickable bottom buttons
+      if (score > bestScore) {
+        bestScore = score;
+        bestEl = el;
+      }
+    }
+
+    if (bestEl && bestScore >= 60) {
+      return resolveTargetEl(bestEl);
     }
 
     // Last-resort color-based search in bottom deal bar (mobile portrait) or right trading rail (desktop)
-    for (var f = 0; f < candidates.length; f++) {
-      var fb = candidates[f];
+    for (var f = 0; f < allCandidates.length; f++) {
+      var fb = allCandidates[f];
       if (!isBtnVisible(fb) || isBlockedTradeEl(fb)) continue;
       var fr = fb.getBoundingClientRect();
-      if (fr.width < 40 || fr.height < 26) continue;
-      if (fr.top < window.innerHeight * 0.52 && fr.left < window.innerWidth * 0.62) continue;
-      try {
-        var fst = window.getComputedStyle(fb);
-        var fcols = extractRgbColors((fst.backgroundColor || '') + ' ' + (fst.backgroundImage || ''));
-        for (var fi = 0; fi < fcols.length; fi++) {
-          var fcr = fcols[fi][0];
-          var fcg = fcols[fi][1];
-          var fcb = fcols[fi][2];
-          if (direction === 'UP' && fcg > fcr + 24 && fcg > fcb + 12 && fcg > 100) return fb;
-          if (direction === 'DOWN' && fcr > fcg + 24 && fcr > fcb + 12 && fcr > 120) return fb;
-        }
-      } catch (e2) {}
+      if (fr.width < 44 || fr.height < 28 || fr.width > vw * 0.7 || fr.height > 120) continue;
+      if (fr.top < vh * 0.52 && fr.left < vw * 0.62) continue;
+      var fTag = (fb.tagName || '').toLowerCase();
+      if (fTag !== 'button' && fb.getAttribute('role') !== 'button') continue;
+      var fLbl = (fb.innerText || fb.textContent || '').replace(/\\s+/g, ' ').trim();
+      if (buyRe.test(fLbl) && sellRe.test(fLbl)) continue;
+      if (oppRe.test(fLbl)) continue;
+      var ff = getElColorFlags(fb);
+      if (isUp && ff.green && !ff.red) return fb;
+      if (!isUp && ff.red && !ff.green) return fb;
     }
 
     return null;
@@ -848,23 +934,28 @@ export function generateStandaloneBotCode(
 
   function triggerSafeClick(el) {
     if (!el || isBlockedTradeEl(el)) return false;
+    var target = el;
     try {
-      var r = el.getBoundingClientRect();
+      var closestBtn = el.closest && el.closest('button, [role="button"]');
+      if (closestBtn && isBtnVisible(closestBtn) && !isBlockedTradeEl(closestBtn)) {
+        target = closestBtn;
+      }
+      var r = target.getBoundingClientRect();
       var cx = r.left + r.width / 2;
       var cy = r.top + r.height / 2;
       var opts = { bubbles: true, cancelable: true, view: window, clientX: cx, clientY: cy };
       if (typeof PointerEvent === 'function') {
-        el.dispatchEvent(new PointerEvent('pointerdown', opts));
+        target.dispatchEvent(new PointerEvent('pointerdown', opts));
       }
-      el.dispatchEvent(new MouseEvent('mousedown', opts));
+      target.dispatchEvent(new MouseEvent('mousedown', opts));
       if (typeof PointerEvent === 'function') {
-        el.dispatchEvent(new PointerEvent('pointerup', opts));
+        target.dispatchEvent(new PointerEvent('pointerup', opts));
       }
-      el.dispatchEvent(new MouseEvent('mouseup', opts));
-      el.click();
+      target.dispatchEvent(new MouseEvent('mouseup', opts));
+      target.click();
       return true;
     } catch (e) {
-      try { el.click(); return true; } catch (e2) { return false; }
+      try { target.click(); return true; } catch (e2) { return false; }
     }
   }
 
